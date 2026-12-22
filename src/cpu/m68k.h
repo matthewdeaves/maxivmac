@@ -14,6 +14,9 @@ struct MachineConfig;
 // Set up CPU state, instruction dispatch table, and IPL pointer.
 extern void MINEM68K_Init(uint8_t *fIPL, const MachineConfig *config);
 
+// Report word and long accesses at odd addresses, which a 68000 faults on.
+extern bool g_reportOddAccess;
+
 // Notify CPU that the external interrupt priority level changed.
 extern void m68k_IPLchangeNtfy();
 

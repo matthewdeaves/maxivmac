@@ -22,6 +22,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 
 #include "cpu/m68k_tables.h"
 
@@ -835,10 +836,35 @@ static void put_byte(uint32_t addr, uint32_t b)
 	}
 }
 
+/* --report-odd-access. A 68000 takes an address error (system error 2) on a
+   word or long access at an odd address; we carry on, so guest bugs that stop
+   real hardware go unseen. Each place in the guest is reported once. */
+bool g_reportOddAccess = false;
+
+static void ReportOddAccess(uint32_t addr, const char *what)
+{
+	static constexpr size_t kMaxReports = 400;
+	static std::set<uint32_t> seen;
+	uint32_t pc = m68k_getpc();
+
+	if (s_cpuConfig->use68020 || seen.size() >= kMaxReports || !seen.insert(pc).second) return;
+	fprintf(stderr,
+			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, instruction %llu\n",
+			what, addr, pc, m68k_areg(0), m68k_areg(1), m68k_areg(5), m68k_areg(6), m68k_areg(7),
+			static_cast<unsigned long long>(g_instructionCount));
+	fflush(stderr);
+}
+
+static inline void CheckOddAccess(uint32_t addr, const char *what)
+{
+	if ((addr & 1) && g_reportOddAccess) ReportOddAccess(addr, what);
+}
+
 static uint32_t get_word_ext(uint32_t addr);
 
 static uint32_t get_word(uint32_t addr)
 {
+	CheckOddAccess(addr, "word read");
 	uint8_t *m = (addr & V_regs.MATCrdW.usemask) + V_regs.MATCrdW.usebase;
 	if ((addr & V_regs.MATCrdW.cmpmask) == V_regs.MATCrdW.cmpvalu)
 	{
@@ -854,6 +880,7 @@ static void put_word_ext(uint32_t addr, uint32_t w);
 
 static void put_word(uint32_t addr, uint32_t w)
 {
+	CheckOddAccess(addr, "word write");
 	uint8_t *m = (addr & V_regs.MATCwrW.usemask) + V_regs.MATCwrW.usebase;
 	if ((addr & V_regs.MATCwrW.cmpmask) == V_regs.MATCwrW.cmpvalu)
 	{
@@ -869,6 +896,7 @@ static uint32_t get_long_misaligned_ext(uint32_t addr);
 
 static uint32_t get_long_misaligned(uint32_t addr)
 {
+	CheckOddAccess(addr, "long read");
 	uint32_t addr2 = addr + 2;
 	uint8_t *m = (addr & V_regs.MATCrdW.usemask) + V_regs.MATCrdW.usebase;
 	uint8_t *m2 = (addr2 & V_regs.MATCrdW.usemask) + V_regs.MATCrdW.usebase;
@@ -893,6 +921,7 @@ static void put_long_misaligned_ext(uint32_t addr, uint32_t l);
 
 static void put_long_misaligned(uint32_t addr, uint32_t l)
 {
+	CheckOddAccess(addr, "long write");
 	uint32_t addr2 = addr + 2;
 	uint8_t *m = (addr & V_regs.MATCwrW.usemask) + V_regs.MATCwrW.usebase;
 	uint8_t *m2 = (addr2 & V_regs.MATCwrW.usemask) + V_regs.MATCwrW.usebase;

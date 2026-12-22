@@ -13,6 +13,7 @@ still listens on every interface, `--speed=255`/`max` still works).
 | Port forward with optional host IP | `--net-redir=tcp:[0.0.0.0:]8080:10.0.2.15:80` |
 | Eth latency model | `--eth-latency=2ms` |
 | Debugger scripts (headless) | `maxivmac --headless --model=MacPlus --dbg-script=test/scripts/boot_wait.dbg disk.hfs` |
+| Find address errors that only real 68000s show | `maxivmac --model=MacSE --report-odd-access disk.hfs` |
 | Debug socket | `maxivmac --debugserver=/tmp/mv.sock ...` |
 | Startup disks survive a guest Restart | `maxivmac disk.img` then Special > Restart (SE and later) |
 

@@ -136,6 +136,20 @@ expect "Restart boots from the same disk again" restart_keeps_disk.dbg 0 "script
 if [ -f "$ROM_SE" ]; then
     RUN_MODEL=MacSE; RUN_ROM="$ROM_SE"
     expect "Mac SE: Restart boots from the same disk again" restart_keeps_disk.dbg 0 "script completed" disk
+    # The SE ROM reads one word at an odd address while it starts.
+    if [ -f "$DISK" ]; then
+        for flag in "" --report-odd-access; do
+            name="odd accesses are reported only when asked for (${flag:-no option})"
+            cp "$DISK" "$WORK/odd.hfs"
+            n="$(cd "$WORK" && "$EMU" --headless --silent --model=MacSE --rom="$ROM_SE" $flag \
+                --dbg-script="$SCRIPTS/boot_wait.dbg" "$WORK/odd.hfs" 2>&1 | grep -c '^odd access: ')"
+            if [ -n "$flag" ] && [ "$n" -gt 0 ]; then pass "$name"
+            elif [ -z "$flag" ] && [ "$n" -eq 0 ]; then pass "$name"
+            else fail "$name" "$n reports"; fi
+        done
+    else
+        skip "odd accesses are reported only when asked for" "disk $DISK not found"
+    fi
     RUN_MODEL=MacPlus; RUN_ROM="$ROM"
 else
     skip "Mac SE: Restart boots from the same disk again" "SE ROM $ROM_SE not found (set MAXIVMAC_TEST_ROM_SE)"

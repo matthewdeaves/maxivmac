@@ -733,6 +733,8 @@ bool ProgramMain()
 {
 	if (!InitEmulation()) return false;
 
+	g_reportOddAccess = s_launchConfig.reportOddAccess;
+
 	if (s_launchConfig.traceTraps)
 	{
 		g_tracer.addAllTraps();

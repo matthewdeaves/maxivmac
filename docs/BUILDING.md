@@ -84,6 +84,7 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 | `--dbg-script=FILE` | Execute `.dbg` script at debugger startup (repeatable) |
 | `--debugserver[=PATH]` | Start debug server on Unix socket |
 | `--trace-traps` | Enable A-line trap tracing to stderr |
+| `--report-odd-access` | On 68000 models, report word and long accesses at odd addresses to stderr. Real hardware stops with system error 2 there; the emulator carries on. One line per place in the guest. The Mac SE ROM itself makes one at start-up |
 | `--diag=LIST` | Enable diagnostic traces (comma-separated: `extfs`, `guest`, `sd`, …) |
 | `--record=PATH` | Record golden file for non-regression testing |
 | `--verify=PATH` | Verify against golden file (exit 0=pass, 1=fail) |
