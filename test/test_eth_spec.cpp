@@ -175,6 +175,12 @@ TEST_CASE("cli: --scsiN, --eth and --eth-mac")
 	CHECK(lc.diskPaths.empty()); // none of them was mistaken for a disk image
 }
 
+TEST_CASE("cli: --report-odd-access is off unless asked for")
+{
+	CHECK_FALSE(parseArgs({}).reportOddAccess);
+	CHECK(parseArgs({"--report-odd-access"}).reportOddAccess);
+}
+
 TEST_CASE("cli: --eth-latency")
 {
 	CHECK(parseArgs({"--eth-latency=5ms"}).ethLatency == "5ms");

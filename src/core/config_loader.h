@@ -32,6 +32,7 @@ struct LaunchConfig
 	bool headless = false;
 	bool silent = false;
 	bool traceTraps = false;
+	bool reportOddAccess = false; // --report-odd-access: accesses a 68000 would fault on
 	bool help = false;
 	std::string title;	 // --title: window title (platform-specific)
 	std::string romDir;	 // --romdir: directory to search for ROM files

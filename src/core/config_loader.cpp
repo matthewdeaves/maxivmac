@@ -189,6 +189,7 @@ void PrintUsage(const char *progname)
 			"  --headless       Run without GUI (for testing/automation)\n"
 			"  --silent         Disable audio output\n"
 			"  --trace-traps    Enable hierarchical A-line trap tracing to stderr\n"
+			"  --report-odd-access  Report word and long accesses at odd addresses (68000 models)\n"
 			"  --diag=LIST      Enable diagnostic traces (comma-separated: %s)\n"
 			"  --debugger       Start with debugger prompt (paused at first instruction)\n"
 			"  --dbg-script=FILE  Execute .dbg script at debugger startup (repeatable)\n"
@@ -271,6 +272,11 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 		if (strcmp(arg, "--trace-traps") == 0)
 		{
 			lc.traceTraps = true;
+			continue;
+		}
+		if (strcmp(arg, "--report-odd-access") == 0)
+		{
+			lc.reportOddAccess = true;
 			continue;
 		}
 		if (strncmp(arg, "--diag=", 7) == 0)
