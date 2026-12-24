@@ -255,7 +255,8 @@ if [ -f "$DISK" ]; then
     if [ "$RC" -eq 0 ] && [ "$ok" -eq 1 ]; then pass "key hold: KeyMap shows the key while held"; else fail "key hold: KeyMap shows the key while held" "held: $held; released: $released"; fi
     run key_plain_poll.dbg disk
     during="$(keymap_after 'KeyMap during a plain key press')"
-    case "$during" in *'174: 0100 '*) pass "plain key lasts long enough to be polled" ;; *) fail "plain key lasts long enough to be polled" "$during" ;; esac
+    after="$(keymap_after 'KeyMap afterwards')"
+    case "$during/$after" in *'174: 0100 '*/*'174: 0000 0000'*) pass "plain key lasts long enough to be polled" ;; *) fail "plain key lasts long enough to be polled" "during: $during; after: $after" ;; esac
 else
     skip "key hold: KeyMap shows the key while held" "disk $DISK not found"
     skip "plain key lasts long enough to be polled" "disk $DISK not found"

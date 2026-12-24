@@ -190,7 +190,9 @@ Every duration in a script (`wait` timeouts, `wait for`,
 not wall-clock time.  One unit is 1/64 of a 68000 clock cycle
 (`kCycleScale` = 64), which is about 1/1000 of an instruction.  A Mac
 Plus/SE/Classic (7.8336 MHz) runs 501,350,400 units per emulated second;
-a Mac II (clockMult 2) runs twice that.  A cold boot of System 6.0.8 to the
+a Mac II (clockMult 2) runs twice that.  These are CPU cycles: at `--speed=N`
+(default 4, that is 16x) the guest's own clock sees only 1/2^N of them, so one
+of its 60 Hz ticks lasts 2^N x 16.6 ms of script time.  A cold boot of System 6.0.8 to the
 Finder on a Plus takes about 11.4e9 units (23 s emulated, ~2.5 s of wall
 time when headless).
 
@@ -396,8 +398,8 @@ key shift hold 3s                # a modifier on its own (e.g. shift at boot)
 Inject a single key press, optionally with modifiers.  Does not resume
 the guest — just enqueues a key-down/key-up pair into the input queue.
 `hold <duration>` (same units as everywhere, see [Time units](#time-units))
-sets how long the key stays down; without it the key is down for one 60 Hz
-tick.  A key held longer than the guest's repeat threshold (about a quarter
+sets how long the key stays down; without it the key is down for two of the
+guest's 60 Hz ticks.  A key held longer than the guest's repeat threshold (about a quarter
 of a second) auto-repeats in a text field, as on a real keyboard.
 
 **Modifiers:** `cmd`, `shift`, `opt`, `ctrl` — combined with `-`.
@@ -409,17 +411,19 @@ of a second) auto-repeats in a text field, as on a real keyboard.
 
 Events are queued in scheduler units (see [Time units](#time-units)).
 `key` presses modifiers 10,000 units before the key, holds the key for
-`hold` (default one tick, 130,240 cycles = 8.3M units on a Plus, ~16.6 ms)
-and releases the modifiers 10,000 units after the key; the next key follows
+`hold` (default two of the guest's ticks: 267M units on a Plus at the default
+16x speed, 16.7M at `--speed=0`) and releases the modifiers 10,000 units after the key; the next key follows
 160,000 units after the previous event.  `type` still uses short presses:
 each character is down for 80,000 units (~0.16 ms emulated) and the next
 follows 160,000 units after the previous one's press.  Guest software sees
 every transition as its own keyboard event, which is what typing needs
 (verified with `type` into a Finder rename field), but a program that
 *polls* the keyboard state (`GetKeys`, the `KeyMap` low-memory global at
-`$174`) instead of using events can miss a press shorter than a tick, so use
-`key` (or `key ... hold`) for anything that polls.  (A plain `key` used to
-be down for only 80,000 units.)  If
+`$174`) instead of using events can miss a short press.  A plain `key` is
+long enough for a program that polls at least once a tick; for one that polls
+less often (a slow game loop) use `key ... hold`.  Two presses of the same key
+in a row may look like one to such a program: put a `wait for` between them.
+If
 the queue is empty the first event is immediate; subsequent events are
 scheduled after the last queued key event.
 

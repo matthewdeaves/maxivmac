@@ -1,11 +1,12 @@
-# A plain `key` stays down for one 60 Hz tick, long enough for a program that
-# polls the keyboard state (KeyMap, $174) to see it.  Sampled 6M units
-# (~12 ms emulated) after queueing: the key is still down.
+# A plain `key` stays down for two of the guest's 60 Hz ticks, long enough for a
+# program that polls the keyboard state (KeyMap, $174) once a tick to see it.
+# At the default speed (16x) a tick is 16 * 8.3M units.  Sampled 200M units
+# after queueing: the guest has taken the press and the release is not yet due.
 set default-timeout 120s
 wait text "Special"
 wait for 1s
 key a
-wait for 6M
+wait for 200M
 log "KeyMap during a plain key press"
 x/8xb 0x174
 wait for 1s

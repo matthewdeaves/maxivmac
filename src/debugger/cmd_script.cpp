@@ -461,7 +461,7 @@ void CmdType(Debugger &dbg, const std::vector<Token> &args)
 	dbg.io().write("type \"%s\"\n", args[0].text.c_str());
 }
 
-static ScaledCycleCount ScriptUnitsPerTick();
+static ScaledCycleCount ScriptUnitsPerGuestTick();
 static bool ParseHold(Debugger &dbg, const std::vector<Token> &args, size_t idx, bool &given,
 					  ScaledCycleCount &hold);
 
@@ -482,11 +482,11 @@ void CmdKey(Debugger &dbg, const std::vector<Token> &args)
 		spec += args[i].text;
 	}
 
-	/* Without `hold` the key stays down for one 60 Hz tick: software that
-	   polls the keyboard (GetKeys, KeyMap) looks once per tick and would miss
-	   anything shorter. */
+	/* Without `hold` the key stays down for two of the guest's 60 Hz ticks, so
+	   that software polling the keyboard (GetKeys, KeyMap) once a tick sees it:
+	   the guest takes the press at a tick boundary, up to one tick late. */
 	bool holdGiven = false;
-	ScaledCycleCount hold = std::max<ScaledCycleCount>(kKeyDefaultHold, ScriptUnitsPerTick());
+	ScaledCycleCount hold = 2 * ScriptUnitsPerGuestTick();
 	if (!ParseHold(dbg, args, i, holdGiven, hold)) return;
 
 	KeySpec ks = ParseKeySpec(spec);
@@ -552,6 +552,14 @@ static ScaledCycleCount ScriptUnitsPerTick()
 {
 	int mult = g_rig ? g_rig->config().clockMult : 1;
 	return 130240ull * static_cast<ScaledCycleCount>(mult) * kCycleScale;
+}
+
+/* Units from one of the guest's ticks (its vertical blank) to the next: with
+   --speed=N the CPU runs 2^N ticks' worth of cycles in between.  "All out"
+   counts as the fastest step. */
+static ScaledCycleCount ScriptUnitsPerGuestTick()
+{
+	return ScriptUnitsPerTick() << std::min<int>(g_speedValue, 5);
 }
 
 /* When the last scripted mouse gesture finishes.  New gestures start after
