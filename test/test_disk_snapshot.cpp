@@ -67,6 +67,27 @@ TEST_CASE("disk snapshot: changes survive eject and re-insert within one run")
 	CHECK(slurp(img.path) == "ABCDEFGH");
 }
 
+TEST_CASE("disk snapshot: the same image under another name is the same copy")
+{
+	// A guest restart re-inserts a disk by its absolute path.
+	TempImage img;
+	std::string err;
+	DiskSnapshots snaps;
+	const fs::path other = img.path.parent_path() / "." / img.path.filename();
+	FILE *f = snaps.open(other.string(), &err);
+	REQUIRE(f != nullptr);
+	fseek(f, 0, SEEK_SET);
+	fwrite("xy", 1, 2, f);
+	fclose(f);
+	FILE *g = snaps.open(img.path.string(), &err);
+	REQUIRE(g != nullptr);
+	char buf[9] = {};
+	fseek(g, 0, SEEK_SET);
+	CHECK(fread(buf, 1, 8, g) == 8);
+	CHECK(std::string(buf) == "xyCDEFGH");
+	fclose(g);
+}
+
 TEST_CASE("disk snapshot: every run starts from the original image")
 {
 	TempImage img;

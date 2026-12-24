@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
 #ifdef _WIN32
 #include <io.h> /* dup, close */
 #else
@@ -23,7 +24,12 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 		return nullptr;
 	};
 
-	auto it = copies_.find(path);
+	// one image, one copy: after a restart the disk is re-inserted by its
+	// absolute path, however it was first named
+	std::error_code ec;
+	std::string key = std::filesystem::weakly_canonical(std::filesystem::absolute(path, ec), ec).string();
+	if (ec || key.empty()) key = path;
+	auto it = copies_.find(key);
 	if (it == copies_.end())
 	{
 		FILE *src = fopen(path.c_str(), "rb");
@@ -52,7 +58,7 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 			errno = e;
 			return fail("cannot copy image");
 		}
-		it = copies_.emplace(path, copy).first;
+		it = copies_.emplace(key, copy).first;
 	}
 
 	const int fd = dup(fileno(it->second));
