@@ -12,7 +12,8 @@ never done or has changed since.
 - [Debugger](features/DEBUGGER.md): the `(dbg)` prompt, breakpoints, traces
 - [DaynaPORT Ethernet](features/NETWORKING_DAYNAPORT.md): the network adapter and its backends
 - [ethhub](features/ETHHUB.md): a virtual LAN between emulators
-- [Networking through SLIP](features/NETWORKING.md): MacTCP over the serial port
+- [Finding address errors](features/SCRIPTING.md#address-errors---report-odd-access): `--report-odd-access`
+- [Networking through SLIP](../README.md#slip-networking): MacTCP over the serial port
 - [Shared Drive](features/SHAREDRIVE.md): a host folder as a Mac volume
 - [Clipboard Sync](features/CLIPBOARD.md)
 - [Tool Disk](features/TOOL_DISK.md)
@@ -31,6 +32,7 @@ never done or has changed since.
   [containerised end-to-end test](features/NETWORKING_E2E.md)
 - [Real Mac SE checklist](features/REAL_HARDWARE_SE.md)
 - [CI/CD](features/CICD.md)
+- [SLIP networking](features/NETWORKING.md): the plan it was built from
 
 ## Plans, designs and findings
 

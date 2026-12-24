@@ -78,7 +78,7 @@ a read-write HFS volume on the Mac desktop — no disk image required.  Mount
 up to six drives simultaneously.  Unmount by dragging to the Trash. Add one by dragging a folder from the host onto the emulated mac.
 
 ```sh
-maxivmac --shared ~/Documents --shared /tmp disk.img
+maxivmac --model=MacPlus --shared ~/Documents --shared /tmp disk.img
 ```
 
 <!-- ![Shared drive demo](media/demo-shared-drive.gif) -->
@@ -104,8 +104,11 @@ using MacTCP 2.0.6 with a third-party SLIP driver (InterSLIP or MacSLIP).  Runs 
 anything else that speaks MacTCP — on System 6.0.8 and a Mac Plus.
 
 ```sh
-maxivmac --serial-a=slip --net-redir=tcp:8080:10.0.2.15:80 disk.img
+maxivmac --model=MacPlus --serial-a=slip --net-redir=tcp:8080:10.0.2.15:80 disk.img
 ```
+
+As with Ethernet below, a SLIP guest can reach **services listening on the
+host's loopback** (address 10.0.2.2): connect only guest software you trust.
 
 ### DaynaPORT Ethernet
 
@@ -162,7 +165,7 @@ arguments, and explore Low Memory globals — all from a `(dbg)` prompt or
 via `.dbg` script files.
 
 ```sh
-maxivmac --debugger --dbg-script=my_script.dbg disk.img
+maxivmac --model=MacPlus --debugger --dbg-script=my_script.dbg disk.img
 ```
 
 <!-- ![Debugger](media/screenshot-debugger.png) -->
@@ -177,11 +180,12 @@ shut down. No human in the loop. The same pipeline that builds the maxivmac INIT
 unattended in CI.
 
 ```sh
-maxivmac --dbg-script=build.dbg --verify=expected.golden disk.img
+maxivmac --model=MacPlus --headless --dbg-script=build.dbg disk.img
 ```
 
 Scripts can click, drag, type and wait on drawn text or emulated time
-(`wait for 20s`); see [docs/features/SCRIPTING.md](docs/features/SCRIPTING.md)
+(`wait for 20s`; at the default 16x speed that is 1/16 as long on the guest's
+own clock), and the exit status says whether they passed; see [docs/features/SCRIPTING.md](docs/features/SCRIPTING.md)
 and, for known gaps, [docs/FINDINGS.md](docs/FINDINGS.md).
 
 <!-- ![Scripted build demo](media/demo-scripted-build.gif) -->
@@ -222,7 +226,12 @@ for full build instructions.
 
 ## Quick Start
 
-Launch the graphical launcher (no arguments):
+You need a ROM of the model you emulate, named `<MODEL>.ROM` (`MacII.ROM`,
+`MacPlus.ROM`), in the current directory or `data/roms/`, and a System disk.
+The examples assume `maxivmac` is on your `PATH`.
+
+Launch the graphical launcher (no arguments, from the source folder, where it
+finds its `data/`):
 
 ```sh
 maxivmac
@@ -231,15 +240,28 @@ maxivmac
 Boot a specific machine directly:
 
 ```sh
-# Mac Plus with System 6.0.8
-maxivmac MacPlus+System6.mac
-
 # Mac II from the command line
 maxivmac --model=MacII --rom=MacII.ROM system7.img
 
-# Share a host directory
-maxivmac --model=MacPlus --shared ~/Desktop/shared MacPlus.mac
+# A Mac Plus with a host directory shared into it
+maxivmac --model=MacPlus --shared ~/Desktop/shared boot.hfs
 ```
+
+Or keep a machine in a `.mac` file, here `my.mac`:
+
+```
+name = Plus test
+model = Plus
+disk = boot.hfs
+```
+
+```sh
+# from the source folder: a .mac file takes its ROM from data/roms/
+maxivmac my.mac
+```
+
+Options given beside a `.mac` file add to it and win over it; `--model` cannot
+be given with one.
 
 ---
 
@@ -250,7 +272,7 @@ maxivmac --model=MacPlus --shared ~/Desktop/shared MacPlus.mac
 | `--model=MODEL` | `MacPlus` `MacSE` `MacII` `MacIIx` `Classic` `PB100` `Mac128K` `Mac512Ke` … (default: `MacII`) |
 | `--rom=PATH` | ROM file (auto-detected from model name if omitted) |
 | `--romdir=DIR` | Additional directory to search for ROMs |
-| `--ram=SIZE` | `1M` `2M` `4M` `8M` (default: model-specific) |
+| `--ram=SIZE` | `1M` `2M` `4M` `8M`, any whole number of megabytes up to `128M` (default: model-specific) |
 | `--screen=WxHxD` | e.g. `512x342x1`, `640x480x8` |
 | `--speed=N` | `0`=1× `1`=2× `2`=4× `3`=8× `4`=16× `5`=32× |
 | `--fullscreen` | Start in fullscreen mode |

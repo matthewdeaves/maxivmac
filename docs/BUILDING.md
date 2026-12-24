@@ -61,7 +61,10 @@ The emulator requires a ROM file and at least one disk image:
 ./bld/macos/maxivmac --model=MacPlus disk.img
 ```
 
-ROM auto-detection searches `./`, `roms/`, and `--romdir` for `<MODEL>.ROM`.
+Without `--rom`, `<MODEL>.ROM` (e.g. `MacSE.ROM`) is looked for in the current
+directory, then in `--romdir`, then in `data/roms/` (under the current directory,
+`$MAXIVMAC_ROOT` or beside the program, as for the data files below), then in
+`roms/`.  A file named with `--rom` is that file or nothing.
 
 ### Data files
 
@@ -80,19 +83,19 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 | `--model=MODEL` | Mac model: `MacPlus`, `MacSE`, `MacII`, `MacIIx`, `Classic`, `PB100`, `SEFDHD`, `Mac128K`, `Mac512Ke`, `MacPlusKanji`, `Twig43`, `Twiggy` (default: `MacII`) |
 | `--rom=PATH` | Path to ROM file (auto-detected from model if omitted) |
 | `--romdir=DIR` | Directory to search for ROM files |
-| `--ram=SIZE` | RAM size: `1M`, `2M`, `4M`, `8M` (default: model-specific) |
+| `--ram=SIZE` | RAM size in whole megabytes, `1M` to `128M` (default: model-specific) |
 | `--screen=WxHxD` | Screen geometry: `512x342x1`, `640x480x8`, etc. (D = log₂ bpp) |
-| `--speed=N` | Emulation speed: `0`=1×, `1`=2×, `2`=4×, `3`=8×, `4`=16×, `5`=32× |
+| `--speed=N` | Emulation speed: `0`=1x to `5`=32x (also written `1x`, `2x`, `4x`, `8x`, `16x`, `32x`), or `max`; default `4` (16x) |
 | `--scale=N` | Window scale factor (default: 2) |
 | `--fullscreen` | Start in fullscreen mode |
 | `--headless` | Run without GUI (for testing/automation) |
 | `--silent` | Disable audio output |
 | `--shared=PATH` | Mount host directory as shared drive (repeatable) |
-| `--serial-a=MODE` | Modem port backend: `loopback`, `file:tx=PATH[,rx=PATH]`, `pty`, `slip` |
+| `--serial-a=MODE` | Modem port backend: `loopback`, `file:tx=PATH[,rx=PATH]`, `pty`, `slip` (see the warning under this table) |
 | `--serial-b=MODE` | Printer port backend (same modes as `--serial-a`) |
-| `--net-redir=SPEC` | Port forward for slirp: `tcp:[hostip:]hostport:guestip:guestport`; listens on 127.0.0.1 unless `hostip` is given (`0.0.0.0` = every interface). `--slip-redir` is an alias that, as in upstream, listens on all interfaces |
+| `--net-redir=SPEC` | Port forward for slirp: `tcp\|udp:[hostip:]hostport:guestip:guestport`; listens on 127.0.0.1 unless `hostip` is given (`0.0.0.0` = every interface). `--slip-redir` is an alias that, as in upstream, listens on all interfaces |
 | `--scsiN=TYPE` | SCSI target at ID N (0-6): `daynaport[,multiframe]`, `none` (not on the Mac II family) |
-| `--eth=SPEC` | DaynaPORT Ethernet backend: `slirp[,hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT]`, `hub:HOST:PORT[,key=FILE]` (ethhub LAN; FILE = the hub's shared secret), `none`. Default `slirp`; `none` with `--headless`/`--dbg-script` (give `--eth=slirp` for a live link there). Forwards listen on 127.0.0.1 unless HOSTIP is given |
+| `--eth=SPEC` | DaynaPORT Ethernet backend: `none`, `slirp[,hostfwd=FWD]` or `hub[:HOST:PORT][,key=FILE]` (ethhub LAN; bare `hub` is `127.0.0.1:5555`; FILE = the hub's shared secret). `FWD` is QEMU's spelling of `--net-redir`, `tcp\|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT`, e.g. `tcp::2323-:23`. Default `slirp`; `none` with `--headless`/`--dbg-script` (give `--eth=slirp` for a live link there). Forwards listen on 127.0.0.1 unless HOSTIP is given |
 | `--eth-mac=MAC` | DaynaPORT MAC address (random on a hub unless given) |
 | `--eth-latency=D` | Minimum delay of received frames on the emulated clock (default `10ms`, `0` = off) |
 | `--debugger` | Start with debugger prompt (paused at first instruction) |
@@ -108,6 +111,10 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 | `--title=TEXT` | Window title |
 | `-h`, `--help` | Show help |
 | positional args | Disk image paths |
+
+**Warning.** A guest on slirp (`--eth=slirp`, or SLIP through `--serial-a=slip`)
+can reach services that listen on this host's loopback, and traffic on an ethhub
+LAN is not encrypted.  Use them with software and networks you trust.
 
 ## Requirements
 

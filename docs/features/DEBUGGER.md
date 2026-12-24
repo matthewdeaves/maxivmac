@@ -33,8 +33,10 @@ Without `--debugger`, the emulator runs normally — zero overhead.
 
 ```
 maxivmac --debugger --dbg-script=shared.dbg disk.hfs
-maxivmac --debugserver --dbg-script=debug_create.dbg disk.hfs
+maxivmac --debugserver --dbg-script=setup.dbg disk.hfs
 ```
+
+`shared.dbg` and `setup.dbg` are files of your own.
 
 `--dbg-script=FILE` loads FILE and executes every line as a debugger
 command before the first interactive prompt.  The flag is repeatable;
@@ -43,7 +45,9 @@ multiple scripts are processed in order.
 Script parsing rules:
 - Lines starting with `#` are comments.
 - Empty / whitespace-only lines are skipped.
-- `commands … end` blocks work normally.
+- `commands <id> … end` reads its list from the console, not from the script
+  file: an unattended script that has one is rejected (exit status 2); use
+  `on` and `if` there ([SCRIPTING.md](SCRIPTING.md#on)).
 
 ---
 
@@ -220,7 +224,7 @@ $000000: 00 04 00 00 00 00 04 00 00 00 28 00 00 00 04 1A
 #### Structured memory display (`x/t`)
 
 `x/t <addr> <TypeName> [variant]` formats guest memory as a named
-Mac OS structure, using definitions from `assets/types.def`.  The
+Mac OS structure, using definitions from `data/debug/types.def`.  The
 count and size fields are ignored for `t` format.  For unions, pass
 the variant tag to select the arm.
 
@@ -242,7 +246,7 @@ the variant tag to select the arm.
 
 Available types include `Point`, `Rect`, `FInfo`, `GrafPort`,
 `WindowRecord`, `HFileInfo`, `DirInfo`, `CInfoPBRec` (union:
-file/dir), and others — see `assets/types.def` for the full list.
+file/dir), and others — see `data/debug/types.def` for the full list.
 New types can be added to the `.def` file without recompiling.
 
 ### Memory Modification
@@ -270,9 +274,9 @@ means "write to memory at this address" rather than to a register.
 |---------|-------------|
 | `find <start> <end> <pattern>` | Search memory for a byte pattern |
 
-`<pattern>` is a sequence of hex bytes, optionally interspersed with
-`??` wildcards that match any byte.  A quoted string searches for the
-ASCII (Mac Roman) byte sequence.
+`<pattern>` is a sequence of hex bytes (`4E56` or `4E 56`, also
+`$4E56`), optionally interspersed with `??` wildcards that match any
+byte.  A quoted string searches for the ASCII (Mac Roman) byte sequence.
 
 ```
 (dbg) find $0 $80000 4E56 0000
@@ -291,7 +295,7 @@ $408C00: 48 E7 FF CE 2F 00
 ```
 
 The search examines every byte offset in `[start, end)`.  It stops
-after 64 matches by default; `find/N` limits to N matches.
+after 64 matches.
 
 ### Disassembly
 
@@ -393,7 +397,7 @@ Two built-in symbol tables are always available:
    (`GLOBAL_VARS.md` data compiled into the debugger).
    Each entry has name, address, and size.
 3. **Types** — struct and union definitions loaded from
-   `assets/types.def` (see `x/t` in Memory Examination).
+   `data/debug/types.def` (see `x/t` in Memory Examination).
 
 ```
 (dbg) info traps Get
@@ -593,12 +597,13 @@ instead of an emulator.  No emulator initialization occurs — the
 
 ```
 # One-shot: send command, print response, exit
+# (single quotes keep the shell from expanding $...)
 maxivmac debug "info reg"
-maxivmac debug "break $00400000"
+maxivmac debug 'break $00400000'
 maxivmac debug "step 5"
 
 # Multi-command: semicolons separate commands in one-shot mode
-maxivmac debug "break $4000; run"
+maxivmac debug 'break $4000; run'
 maxivmac debug "info reg; info insn"
 
 # Script file: read commands from file
@@ -608,7 +613,7 @@ maxivmac debug --script=session.dbg
 maxivmac debug
 
 # Explicit socket path (when multiple servers are running)
-maxivmac debug --socket=/tmp/maxivmac-dbg-42.sock "print $d0"
+maxivmac debug --socket=/tmp/maxivmac-dbg-42.sock "print d0"
 ```
 
 **Socket auto-discovery:** when `--socket` is not provided, the client
@@ -689,6 +694,8 @@ Timeout and duration values accept human-readable formats:
 - `5M` — 5 million raw scheduler units
 - `100k` — 100 thousand raw scheduler units
 - `40000000` — raw scheduler units
+- `2t` — 2 guest ticks (see
+  [script time and guest time](SCRIPTING.md#script-time-and-guest-time))
 - `off` / `none` — no timeout (infinite)
 
 A scheduler unit is 1/64 of a 68000 clock cycle; a Mac Plus runs
@@ -710,14 +717,14 @@ to UTF-8 before matching.  See [SCRIPTING.md](SCRIPTING.md#break-text).
 `wait screen` compares the frame buffer with a reference PNG pixel by
 pixel (default threshold 99.85%); it does no text recognition.
 
-`wait for` simply pauses script execution for the given number of
-cycles, allowing the guest to run freely.
+`wait for` simply pauses script execution for the given amount of
+emulated time, allowing the guest to run freely.
 
 ### Guest OS Control
 
 | Command | Description |
 |---------|-------------|
-| `launch "path"` | Launch application via SharedDrive INIT |
+| `launch "path" [timeout]` | Launch an application and wait until it runs (needs maxivmac INIT) |
 | `exittoshell` | Quit current app (ExitToShell via INIT) |
 | `shutdown` | Shut down the guest (via INIT) |
 
@@ -727,8 +734,9 @@ cycles, allowing the guest to run freely.
 (dbg) shutdown
 ```
 
-`launch` queues a command for the SharedDrive INIT which sets the
-working directory and calls `_Launch`.  The path uses Mac `:` separators.
+`launch` queues a command for the maxivmac INIT, which sets the working
+directory and calls `_Launch`, and waits until the program is running
+([SCRIPTING.md](SCRIPTING.md#launch)).  The path uses Mac `:` separators.
 
 ### Dialog Introspection & Clicking
 
@@ -825,7 +833,7 @@ shutdown
 ## Example Session
 
 ```
-$ maxivmac --debugger --rom MacPlus.ROM --disk system6.hfs
+$ maxivmac --debugger --model=MacPlus --rom=MacPlus.ROM system6.hfs
 
 maxivmac debugger — type 'help' for commands
 Loaded 681 trap symbols, 160 low-memory globals

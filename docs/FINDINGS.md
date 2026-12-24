@@ -601,8 +601,9 @@ command mix are the same as on the Plus.
 - **Status:** fixed. `CustomReset()` calls `Sony_RestoreStartupDisks()` on those
   models (an image that is still inserted is skipped), and `SonyDevice::reset()`
   forgets the mount state so a still-inserted image is offered to the reopened
-  driver as a pending insert again. The second part is by reasoning, not by a
-  test of its own: in the observed case the Finder had ejected the images.
+  driver as a pending insert again. The second part is covered by "a reset with
+  the disk still in boots from it again" (`test/scripts/reset_inserted_disk.dbg`,
+  Mac II), which ends at the "?" without it.
   Covered by `test/run_script_tests.sh` ("Mac SE: Restart boots from the same
   disk again", skipped without `MAXIVMAC_TEST_ROM_SE` / `data/roms/MacSE.ROM`);
   the unfixed build times out there.

@@ -17,6 +17,79 @@ System Folder and restart:
 maxivmac --model=MacPlus boot.hfs data/system/tools.hfs
 ```
 
+## Script time and guest time
+
+**Read this before choosing any duration.**  `s` and `ms` in a script are
+*script time*: time of the emulated CPU.  The guest's own clock (`TickCount`,
+the menu bar clock, its 60 Hz tick) runs slower than that by the `--speed`
+factor, which is **16x by default**:
+
+| | default (16x) | `--speed=0` (1x) |
+|---|---|---|
+| `wait for 16s` lets the guest see | 1 s | 16 s |
+| one guest tick lasts | about 266 ms of script time | about 16.6 ms |
+
+The screen, timeouts and input all move once per guest tick, so at the default
+speed nothing shorter than about 266 ms changes what you see.  Where you mean
+the guest's clock, give the time in **guest ticks** with the suffix `t`
+(`wait for 2t`; 60 ticks are one guest second), which is right at every speed.
+
+## A complete run
+
+What you need:
+
+1. A ROM you own, named `<MODEL>.ROM` (`MacSE.ROM`), in the current
+   directory or `data/roms/`, or named with `--rom=PATH`.
+2. A System disk you own, with the program to test on it and, for `launch`,
+   **maxivmac INIT** in its System Folder (above).  Once, in a window.
+3. A script, here `smoke.dbg`:
+
+```
+# smoke.dbg - boot, start the program, check what it says, keep a picture
+set default-timeout 120s
+wait text "Special"                      # the Finder has drawn its menu bar
+launch "Test Disk:My App"                # fails the run if it does not start
+expect text "My App is ready" 30s recent 60s # status 1 if it never says so
+wait for 2t                              # let the screen catch up
+screenshot "result"
+exit 0
+```
+
+```sh
+MAXIVMAC_OUT_DIR=out maxivmac --model=MacSE --headless --disk-snapshot \
+    --shared=shared --dbg-script=smoke.dbg test.hfs
+echo "status $?"        # 0 passed; see the table below for the rest
+```
+
+`--disk-snapshot` leaves `test.hfs` as it was, `--shared=shared` (optional)
+shows that host folder on the desktop as a volume named after it, and the picture is
+`out/result.png`.  Replace the disk name, the program's path and its text with
+your own.
+
+## Address errors (--report-odd-access)
+
+A 68000 (Plus, SE, Classic) stops with system error 2 on a word or long access
+at an odd address.  The emulator carries on, so such a bug passes every test
+here and fails on the real Mac.  With `--report-odd-access` each place in the
+guest that does it is printed once, on stderr:
+
+```
+odd access: word read at $00000E19, pc near $004347F6, a0=... instruction 5987169
+odd access: long write at $001FF001, pc near $0001A2B4, a0=... instruction 90211; running application "My App"; CODE 2 +$01A4; procedure DrawScore
+```
+
+- `at` is the odd address, `pc near` the instruction (the program counter may
+  already point a few bytes past it).
+- `CODE 2 +$01A4` is segment 2 of the running application, 0x1A4 bytes in, as
+  its linker map counts them.  `procedure` is shown when the program was built
+  with MacsBug symbols; otherwise look the offset up in the link map.
+- A line without those names is from the ROM or the system.  The Mac SE ROM
+  makes one such access at start-up.
+- A report does **not** change the exit status.  To fail a test on it, keep
+  stderr and search it: `grep -q 'odd access.*running application "My App"'`.
+- Only 68000 models check; `--report-odd-access` with a 68020 model is refused
+  (exit status 2).
+
 ## Core model
 
 Scripting is built on two existing debugger concepts:
@@ -42,7 +115,9 @@ maxivmac --model=MacPlus --debugger --dbg-script=build.dbg boot.hfs    # visible
 ```
 
 `boot.hfs` is your own System disk; the disk is written to unless you add
-`--disk-snapshot`.  `--headless` needs `--model` (or a `.mac` file).
+`--disk-snapshot`.  `--headless` needs `--model` (or a `.mac` file).  The ROM
+is `<MODEL>.ROM` in the current directory or `data/roms/`, or `--rom=PATH`
+([BUILDING.md](../BUILDING.md) lists every place searched).
 
 `--headless` runs without a window at maximum speed (a cold System 6 boot
 to the Finder takes ~2.5 s of wall time).  Without `--debugger`, the
@@ -52,12 +127,19 @@ you what happened:
 | Status | Meaning |
 |---|---|
 | 0 | the script ran to the end (`[script completed]`) or ran `exit 0` |
-| 1 | the script failed: an `expect` was not met, `fail` ran, `exit 1`, something a command asked for did not happen (a screenshot not saved, a folder not mounted, a `launch` the guest never took), or the emulated Mac stopped before the script ended |
-| 2 | it is written wrongly: a bad option, an unreadable script file, an unknown or ambiguous command, an argument that cannot be understood (a bad setting or timeout, an unresolvable symbol, key or trap), a `commands` block |
+| 1 | the script failed: an `expect` was not met, `fail` ran, `exit 1`, something a command asked for did not happen (a screenshot not saved, a folder not mounted, a `launch` whose program did not start), or the emulated Mac stopped before the script ended |
+| 2 | it is written wrongly: a bad option, an unreadable script file, an unknown or ambiguous command, an argument that cannot be understood (a bad setting or timeout, an unresolvable symbol, key or trap), words left over after a command, a `commands` block |
 | 3 | something asked for at start is not there (ROM, disk image, network) |
 | 4 | a `wait` ran out of time |
 
-Any non-zero status is a failure; `exit N` sets whatever status you give it.
+Any non-zero status is a failure; `exit N` sets the status you give it, 0 to
+255.
+
+Each command takes exactly the arguments shown on this page: anything missing,
+empty or left over is an error.  Quote text and paths that hold spaces or `/`
+(an unquoted `/` is read as an operator).  A comment starts with `#`, on a line
+of its own or after a command and a space.  `step`, `stepi`, `next`, `finish`
+and `until` work in a script: the next line runs when they are done.
 
 A command that does not get what it asked for ends the run at once, and
 the report names the script file, line and command:
@@ -113,7 +195,8 @@ Runs the file's lines in place: they execute next, before the lines that
 follow the `source` line, and a `wait` inside the file suspends the whole
 script as usual.  The path is relative to the emulator's **current working
 directory** (not the script's), and must be quoted when it contains `/`
-(the tokenizer reads an unquoted `/` as an operator).
+(the tokenizer reads an unquoted `/` as an operator).  Files may be nested 16
+deep (more is taken to be a file that sources itself: status 2).
 
 ## New breakpoint types
 
@@ -152,8 +235,8 @@ Consequences worth knowing:
   for something already on screen use `wait screen`, or pull the menu down
   again (`mousedown`) so it is redrawn.
 - The match fires while the guest is still drawing.  The framebuffer shown
-  by `screenshot` is updated at the end of each 60 Hz tick, so add a short
-  `wait for 100ms` before a screenshot that should contain the text.
+  by `screenshot` is updated at the end of each guest tick, so add
+  `wait for 2t` (two ticks) before a screenshot that should contain the text.
 - Text rendered by other means (bitmap fonts blitted by an application,
   QuickDraw `CopyBits` of pre-rendered text, PICTs) is invisible to it.
 - Needs `data/debug/traps.def` (found automatically, see BUILDING.md).
@@ -171,7 +254,7 @@ break screen "reference.png" <percent>
 ```
 
 Fire when the framebuffer matches a reference PNG.  Checked once per
-tick (60 Hz).
+guest tick.
 
 Match is by percentage of identical pixels.  Default threshold is
 99.85% — just enough to ignore a 16×16 cursor anywhere on a 512×342
@@ -216,13 +299,15 @@ number, `20s` or `20 s`) make durations readable:
 | `ms` | emulated milliseconds |
 | `M`, `k` | x 1,000,000 / x 1,000 **raw units** (not cycles) |
 | `c` | raw units (explicit) |
+| `t` | guest ticks (60 per guest second, whatever the speed) |
 | `off`, `none` | no timeout (only valid where a timeout is expected) |
 
 Prefer `s`/`ms`; the `M`/`k` forms are small amounts of emulated time
 (1M = 2 ms on a Plus).
 
 The default timeout is 60 s emulated (`set default-timeout`).  Timeouts
-are checked once per 60 Hz tick, so the granularity is ~17 ms.
+are checked once per guest tick: about 266 ms of script time at the default
+speed, about 17 ms at `--speed=0`.  A suffix not in the table is an error.
 
 ## The `wait` command
 
@@ -263,7 +348,8 @@ wins.  The timeout defaults to the value set by `set default-timeout`; `wait ...
 - Save `timeout-screenshot.png` in the current working directory
 - In unattended script mode (`--dbg-script` without `--debugger`): exit
   with status 4
-- With `--debugger` / interactive: drop to the debugger prompt
+- With `--debugger` the run ends with status 4 too; to look around before a
+  script gives up, put a `break` or `debugger` line in it
 
 **Interactive use:** If you type `wait` at the prompt with no pending
 script, it behaves like `tbreak <condition>` + `continue` — stops
@@ -388,6 +474,9 @@ say `timeout <duration>`, which means the same.
 
 ### type
 
+Inside quotes, `\"` is a quote and `\\` a backslash; any other backslash is
+an ordinary one.
+
 ```
 type "hello world"
 ```
@@ -464,9 +553,13 @@ guest runs when the script next waits, so follow them with `wait for` or
 `wait text`.  Gestures queue behind each other (a `mouseup` after a
 `drag` is delivered after the drag completes).
 
-**Timing.**  The emulated mouse is sampled once per 60 Hz tick: one event
-per tick, and after a button event the device ignores input for 4 ticks.
-The gestures space their events in whole ticks to respect that:
+**Timing.**  The emulated mouse takes one event per **guest** tick, and after
+a button event ignores input for 4 guest ticks.  The gestures space their
+events in units of 1/60 s of *script* time (the "ticks" below), which are guest
+ticks only at `--speed=0`; at the default speed events queued closer together
+are delivered on successive guest ticks, so a `hold` shorter than a few guest
+ticks (about 1 s of script time at 16x) is stretched.  `click x1 y1 x2 y2` is
+an older spelling of `drag`.
 
 | Gesture | Timeline |
 |---|---|
@@ -486,7 +579,7 @@ info keys
 ```
 
 Show the pending input queue — future key-down/key-up events and
-their scheduled cycle counts.  Useful for debugging when keystrokes
+the time (in units) each is due.  Useful for debugging when keystrokes
 aren't being consumed as expected.
 
 ### clearkeys
@@ -520,11 +613,22 @@ Useful for discovering what strings to match with `wait text` or
 
 ```
 launch "Shared Drive:My App"
+launch "Test Disk:My App" 60s    # how long it may take to appear
 ```
 
-Launch an application by its Mac path.  The INIT handles this via
-the host→guest command channel — the emulator tells the INIT to
-call `_Launch` with the given path.
+Launch an application by its Mac path and wait until it is running.  The INIT
+handles this via the host→guest command channel — the emulator tells the INIT
+to call `_Launch` with the given path.
+
+The command succeeds when the guest's running application carries the file's
+name and has stayed so for half a guest second.  If that has not happened in
+time (default 20 guest seconds: no INIT, a wrong path, a damaged program or a
+file that is not one) the run fails with `LAUNCH FAILED` and status 1.  Half a
+guest second is 8 s of script time at the default speed, so what the program drew
+first is by then older than `recent`'s 5 s: check for it with a window
+(`expect text "Ready" 30s recent 60s`).  In an
+`on` handler it is checked while the script's own wait goes on, and a script
+that ends before the program appeared fails.
 
 The INIT's jGNE filter runs in the context of the current app, so
 `_Launch` is valid — it terminates the current app and starts the
@@ -548,9 +652,9 @@ exits with status 1 in unattended mode.
 On `fail` and on a `wait` timeout, `fail-screenshot.png` /
 `timeout-screenshot.png` are saved the same way.
 
-The framebuffer is updated once per 60 Hz tick, so a screenshot taken
+The framebuffer is updated once per guest tick, so a screenshot taken
 in the same instant a `wait text` fires may not show that text yet; put
-`wait for 100ms` first.
+`wait for 2t` first (see [Script time and guest time](#script-time-and-guest-time)).
 
 ### exittoshell
 
@@ -692,5 +796,5 @@ key return
 # Back to editor = build complete
 wait text "SharedDrive.c"
 shutdown
-wait for 5s
+wait text "switch off" 60s
 ```

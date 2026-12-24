@@ -24,18 +24,20 @@ desktop with its own volume name, drive number, and VCB.
 - **Command-line flag.**  Directories are mounted at launch with
   `--shared`:
   ```
-  maxivmac --shared ./shared --shared /tmp --shared ~/Pictures
+  maxivmac --model=MacPlus --shared ./shared --shared /tmp --shared ~/Pictures disk.hfs
   ```
   Each `--shared` flag mounts the given host path as a new shared
   volume.
 - **Debugger command.**  While the emulator is running, the debugger
   can mount or unmount directories on the fly:
   ```
-  drive mount /tmp
-  drive mount ~/Documents
+  drive mount "/tmp"
+  drive mount "./shared"
   drive list
   drive unmount 1
   ```
+
+  Put the path in quotes.  `~` is not expanded here: write the path out.
 - **[NEW] Drag-and-drop.**  Dragging a host folder onto the emulator
   window mounts it as a new shared drive.  The volume appears on the
   Mac desktop after a brief delay (disk-inserted event).

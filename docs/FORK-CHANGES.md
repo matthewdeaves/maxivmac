@@ -7,7 +7,7 @@ still listens on every interface, `--speed=255`/`max` still works).
 ## New (one command each)
 
 `disk.hfs` is your own System disk and `MacPlus.ROM` or `MacSE.ROM` your own
-ROM, found as upstream finds it.
+ROM, in the current directory or `data/roms/`, or named with `--rom=`.
 
 | Feature | Try it |
 |---|---|
@@ -41,7 +41,11 @@ often carried on and exited 0 after an error.
 | Area | Now | Was |
 |---|---|---|
 | `wait` timeout | exit 4 (`expect` exits 1) | exit 1 |
-| unknown option or bad value for one | exit 2 | exit 1, or ignored |
+| unknown option or bad value for one (an empty value, `--ram=banana`) | exit 2 | exit 1, or ignored |
+| an option or `.mac` key given twice; a surplus or empty argument to a script command; `exit` outside 0 to 255 | exit 2 | the last one won, or the rest was ignored |
+| something asked for that cannot take effect (`--eth*` without an adapter, `--report-odd-access` on a 68020, `--verify` with `--speed`) | exit 2 | silently ignored |
+| options given beside a `.mac` file | merged; the command line wins (`--model` is refused) | dropped |
+| `launch` of a program that does not start | `LAUNCH FAILED`, exit 1 | carried on |
 | bad or unknown script command (including `build-init.sh` scripts in the GUI build) | names file, line and text; exit 2 | reported and the script carried on |
 | script asks for what is not there (a `source` file, a symbol, a setting, a reference picture, an untypable character, a failed screenshot or `drive mount`) | ends the run with 2 or 1; an interactive prompt only reports it | carried on |
 | script that stops early (guest shut down with script left, or `launch`/`shutdown` not followed by a `wait`) | exit 1 | exit 0 |
@@ -54,7 +58,7 @@ often carried on and exited 0 after an error.
 
 | Area | Now | Was |
 |---|---|---|
-| time suffixes `s`, `ms` | emulated time (the Mac's clock) | 8,000,000 scheduler units per "second", about 16 ms on a Plus. Raw numbers, `k` and `M` are unchanged |
+| time suffixes `s`, `ms`, `t` | emulated CPU time; the guest sees 1/2^speed of it (1/16 by default); `t` counts guest ticks ([more](features/SCRIPTING.md#script-time-and-guest-time)) | 8,000,000 scheduler units per "second", about 16 ms on a Plus. Raw numbers, `k` and `M` are unchanged |
 | `wait` default timeout | 60 s emulated (`set default-timeout`, which now works; `timeout` is an old spelling) | 40,000,000 units (about 80 ms) |
 | `clear` | a command (`clear text`), so it no longer abbreviates `clearkeys`; likewise `ex` is now ambiguous (`exittoshell`, `expect`) | abbreviations of `clearkeys` and `exittoshell` |
 | script `key` | down for two of the guest's 60 Hz ticks (whatever `--speed`); `key ... hold <duration>` for longer | a very short press (about 0.16 ms), too brief for programs that poll the keyboard |
@@ -70,7 +74,7 @@ often carried on and exited 0 after an error.
 
 | Area | Now | Was |
 |---|---|---|
-| `--speed` / `--scale` | whole number in range (speed 0..5, 255 or `max`; scale 1..16), else warning and ignored | `atoi`, anything went through |
+| `--speed` / `--scale` | whole number in range (speed 0..5, 255 or `max`; scale 1..16), else exit 2 | `atoi`, anything went through |
 | CPU: X flag after `ASR`/`ASL` | correct when an instruction reads it later | could be wrong |
 | Restart | re-inserts the startup disks | disks were gone |
 | SCSI | a real NCR5380 bus model with targets on any ID | a stub |
