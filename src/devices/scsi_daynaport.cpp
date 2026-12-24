@@ -275,8 +275,7 @@ scsi::Step DaynaPortTarget::handle(uint8_t lun)
 		case kEnable:
 			enabled_ = (cdb_[5] & 0x80) != 0;
 			// Discard old packets on either transition, with bounded work.
-			for (int i = 0; i < 64 && eth_->peekSize(); i++)
-				eth_->receive(std::span<uint8_t>(buf_.data(), kEthMaxFrame));
+			eth_->clear();
 			return done();
 		case kModeSense: // matches BlueSCSI's no-data MODE SENSE
 		case kVendor80:
@@ -379,8 +378,7 @@ void DaynaPortTarget::busReset()
 	mac_ = defaultMac_;
 	multicast_.clear();
 	allMulticast_ = false;
-	for (size_t i = 0; i < kEthRxQueueFrames + 1 && eth_->peekSize(); i++)
-		eth_->receive(std::span<uint8_t>(buf_.data(), kEthMaxFrame));
+	eth_->clear();
 	SCSI_LOG("dayna: reset");
 }
 

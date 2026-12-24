@@ -149,6 +149,28 @@ TEST_CASE("eth latency: the DaynaPORT READ after a WRITE is empty until the late
 	CHECK(t.stats().rxFrames == 1);
 }
 
+TEST_CASE("eth latency: a bus reset or ENABLE also drops the frames still being held")
+{
+	for (const bool reset : {true, false})
+	{
+		CAPTURE(reset);
+		Rig r(100);
+		Echo *fake = r.fake;
+		DaynaPortTarget t(std::move(r.lat));
+		const uint8_t enable[6] = {0x0E, 0, 0, 0, 0, 0x80};
+		t.command(0, enable);
+		fake->inject(makeFrame(60, 7));
+		t.backend().poll(); // held, not yet visible
+		if (reset) t.busReset();
+		t.command(0, enable);
+		r.now += 100;
+		const uint8_t read[6] = {0x08, 0, 0, 0x05, 0xF4, 0xC0};
+		const scsi::Step s = t.command(0, read);
+		CHECK(s.in.size() == 6); // the empty record: nothing from before
+		CHECK(t.stats().rxFrames == 0);
+	}
+}
+
 TEST_CASE("eth latency: --eth-latency durations")
 {
 	const uint64_t hz = 7'833'600ull * 8;

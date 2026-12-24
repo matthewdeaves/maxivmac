@@ -84,7 +84,9 @@ Fixes, each with a test in `test/test_daynaport.cpp`:
    multicast list; receive filtering passes our MAC, broadcast and listed
    multicast only.
 7. Bus reset and BUS DEVICE RESET restore the power-on state (disabled,
-   default MAC, empty multicast list, queue and sense cleared). ABORT does not.
+   default MAC, empty multicast list, queue and sense cleared, including frames
+   still held back by `--eth-latency`; ENABLE and disable discard them too).
+   ABORT does not.
    Sense data lasts until the next command other than INQUIRY and REQUEST SENSE.
 
 The NCR5380 bus gained `ScsiTarget::cdbLength()` so the Dayna vendor opcode

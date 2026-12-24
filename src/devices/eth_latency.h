@@ -68,6 +68,12 @@ public:
 		return n;
 	}
 
+	void clear() override
+	{
+		held_.clear();
+		inner_->clear();
+	}
+
 	void poll() override
 	{
 		inner_->poll();

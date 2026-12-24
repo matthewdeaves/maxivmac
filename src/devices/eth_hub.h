@@ -90,6 +90,12 @@ public:
 	bool send(std::span<const uint8_t> frame) override;
 	size_t peekSize() const override { return rx_.peekSize(); }
 	size_t receive(std::span<uint8_t> dst) override { return rx_.pop(dst); }
+	// Datagrams already waiting in the socket arrived before now: take them too.
+	void clear() override
+	{
+		poll();
+		rx_.clear();
+	}
 	void poll() override;
 	uint64_t droppedFrames() const override { return rx_.dropped(); }
 	bool sharesLan() const override { return true; }
