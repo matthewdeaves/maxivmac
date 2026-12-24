@@ -339,6 +339,9 @@ void Ncr5380::enterStep(const scsi::Step &first)
 	setPhase(Phase::Status, true);
 }
 
+// ackRise and ackFall are over STYLE.md's complexity limit: each is one switch on
+// the bus phase, and the handshake reads best with its phases side by side.
+
 /* ACK asserted: the byte offered (or requested) in the current phase is
    transferred.  REQ drops. */
 void Ncr5380::ackRise()

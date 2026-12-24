@@ -148,6 +148,7 @@ scsi::Step DaynaPortTarget::command(uint8_t lun, std::span<const uint8_t> cdb)
 	return s;
 }
 
+// Over STYLE.md's complexity limit: the device's command table, one case each.
 scsi::Step DaynaPortTarget::handle(uint8_t lun)
 {
 	const size_t size = (size_t(cdb_[3]) << 8) | cdb_[4];

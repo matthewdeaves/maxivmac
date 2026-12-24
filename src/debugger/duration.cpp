@@ -106,6 +106,7 @@ bool IsDurationUnit(std::string_view u)
 	return u == "s" || u == "ms" || u == "t" || u == "M" || u == "k" || u == "K" || u == "c";
 }
 
+// Over STYLE.md's complexity limit: one branch per way of writing a time.
 bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 						 uint64_t unitsPerSecond, uint64_t &out, size_t &used,
 						 uint64_t unitsPerTick)
