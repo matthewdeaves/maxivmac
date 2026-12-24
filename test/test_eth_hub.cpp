@@ -259,6 +259,9 @@ TEST_CASE("eth hub: the factory builds hub:HOST:PORT, falls back to no network o
 	CHECK(std::string(b->name()) == "hub");
 	CHECK(b->linkUp());
 	CHECK(b->sharesLan());
+	auto bare = CreateEthBackend("hub", {}); // ethhub's own default, 127.0.0.1:5555
+	REQUIRE(bare);
+	CHECK(std::string(bare->name()) == "hub");
 	auto bad = CreateEthBackend("hub:nonsense", {});
 	REQUIRE(bad);
 	CHECK(std::string(bad->name()) == "none");

@@ -324,6 +324,10 @@ boot "bad --eth-latency"                   2 "bad --eth-latency" --scsi3=daynapo
 boot "unknown SCSI device"                 2 "unknown --scsi3" --scsi3=daynaprot
 boot "bad --net-redir"                     2 "bad --net-redir" --net-redir=tcp:nonsense
 boot "unknown serial mode"                 2 "unknown serial mode" --serial-a=lopback
+boot "--eth and --scsiN take a separate value" 0 "DaynaPORT" --scsi3 daynaport --eth none --eth-latency 1ms
+boot "separate --net-redir value"         2 "bad --net-redir" --net-redir tcp:nonsense
+boot "--eth with no value"                2 "needs a value" --eth
+boot "bare --eth=hub joins 127.0.0.1:5555" 0 "backend hub" --scsi3=daynaport --eth=hub
 boot "missing hub key file"                3 "start-up failed" --scsi3=daynaport \
     --eth=hub:127.0.0.1:5555,key=/nonexistent/key
 

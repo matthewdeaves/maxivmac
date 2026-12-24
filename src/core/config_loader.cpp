@@ -280,6 +280,19 @@ static void CheckDeviceOptions(const LaunchConfig &lc)
 	}
 }
 
+static bool IsScsiOption(const char *arg)
+{
+	return strncmp(arg, "--scsi", 6) == 0 && arg[6] >= '0' && arg[6] <= '6';
+}
+
+// The fork's options that need a value, written without the "=".
+static bool TakesSeparateValue(const char *arg)
+{
+	for (const char *name : {"--eth", "--eth-mac", "--eth-latency", "--net-redir", "--slip-redir"})
+		if (strcmp(arg, name) == 0) return true;
+	return IsScsiOption(arg) && arg[7] == '\0';
+}
+
 /*
 	Parse all command-line arguments into a LaunchConfig.
 	Unrecognised arguments are treated as disk image paths.
@@ -292,6 +305,15 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 	for (int i = 1; i < argc; ++i)
 	{
 		const char *arg = argv[i];
+
+		// "--eth slirp" as well as "--eth=slirp", as the older options allow.
+		std::string joined;
+		if (TakesSeparateValue(arg))
+		{
+			if (i + 1 >= argc || argv[i + 1][0] == '-') BadUsage(std::string(arg) + " needs a value");
+			joined = std::string(arg) + "=" + argv[++i];
+			arg = joined.c_str();
+		}
 
 		if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0)
 		{
@@ -495,7 +517,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 			lc.ethLatency = arg + 14;
 			continue;
 		}
-		if (strncmp(arg, "--scsi", 6) == 0 && arg[6] >= '0' && arg[6] <= '6' && arg[7] == '=')
+		if (IsScsiOption(arg) && arg[7] == '=')
 		{
 			lc.scsiTargets[arg[6] - '0'] = arg + 8;
 			continue;

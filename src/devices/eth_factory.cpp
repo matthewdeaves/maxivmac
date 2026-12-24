@@ -69,7 +69,8 @@ std::unique_ptr<EthernetBackend> makeHub(const EthSpec &spec, const std::vector<
 	{
 		return noNetwork(err);
 	}
-	auto h = EthHub::create(spec.arg, err, std::move(opt));
+	// A bare "hub" is the hub tool's own default address.
+	auto h = EthHub::create(spec.arg.empty() ? "127.0.0.1:5555" : spec.arg, err, std::move(opt));
 	if (!h) return noNetwork(err);
 	return h;
 }
