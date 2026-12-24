@@ -14,6 +14,8 @@
 #include "devices/eth_spec.h"
 #include "devices/scsi_daynaport.h"
 
+// Over STYLE.md's function length limit: a flat list of the device types, each
+// parsing its own options and returning its own error.
 std::unique_ptr<scsi::ScsiTarget> CreateScsiTarget(const std::string &typeSpec, int id,
 													const ScsiTargetOptions &opt)
 {

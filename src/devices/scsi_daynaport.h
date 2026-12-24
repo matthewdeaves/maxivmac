@@ -83,6 +83,15 @@ private:
 
 	bool accepts(std::span<const uint8_t> frame) const;
 	scsi::Step handle(uint8_t lun);
+	// The commands of handle() that are more than a line or two.
+	scsi::Step requestSense();
+	scsi::Step inquiry(uint8_t lun);
+	scsi::Step read(size_t size);
+	void dropUnreadable(size_t size, size_t rec);
+	bool takeRecord(size_t at, size_t pk, size_t n);
+	scsi::Step getMac();
+	scsi::Step write(size_t size);
+	scsi::Step setMulticast(size_t size);
 	scsi::Step handleDataOut();
 	scsi::Step error(uint8_t senseKey);
 	scsi::Step dataIn(size_t n);

@@ -12,6 +12,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+void secureZero(void *p, size_t n)
+{
+	volatile uint8_t *v = static_cast<volatile uint8_t *>(p);
+	while (n--) *v++ = 0;
+}
+
 namespace
 {
 constexpr uint32_t K[64] = {
@@ -23,12 +29,6 @@ constexpr uint32_t K[64] = {
 	0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
 	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
 	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-
-void secureZero(void *p, size_t n)
-{
-	volatile uint8_t *v = static_cast<volatile uint8_t *>(p);
-	while (n--) *v++ = 0;
-}
 
 constexpr uint32_t ror(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 
@@ -143,6 +143,8 @@ std::array<uint8_t, kHubHelloLen> makeHubHello(std::span<const uint8_t> key, uin
 	return h;
 }
 
+// Over STYLE.md's function length limit: the checks on the key file are one
+// sequence on one open descriptor, and every exit must wipe the same buffer.
 bool loadHubKey(const std::string &path, std::vector<uint8_t> &key, std::string &err)
 {
 	const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC); // non-blocking: a FIFO must not hang the start

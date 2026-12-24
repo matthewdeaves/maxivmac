@@ -161,101 +161,15 @@ scsi::Step DaynaPortTarget::handle(uint8_t lun)
 			// Present means ready; link state is not a SCSI condition.
 			return done();
 		case kRequestSense:
-			// Dayna's zero-allocation REQUEST SENSE returns nine bytes.
-			buf_[0] = 0x70;
-			buf_[2] = sense_;
-			buf_[7] = 1;
-			sense_ = 0;
-			return dataIn(cdb_[4] ? std::min<size_t>(cdb_[4], 9) : 9);
+			return requestSense();
 		case kInquiry:
-			if (cdb_[1] & 1) return error(kIllegalRequest);
-			buf_[0] = lun ? 0x7F : 3;
-			buf_[2] = 1;
-			buf_[4] = 31;
-			std::memcpy(buf_.data() + 8, "Dayna   SCSI/Link       2.0f", 28);
-			return dataIn(std::min<size_t>(cdb_[4], 37));
+			return inquiry(lun);
 		case kRead:
-		{
-			// The boot-time size-one probe must fail without a data phase.
-			if (size < 6) return error(kIllegalRequest);
-			// One record [size:2][flags:4][frame+FCS] per READ; with the multiFrame
-			// option, pack as many whole records as fit.
-			// A frame that does not fit after others stays queued for the next
-			// READ; one that cannot fit at all is dropped.  The "more" flag is set in
-			// a record's header when another frame follows it (in this transfer
-			// or still queued), so the driver knows to keep reading.
-			const size_t room = std::min(size, buf_.size());
-			size_t total = 0, last = 0;
-			while (enabled_ && eth_->linkUp())
-			{
-				if (total && !opt_.multiFrame) break;
-				const size_t pk = eth_->peekSize();
-				if (!pk) break;
-				// Ethernet minimum excludes FCS; backends may omit padding.
-				const size_t n = std::max<size_t>(pk, 60);
-				const size_t rec = kReadHeader + n + 4;
-				if (total + rec > room)
-				{
-					if (!total)
-					{
-						// Can never fit this READ.  Refusing it with CHECK CONDITION and
-						// leaving it queued would wedge receive: the driver never sends
-						// REQUEST SENSE and retries with the same length, so every later
-						// READ would fail the same way.  Drop it and answer with the empty
-						// (six-byte) header.
-						SCSI_LOG("dayna: READ of %zu bytes cannot hold a %zu byte record: frame dropped", size, rec);
-						eth_->receive(std::span<uint8_t>(buf_.data() + kReadHeader, kEthMaxFrame));
-						bump(stats_.rxOversize);
-					}
-					break; // otherwise the frame stays queued for the next READ
-				}
-				uint8_t *r = buf_.data() + total;
-				eth_->receive(std::span<uint8_t>(r + kReadHeader, pk));
-				std::fill(r + kReadHeader + pk, r + kReadHeader + n, 0); // pad
-				if (!accepts(std::span<const uint8_t>(r + kReadHeader, pk)))
-				{
-					bump(stats_.rxFiltered);
-					continue;
-				}
-				const uint32_t crc = crc32(r + kReadHeader, n);
-				for (int i = 0; i < 4; i++) r[kReadHeader + n + i] = uint8_t(crc >> (8 * i));
-				bump(stats_.rxFrames);
-				readFrames_++;
-				r[0] = uint8_t((n + 4) >> 8);
-				r[1] = uint8_t(n + 4);
-				if (total) buf_[last + 5] |= kMoreFlag;
-				last = total;
-				total += rec;
-			}
-			if (total && eth_->peekSize()) buf_[last + 5] |= kMoreFlag;
-			return dataIn(total ? total : kReadHeader);
-		}
+			return read(size);
 		case kGetMac:
-			// MAC, then three big-endian counters: frame alignment errors, CRC
-			// errors (neither can occur here) and frames lost.
-			std::copy(mac_.begin(), mac_.end(), buf_.begin());
-			{
-				const uint32_t lost = rxDropped();
-				for (int i = 0; i < 4; i++) buf_[14 + i] = uint8_t(lost >> (24 - 8 * i));
-			}
-			// 18 = 6 (MAC) + 3 * 4 (counters): the record BlueSCSI-v2 calls
-			// RETRIEVE_STATS.  Hardware returns all of it even for the
-			// diagnostics' size-six CDB, and so does the donor.
-			return dataIn(18);
+			return getMac();
 		case kWrite:
-			if (!enabled_) return error(kNotReady);
-			if (cdb_[5] == 0)
-			{
-				if (size < kEthHeaderLen || size > kEthMaxFrame) return error(kIllegalRequest);
-				return dataOut(size);
-			}
-			if (cdb_[5] == 0x80)
-			{
-				// Four-byte record headers; a zero-length record terminates.
-				writeHeader_ = true;
-				return dataOut(4);
-			}
-			return error(kIllegalRequest);
+			return write(size);
 		case kSetMode:
 			// 0x40: set the adapter's MAC address (6 data bytes).
 			if (cdb_[5] == 0x40)
@@ -265,13 +179,7 @@ scsi::Step DaynaPortTarget::handle(uint8_t lun)
 			}
 			return done();
 		case kSetMulticast:
-			if (size > kBufSize || size % 6) return error(kIllegalRequest);
-			if (!size) // no data phase: an empty list
-			{
-				length_ = 0;
-				return dataOutDone();
-			}
-			return dataOut(size);
+			return setMulticast(size);
 		case kEnable:
 			enabled_ = (cdb_[5] & 0x80) != 0;
 			// Discard old packets on either transition, with bounded work.
@@ -283,6 +191,132 @@ scsi::Step DaynaPortTarget::handle(uint8_t lun)
 		default:
 			return error(kIllegalRequest);
 	}
+}
+
+scsi::Step DaynaPortTarget::requestSense()
+{
+	// Dayna's zero-allocation REQUEST SENSE returns nine bytes.
+	buf_[0] = 0x70;
+	buf_[2] = sense_;
+	buf_[7] = 1;
+	sense_ = 0;
+	return dataIn(cdb_[4] ? std::min<size_t>(cdb_[4], 9) : 9);
+}
+
+scsi::Step DaynaPortTarget::inquiry(uint8_t lun)
+{
+	if (cdb_[1] & 1) return error(kIllegalRequest);
+	buf_[0] = lun ? 0x7F : 3;
+	buf_[2] = 1;
+	buf_[4] = 31;
+	std::memcpy(buf_.data() + 8, "Dayna   SCSI/Link       2.0f", 28);
+	return dataIn(std::min<size_t>(cdb_[4], 37));
+}
+
+// One record [size:2][flags:4][frame+FCS] per READ; with the multiFrame option,
+// pack as many whole records as fit.  A frame that does not fit after others
+// stays queued for the next READ; one that cannot fit at all is dropped.  The
+// "more" flag is set in a record's header when another frame follows it (in
+// this transfer or still queued), so the driver knows to keep reading.
+scsi::Step DaynaPortTarget::read(size_t size)
+{
+	// The boot-time size-one probe must fail without a data phase.
+	if (size < 6) return error(kIllegalRequest);
+	const size_t room = std::min(size, buf_.size());
+	size_t total = 0, last = 0;
+	while (enabled_ && eth_->linkUp())
+	{
+		if (total && !opt_.multiFrame) break;
+		const size_t pk = eth_->peekSize();
+		if (!pk) break;
+		// Ethernet minimum excludes FCS; backends may omit padding.
+		const size_t n = std::max<size_t>(pk, 60);
+		const size_t rec = kReadHeader + n + 4;
+		if (total + rec > room)
+		{
+			if (!total) dropUnreadable(size, rec);
+			break; // otherwise the frame stays queued for the next READ
+		}
+		if (!takeRecord(total, pk, n)) continue;
+		if (total) buf_[last + 5] |= kMoreFlag;
+		last = total;
+		total += rec;
+	}
+	if (total && eth_->peekSize()) buf_[last + 5] |= kMoreFlag;
+	return dataIn(total ? total : kReadHeader);
+}
+
+// A frame that can never fit this READ.  Refusing it with CHECK CONDITION and
+// leaving it queued would wedge receive: the driver never sends REQUEST SENSE
+// and retries with the same length, so every later READ would fail the same
+// way.  Drop it and answer with the empty (six-byte) header.
+void DaynaPortTarget::dropUnreadable(size_t size, size_t rec)
+{
+	SCSI_LOG("dayna: READ of %zu bytes cannot hold a %zu byte record: frame dropped", size, rec);
+	eth_->receive(std::span<uint8_t>(buf_.data() + kReadHeader, kEthMaxFrame));
+	bump(stats_.rxOversize);
+}
+
+// Dequeue one frame of pk bytes into a record at buf_[at], padded to n.  False
+// when it is not addressed to this adapter.
+bool DaynaPortTarget::takeRecord(size_t at, size_t pk, size_t n)
+{
+	uint8_t *r = buf_.data() + at;
+	eth_->receive(std::span<uint8_t>(r + kReadHeader, pk));
+	std::fill(r + kReadHeader + pk, r + kReadHeader + n, 0); // pad
+	if (!accepts(std::span<const uint8_t>(r + kReadHeader, pk)))
+	{
+		bump(stats_.rxFiltered);
+		return false;
+	}
+	const uint32_t crc = crc32(r + kReadHeader, n);
+	for (int i = 0; i < 4; i++) r[kReadHeader + n + i] = uint8_t(crc >> (8 * i));
+	bump(stats_.rxFrames);
+	readFrames_++;
+	r[0] = uint8_t((n + 4) >> 8);
+	r[1] = uint8_t(n + 4);
+	return true;
+}
+
+// MAC, then three big-endian counters: frame alignment errors, CRC errors
+// (neither can occur here) and frames lost.
+scsi::Step DaynaPortTarget::getMac()
+{
+	std::copy(mac_.begin(), mac_.end(), buf_.begin());
+	const uint32_t lost = rxDropped();
+	for (int i = 0; i < 4; i++) buf_[14 + i] = uint8_t(lost >> (24 - 8 * i));
+	// 18 = 6 (MAC) + 3 * 4 (counters): the record BlueSCSI-v2 calls
+	// RETRIEVE_STATS.  Hardware returns all of it even for the diagnostics'
+	// size-six CDB, and so does the donor.
+	return dataIn(18);
+}
+
+scsi::Step DaynaPortTarget::write(size_t size)
+{
+	if (!enabled_) return error(kNotReady);
+	if (cdb_[5] == 0)
+	{
+		if (size < kEthHeaderLen || size > kEthMaxFrame) return error(kIllegalRequest);
+		return dataOut(size);
+	}
+	if (cdb_[5] == 0x80)
+	{
+		// Four-byte record headers; a zero-length record terminates.
+		writeHeader_ = true;
+		return dataOut(4);
+	}
+	return error(kIllegalRequest);
+}
+
+scsi::Step DaynaPortTarget::setMulticast(size_t size)
+{
+	if (size > kBufSize || size % 6) return error(kIllegalRequest);
+	if (!size) // no data phase: an empty list
+	{
+		length_ = 0;
+		return dataOutDone();
+	}
+	return dataOut(size);
 }
 
 // Called after each complete DATA OUT record, not just at command end.

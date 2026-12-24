@@ -366,6 +366,8 @@ void Ncr5380::ackRise()
 
 /* ACK released: the target moves on and asserts REQ for the next byte or
    phase. */
+// Over STYLE.md's function length limit: the SCSI bus phase machine's one step,
+// one case per phase, kept together so the transitions can be read at once.
 void Ncr5380::ackFall()
 {
 	if (!ackPending_) return;

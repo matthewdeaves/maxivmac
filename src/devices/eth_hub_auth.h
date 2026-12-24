@@ -34,4 +34,7 @@ std::array<uint8_t, kHubHelloLen> makeHubHello(std::span<const uint8_t> key, uin
 // Reads a key file the way the hub does: a regular file readable by its owner
 // only (no group/other permission bits), trailing CR/LF stripped, 16..1024 bytes.
 // Returns false and sets `err` otherwise.
+/* Overwrite key material; the compiler may not drop the writes. */
+void secureZero(void *p, size_t n);
+
 bool loadHubKey(const std::string &path, std::vector<uint8_t> &key, std::string &err);

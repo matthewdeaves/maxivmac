@@ -26,12 +26,6 @@ struct EthHub::Peer
 
 namespace
 {
-void secureZero(uint8_t *p, size_t n)
-{
-	volatile uint8_t *v = p;
-	while (n--) *v++ = 0;
-}
-
 // Datagrams read per poll(): bounds the work of one tick under a flood.
 constexpr int kMaxReadsPerPoll = 128;
 } // namespace

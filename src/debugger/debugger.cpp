@@ -839,30 +839,32 @@ const ScriptLine *Debugger::currentScriptLine() const
 	return impl_->inScriptLine ? &impl_->activeLine : nullptr;
 }
 
+/* Remember the enclosing run (a breakpoint's commands can fire while a script
+   line is executing) and restore it however this one ends. */
+struct Debugger::RunScope
+{
+	Impl *impl;
+	std::vector<ScriptLine> *lines;
+	size_t index;
+	ScriptLine line;
+	bool in;
+	explicit RunScope(Impl *i)
+		: impl(i), lines(i->activeLines), index(i->activeIndex), line(i->activeLine),
+		  in(i->inScriptLine)
+	{
+	}
+	~RunScope()
+	{
+		impl->activeLines = lines;
+		impl->activeIndex = index;
+		impl->activeLine = line;
+		impl->inScriptLine = in;
+	}
+};
+
 void Debugger::executeScript(std::vector<ScriptLine> cmds)
 {
-	/* Remember the enclosing run (a breakpoint's commands can fire while a
-	   script line is executing) and restore it however this one ends. */
-	struct Scope
-	{
-		Impl *impl;
-		std::vector<ScriptLine> *lines;
-		size_t index;
-		ScriptLine line;
-		bool in;
-		explicit Scope(Impl *i)
-			: impl(i), lines(i->activeLines), index(i->activeIndex), line(i->activeLine),
-			  in(i->inScriptLine)
-		{
-		}
-		~Scope()
-		{
-			impl->activeLines = lines;
-			impl->activeIndex = index;
-			impl->activeLine = line;
-			impl->inScriptLine = in;
-		}
-	} scope(impl_);
+	RunScope scope(impl_);
 	impl_->activeLines = &cmds;
 
 	for (size_t i = 0; i < cmds.size(); ++i)

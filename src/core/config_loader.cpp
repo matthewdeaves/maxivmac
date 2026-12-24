@@ -293,6 +293,59 @@ static bool TakesSeparateValue(const char *arg)
 	return IsScsiOption(arg) && arg[7] == '\0';
 }
 
+// The fork's networking and SCSI options, in their "--opt=value" form.
+static bool ParseNetworkOption(LaunchConfig &lc, const char *arg)
+{
+	if (strncmp(arg, "--net-redir=", 12) == 0)
+	{
+		lc.netRedirs.push_back(arg + 12);
+		return true;
+	}
+	if (strncmp(arg, "--slip-redir=", 13) == 0) // former name of --net-redir
+	{
+		lc.netRedirs.push_back(legacyRedirAllInterfaces(arg + 13)); // upstream: all interfaces
+		return true;
+	}
+	if (strncmp(arg, "--eth=", 6) == 0)
+	{
+		lc.eth = arg + 6;
+		return true;
+	}
+	if (strncmp(arg, "--eth-mac=", 10) == 0)
+	{
+		lc.ethMac = arg + 10;
+		return true;
+	}
+	if (strncmp(arg, "--eth-latency=", 14) == 0)
+	{
+		lc.ethLatency = arg + 14;
+		return true;
+	}
+	if (IsScsiOption(arg) && arg[7] == '=')
+	{
+		lc.scsiTargets[arg[6] - '0'] = arg + 8;
+		return true;
+	}
+	return false;
+}
+
+// The checks and notes that need the whole command line.
+static void FinishLaunchConfig(LaunchConfig &lc, const std::string &badModel)
+{
+	if (!badModel.empty())
+	{
+		if (lc.unattended()) BadUsage("unknown model '" + badModel + "'");
+		fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", badModel.c_str());
+	}
+
+	CheckDeviceOptions(lc);
+	lc.romOnCommandLine = !lc.romPath.empty();
+	lc.deviceOnCommandLine = !lc.eth.empty() || !lc.netRedirs.empty() || !lc.serialA.empty() ||
+							 !lc.serialB.empty() ||
+							 std::any_of(lc.scsiTargets.begin(), lc.scsiTargets.end(),
+										 [](const std::string &t) { return !t.empty(); });
+}
+
 /*
 	Parse all command-line arguments into a LaunchConfig.
 	Unrecognised arguments are treated as disk image paths.
@@ -492,36 +545,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 			lc.serialB = arg + 11;
 			continue;
 		}
-		if (strncmp(arg, "--net-redir=", 12) == 0)
-		{
-			lc.netRedirs.push_back(arg + 12);
-			continue;
-		}
-		if (strncmp(arg, "--slip-redir=", 13) == 0) // former name of --net-redir
-		{
-			lc.netRedirs.push_back(legacyRedirAllInterfaces(arg + 13)); // upstream: all interfaces
-			continue;
-		}
-		if (strncmp(arg, "--eth=", 6) == 0)
-		{
-			lc.eth = arg + 6;
-			continue;
-		}
-		if (strncmp(arg, "--eth-mac=", 10) == 0)
-		{
-			lc.ethMac = arg + 10;
-			continue;
-		}
-		if (strncmp(arg, "--eth-latency=", 14) == 0)
-		{
-			lc.ethLatency = arg + 14;
-			continue;
-		}
-		if (IsScsiOption(arg) && arg[7] == '=')
-		{
-			lc.scsiTargets[arg[6] - '0'] = arg + 8;
-			continue;
-		}
+		if (ParseNetworkOption(lc, arg)) continue;
 		if (strncmp(arg, "--shared=", 9) == 0)
 		{
 			lc.sharedDirs.push_back(arg + 9);
@@ -640,18 +664,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 	/* --dbg-script implies --debugger (unless --debugserver is active) */
 	if (!lc.dbgScripts.empty() && !lc.debugger && lc.debugServerPath.empty()) lc.debugger = true;
 
-	if (!badModel.empty())
-	{
-		if (lc.unattended()) BadUsage("unknown model '" + badModel + "'");
-		fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", badModel.c_str());
-	}
-
-	CheckDeviceOptions(lc);
-	lc.romOnCommandLine = !lc.romPath.empty();
-	lc.deviceOnCommandLine = !lc.eth.empty() || !lc.netRedirs.empty() || !lc.serialA.empty() ||
-							 !lc.serialB.empty() ||
-							 std::any_of(lc.scsiTargets.begin(), lc.scsiTargets.end(),
-										 [](const std::string &t) { return !t.empty(); });
+	FinishLaunchConfig(lc, badModel);
 
 	return lc;
 }

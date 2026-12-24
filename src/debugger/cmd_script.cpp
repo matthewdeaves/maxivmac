@@ -117,6 +117,192 @@ static void WaitUsage(Debugger &dbg)
 					 "  duration/timeout: 5s, 500ms, 1M, 100k, off, or raw units");
 }
 
+/* Parse an optional timeout at args[idx]; advances idx past it.  Absent: the
+   default-timeout setting; "off": 0 (no timeout).  False (after printing an
+   error) when a token is present but is not a duration. */
+static bool ParseWaitBudget(Debugger &dbg, const std::vector<Token> &args, size_t &idx,
+							ScaledCycleCount &budget)
+{
+	budget = ScriptDefaultTimeout();
+	if (idx >= args.size() || args[idx].isEnd()) return true;
+	if (args[idx].isWord("recent")) return true; // no timeout given
+	uint64_t v;
+	size_t used;
+	if (!ParseDurationTokens(args, idx, ScriptUnitsPerSecond(), v, used))
+	{
+		ScriptError(dbg, "Error: cannot parse timeout (use 5s, 500ms, 1M, off or a number)");
+		return false;
+	}
+	idx += used;
+	budget = v;
+	return true;
+}
+
+/* The timeout at args[idx], if any, applied to the breakpoint. */
+static bool ParseDeadline(Debugger &dbg, const std::vector<Token> &args, size_t &idx,
+						  Debugger::Breakpoint &bp)
+{
+	ScaledCycleCount budget = 0;
+	if (!ParseWaitBudget(dbg, args, idx, budget)) return false;
+	bp.timeoutBudget = budget;
+	bp.timeoutAt = budget == 0 ? 0 : g_ict.getCurrent() + budget;
+	return true;
+}
+
+/* `recent [<window>]` at args[idx]: text drawn shortly before counts too.
+   False when there is nothing left to wait for (it was drawn, or a bad window). */
+static bool CheckRecentText(Debugger &dbg, const std::vector<Token> &args, size_t idx,
+							const std::string &pattern)
+{
+	if (idx >= args.size() || !args[idx].isWord("recent")) return true;
+	const uint64_t hz = ScriptUnitsPerSecond();
+	uint64_t window = kDefaultRecentSeconds * hz;
+	size_t used;
+	if (idx + 1 < args.size() && !args[idx + 1].isEnd() &&
+		!ParseDurationTokens(args, idx + 1, hz, window, used))
+	{
+		ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
+		return false;
+	}
+	ScaledCycleCount now = g_ict.getCurrent();
+	uint64_t since = (window == 0 || window > now) ? 0 : now - window;
+	auto *rec = ScriptTextHistory().find(pattern, since);
+	if (!rec) return true;
+	dbg.io().write("Text already drawn %.3f s ago (%s): \"%s\"\n", EmuSeconds(now - rec->time),
+				   rec->trap.c_str(), rec->text.c_str());
+	return false;
+}
+
+/* The WaitFor* helpers fill in the breakpoint for one kind of wait.  False:
+   nothing to arm (an error was printed, or the condition already holds). */
+static bool WaitForText(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
+{
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		WaitUsage(dbg);
+		return false;
+	}
+	bp.kind = Debugger::Breakpoint::Kind::Text;
+	bp.textPattern = args[1].text;
+	bp.what = "text \"" + bp.textPattern + "\"";
+	size_t idx = 2;
+	if (!ParseDeadline(dbg, args, idx, bp)) return false;
+	return CheckRecentText(dbg, args, idx, bp.textPattern);
+}
+
+static bool WaitForScreen(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
+{
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		WaitUsage(dbg);
+		return false;
+	}
+	bp.kind = Debugger::Breakpoint::Kind::Screen;
+	bp.what = "screen \"" + args[1].text + "\"";
+	if (!bp.screenMatcher.loadReference(args[1].text))
+	{
+		ScriptError(dbg, "Error: cannot load reference PNG '%s'", args[1].text.c_str());
+		return false;
+	}
+	size_t idx = 2;
+	if (!ParseDeadline(dbg, args, idx, bp)) return false;
+	// Optional threshold
+	if (idx < args.size() && args[idx].isNumber())
+		bp.screenMatcher.threshold = static_cast<float>(args[idx].numValue);
+	return true;
+}
+
+/* `wait for <duration>` sets a cycle breakpoint of its own. */
+static void WaitForDuration(Debugger &dbg, const std::vector<Token> &args)
+{
+	const uint64_t hz = ScriptUnitsPerSecond();
+	uint64_t dur;
+	size_t used;
+	if (!ParseDurationTokens(args, 1, hz, dur, used))
+	{
+		WaitUsage(dbg);
+		return;
+	}
+	ScaledCycleCount target = g_ict.getCurrent() + dur;
+	uint32_t id = dbg.setCycleBreak(target, true);
+	dbg.io().write("Waiting %'" PRIu64 " units = %.3f s emulated (bp %u)...\n", dur,
+				   static_cast<double>(dur) / static_cast<double>(hz), id);
+	dbg.setRunning();
+}
+
+static bool WaitForTrap(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
+{
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		WaitUsage(dbg);
+		return false;
+	}
+	uint32_t addr = 0;
+	uint16_t trapWord = 0;
+	uint16_t subtrapSel = 0;
+	if (!SymbolsResolve(args[1].text, addr, trapWord, subtrapSel))
+	{
+		ScriptError(dbg, "Cannot resolve '%s'", args[1].text.c_str());
+		return false;
+	}
+	bp.kind = Debugger::Breakpoint::Kind::Trap;
+	bp.trapWord = trapWord;
+	bp.subtrapSelector = subtrapSel;
+	size_t idx = 2;
+	return ParseDeadline(dbg, args, idx, bp);
+}
+
+static bool WaitForAddress(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
+{
+	uint32_t addr = 0;
+	uint16_t trapWord = 0;
+	uint16_t subtrapSel = 0;
+	if (args[0].isNumber())
+	{
+		addr = args[0].numValue;
+	}
+	else if (args[0].isWord())
+	{
+		if (!SymbolsResolve(args[0].text, addr, trapWord, subtrapSel))
+		{
+			ScriptError(dbg, "Cannot resolve '%s'", args[0].text.c_str());
+			return false;
+		}
+	}
+	else
+	{
+		WaitUsage(dbg);
+		return false;
+	}
+	if (trapWord != 0)
+	{
+		bp.kind = Debugger::Breakpoint::Kind::Trap;
+		bp.trapWord = trapWord;
+		bp.subtrapSelector = subtrapSel;
+	}
+	else
+	{
+		bp.kind = Debugger::Breakpoint::Kind::Address;
+		bp.address = addr;
+	}
+	size_t idx = 1;
+	return ParseDeadline(dbg, args, idx, bp);
+}
+
+/* Add the breakpoint a wait is for and let the machine run. */
+static void ArmWait(Debugger &dbg, Debugger::Breakpoint &&bp)
+{
+	const ScaledCycleCount budget = bp.timeoutBudget;
+	uint32_t id = dbg.addBreakpoint(std::move(bp));
+	if (budget == 0)
+		dbg.io().write("Waiting (bp %u, no timeout)...\n", id);
+	else
+		dbg.io().write("Waiting (bp %u, timeout %.3f s emulated = %" PRIu64 " units)...\n", id,
+					   static_cast<double>(budget) / static_cast<double>(ScriptUnitsPerSecond()),
+					   budget);
+	dbg.setRunning();
+}
+
 /* wait and expect: `expect` only takes `text` and `screen`, and running out
    of time is reported as a failed expectation. */
 static void DoWait(Debugger &dbg, const std::vector<Token> &args, bool expect)
@@ -127,190 +313,31 @@ static void DoWait(Debugger &dbg, const std::vector<Token> &args, bool expect)
 		return;
 	}
 
-	const uint64_t hz = ScriptUnitsPerSecond();
-
-	// Parse an optional timeout at args[idx]; advances idx past it.
-	// Absent -> the default-timeout setting; "off" -> 0 (no timeout).
-	// Returns false (after printing an error) when a token is present but
-	// is not a duration.
-	auto parseBudget = [&](size_t &idx, ScaledCycleCount &budget) -> bool
-	{
-		budget = ScriptDefaultTimeout();
-		if (idx >= args.size() || args[idx].isEnd()) return true;
-		if (args[idx].isWord("recent")) return true; // no timeout given
-		uint64_t v;
-		size_t used;
-		if (!ParseDurationTokens(args, idx, hz, v, used))
-		{
-			ScriptError(dbg, "Error: cannot parse timeout (use 5s, 500ms, 1M, off or a number)");
-			return false;
-		}
-		idx += used;
-		budget = v;
-		return true;
-	};
-
-	auto setDeadline = [&](Debugger::Breakpoint &b, ScaledCycleCount budget)
-	{
-		b.timeoutBudget = budget;
-		b.timeoutAt = budget == 0 ? 0 : g_ict.getCurrent() + budget;
-	};
-
 	Debugger::Breakpoint bp;
 	bp.enabled = true;
 	bp.temporary = true;
 	bp.scriptOwned = true;
 	bp.expect = expect;
 	bp.origin = CurrentOrigin(dbg);
-	ScaledCycleCount budget = 0;
-	size_t idx = 0;
 
+	bool arm = false;
 	if (args[0].isWord("text"))
-	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			WaitUsage(dbg);
-			return;
-		}
-		bp.kind = Debugger::Breakpoint::Kind::Text;
-		bp.textPattern = args[1].text;
-		bp.what = "text \"" + bp.textPattern + "\"";
-		idx = 2;
-		if (!parseBudget(idx, budget)) return;
-		setDeadline(bp, budget);
-		// Optional `recent [<window>]`: text drawn shortly before counts too
-		if (idx < args.size() && args[idx].isWord("recent"))
-		{
-			uint64_t window = kDefaultRecentSeconds * hz;
-			size_t used;
-			if (idx + 1 < args.size() && !args[idx + 1].isEnd() &&
-				!ParseDurationTokens(args, idx + 1, hz, window, used))
-			{
-				ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
-				return;
-			}
-			ScaledCycleCount now = g_ict.getCurrent();
-			uint64_t since = (window == 0 || window > now) ? 0 : now - window;
-			if (auto *rec = ScriptTextHistory().find(bp.textPattern, since))
-			{
-				dbg.io().write("Text already drawn %.3f s ago (%s): \"%s\"\n",
-							   EmuSeconds(now - rec->time), rec->trap.c_str(), rec->text.c_str());
-				return;
-			}
-		}
-	}
+		arm = WaitForText(dbg, args, bp);
 	else if (args[0].isWord("screen"))
-	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			WaitUsage(dbg);
-			return;
-		}
-		bp.kind = Debugger::Breakpoint::Kind::Screen;
-		bp.what = "screen \"" + args[1].text + "\"";
-		if (!bp.screenMatcher.loadReference(args[1].text))
-		{
-			ScriptError(dbg, "Error: cannot load reference PNG '%s'", args[1].text.c_str());
-			return;
-		}
-		idx = 2;
-		if (!parseBudget(idx, budget)) return;
-		setDeadline(bp, budget);
-		// Optional threshold
-		if (idx < args.size() && args[idx].isNumber())
-			bp.screenMatcher.threshold = static_cast<float>(args[idx].numValue);
-	}
+		arm = WaitForScreen(dbg, args, bp);
 	else if (args[0].isWord("off"))
 	{
 		bp.kind = Debugger::Breakpoint::Kind::PowerOff;
-		idx = 1;
-		if (!parseBudget(idx, budget)) return;
-		setDeadline(bp, budget);
+		size_t idx = 1;
+		arm = ParseDeadline(dbg, args, idx, bp);
 	}
 	else if (args[0].isWord("for"))
-	{
-		uint64_t dur;
-		size_t used;
-		if (!ParseDurationTokens(args, 1, hz, dur, used))
-		{
-			WaitUsage(dbg);
-			return;
-		}
-		ScaledCycleCount target = g_ict.getCurrent() + dur;
-		uint32_t id = dbg.setCycleBreak(target, true);
-		dbg.io().write("Waiting %'" PRIu64 " units = %.3f s emulated (bp %u)...\n", dur,
-					   static_cast<double>(dur) / static_cast<double>(hz), id);
-		dbg.setRunning();
-		return;
-	}
+		WaitForDuration(dbg, args);
 	else if (args[0].isWord("trap"))
-	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			WaitUsage(dbg);
-			return;
-		}
-		uint32_t addr = 0;
-		uint16_t trapWord = 0;
-		uint16_t subtrapSel = 0;
-		if (!SymbolsResolve(args[1].text, addr, trapWord, subtrapSel))
-		{
-			ScriptError(dbg, "Cannot resolve '%s'", args[1].text.c_str());
-			return;
-		}
-		bp.kind = Debugger::Breakpoint::Kind::Trap;
-		bp.trapWord = trapWord;
-		bp.subtrapSelector = subtrapSel;
-		idx = 2;
-		if (!parseBudget(idx, budget)) return;
-		setDeadline(bp, budget);
-	}
+		arm = WaitForTrap(dbg, args, bp);
 	else
-	{
-		// Address or symbol
-		uint32_t addr = 0;
-		uint16_t trapWord = 0;
-		uint16_t subtrapSel = 0;
-		if (args[0].isNumber())
-		{
-			addr = args[0].numValue;
-		}
-		else if (args[0].isWord())
-		{
-			if (!SymbolsResolve(args[0].text, addr, trapWord, subtrapSel))
-			{
-				ScriptError(dbg, "Cannot resolve '%s'", args[0].text.c_str());
-				return;
-			}
-		}
-		else
-		{
-			WaitUsage(dbg);
-			return;
-		}
-		if (trapWord != 0)
-		{
-			bp.kind = Debugger::Breakpoint::Kind::Trap;
-			bp.trapWord = trapWord;
-			bp.subtrapSelector = subtrapSel;
-		}
-		else
-		{
-			bp.kind = Debugger::Breakpoint::Kind::Address;
-			bp.address = addr;
-		}
-		idx = 1;
-		if (!parseBudget(idx, budget)) return;
-		setDeadline(bp, budget);
-	}
-
-	uint32_t id = dbg.addBreakpoint(std::move(bp));
-	if (budget == 0)
-		dbg.io().write("Waiting (bp %u, no timeout)...\n", id);
-	else
-		dbg.io().write("Waiting (bp %u, timeout %.3f s emulated = %" PRIu64 " units)...\n", id,
-					   static_cast<double>(budget) / static_cast<double>(hz), budget);
-	dbg.setRunning();
+		arm = WaitForAddress(dbg, args, bp);
+	if (arm) ArmWait(dbg, std::move(bp));
 }
 
 void CmdWait(Debugger &dbg, const std::vector<Token> &args)
@@ -625,6 +652,45 @@ static void DoDrag(Debugger &dbg, int16_t h1, int16_t v1, int16_t h2, int16_t v2
 	dbg.io().write("drag (%d,%d) -> (%d,%d)\n", h1, v1, h2, v2);
 }
 
+/* `click button "name"`: the centre of that button in the front dialog. */
+static bool ButtonPoint(Debugger &dbg, const std::vector<Token> &args, int16_t &h, int16_t &v)
+{
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		ClickUsage(dbg);
+		return false;
+	}
+	auto dlg = guest::readFrontDialog();
+	if (!dlg)
+	{
+		ScriptError(dbg, "Error: front window is not a dialog");
+		return false;
+	}
+	auto *btn = guest::findButton(*dlg, args[1].text);
+	if (!btn)
+	{
+		ScriptError(dbg, "Error: no button matching \"%s\"", args[1].text.c_str());
+		return false;
+	}
+	auto pt = guest::itemCenter(*dlg, *btn);
+	h = pt.h;
+	v = pt.v;
+	dbg.io().write("click button \"%s\" at (%d,%d)\n", btn->text.c_str(), h, v);
+	return true;
+}
+
+/* Plain click: position, then a button press/release pair.  The mouse device
+   holds the button for at least 4 ticks (see script_mouse.h); use
+   `click ... hold <duration>` or `drag` for menus. */
+static void QueuePlainClick(int16_t h, int16_t v)
+{
+	ScaledCycleCount t = std::max(g_ict.getCurrent(), s_mouseTail);
+	EventQ_Push({t, EvtQElKind::MousePos, {.pos = {h, v}}});
+	EventQ_Push({t + 40000, EvtQElKind::MouseButton, {.press = {0, true}}});
+	EventQ_Push({t + 120000, EvtQElKind::MouseButton, {.press = {0, false}}});
+	s_mouseTail = t + 120000 + (kMouseButtonLockTicks + 1) * ScriptUnitsPerTick();
+}
+
 void CmdClick(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -637,27 +703,7 @@ void CmdClick(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args[0].isWord("button"))
 	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			ClickUsage(dbg);
-			return;
-		}
-		auto dlg = guest::readFrontDialog();
-		if (!dlg)
-		{
-			ScriptError(dbg, "Error: front window is not a dialog");
-			return;
-		}
-		auto *btn = guest::findButton(*dlg, args[1].text);
-		if (!btn)
-		{
-			ScriptError(dbg, "Error: no button matching \"%s\"", args[1].text.c_str());
-			return;
-		}
-		auto pt = guest::itemCenter(*dlg, *btn);
-		clickH = pt.h;
-		clickV = pt.v;
-		dbg.io().write("click button \"%s\" at (%d,%d)\n", btn->text.c_str(), clickH, clickV);
+		if (!ButtonPoint(dbg, args, clickH, clickV)) return;
 	}
 	else if (ParsePoint(args, 0, clickH, clickV))
 	{
@@ -686,14 +732,7 @@ void CmdClick(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 
-	/* Plain click: position, then a button press/release pair.  The mouse
-	   device holds the button for at least 4 ticks (see script_mouse.h);
-	   use `click ... hold <duration>` or `drag` for menus. */
-	ScaledCycleCount t = std::max(g_ict.getCurrent(), s_mouseTail);
-	EventQ_Push({t, EvtQElKind::MousePos, {.pos = {clickH, clickV}}});
-	EventQ_Push({t + 40000, EvtQElKind::MouseButton, {.press = {0, true}}});
-	EventQ_Push({t + 120000, EvtQElKind::MouseButton, {.press = {0, false}}});
-	s_mouseTail = t + 120000 + (kMouseButtonLockTicks + 1) * ScriptUnitsPerTick();
+	QueuePlainClick(clickH, clickV);
 }
 
 void CmdDrag(Debugger &dbg, const std::vector<Token> &args)

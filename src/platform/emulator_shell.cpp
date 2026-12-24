@@ -221,6 +221,72 @@ bool EmulatorShell::initPlatform(int argc, char **argv)
 	return true;
 }
 
+/* Attach serial backends from command-line options. */
+static void AttachSerialBackends(const LaunchConfig &lc)
+{
+	if (auto *scc = g_rig->findDevice<SCCDevice>())
+	{
+		for (int chan = 0; chan < 2; ++chan)
+		{
+			const std::string &mode = chan == 0 ? lc.serialA : lc.serialB;
+			auto b = CreateSerialBackend(mode, chan);
+			if (!b)
+			{
+				if (!mode.empty()) g_startupFailed = true; // already reported
+				continue;
+			}
+			auto *raw = b.get();
+			scc->setBackend(chan, std::move(b));
+			ApplyNetRedirs(raw, lc.netRedirs);
+		}
+	}
+}
+
+/* Attach SCSI targets from --scsiN= options (e.g. a DaynaPORT adapter). */
+static void AttachScsiTargets(const LaunchConfig &lc)
+{
+	if (auto *scsi = g_rig->findDevice<SCSIDevice>())
+	{
+		ScsiTargetOptions opt;
+		opt.eth = lc.eth;
+		opt.redirs = lc.netRedirs;
+		opt.ethMac = lc.ethMac;
+		opt.ethLatency = lc.ethLatency;
+		opt.clock = []() { return static_cast<uint64_t>(g_ict.getCurrent()); };
+		opt.clockUnitsPerSecond = ScriptUnitsPerSecond();
+		opt.unattended = lc.headless || !lc.dbgScripts.empty();
+		for (int id = 0; id < 7; ++id)
+		{
+			if (lc.scsiTargets[id].empty() || lc.scsiTargets[id] == "none") continue;
+			if (g_rig->config().isIIFamily())
+			{
+				/* The II family's pseudo-DMA uses separate handshake regions and
+				   /DACK (A9) is not decoded there, so a driver could not transfer
+				   data.  Say so instead of attaching a target that cannot work. */
+				fprintf(stderr,
+						"[SCSI] ID %d: --scsi%d=%s is not supported on the Mac II family "
+						"(no pseudo-DMA /DACK decode); not attached\n",
+						id, id, lc.scsiTargets[id].c_str());
+				g_startupFailed = true;
+				continue;
+			}
+			if (auto t = CreateScsiTarget(lc.scsiTargets[id], id, opt))
+				scsi->attachTarget(id, std::move(t));
+			else
+				g_startupFailed = true; // already reported
+		}
+	}
+	else
+	{
+		for (const auto &t : lc.scsiTargets)
+		{
+			if (t.empty() || t == "none") continue;
+			fprintf(stderr, "[SCSI] this Mac model has no SCSI port: %s not attached\n", t.c_str());
+			g_startupFailed = true;
+		}
+	}
+}
+
 bool EmulatorShell::initMachine()
 {
 	const LaunchConfig &lc = GetLaunchConfig();
@@ -310,71 +376,8 @@ bool EmulatorShell::initMachine()
 
 	machineInited_ = true;
 
-	/* Attach serial backends from command-line options. */
-	{
-		const LaunchConfig &slc = GetLaunchConfig();
-		if (auto *scc = g_rig->findDevice<SCCDevice>())
-		{
-			for (int chan = 0; chan < 2; ++chan)
-			{
-				const std::string &mode = chan == 0 ? slc.serialA : slc.serialB;
-				auto b = CreateSerialBackend(mode, chan);
-				if (!b)
-				{
-					if (!mode.empty()) g_startupFailed = true; // already reported
-					continue;
-				}
-				auto *raw = b.get();
-				scc->setBackend(chan, std::move(b));
-				ApplyNetRedirs(raw, slc.netRedirs);
-			}
-		}
-	}
-
-	/* Attach SCSI targets from --scsiN= options (e.g. a DaynaPORT adapter). */
-	{
-		const LaunchConfig &slc = GetLaunchConfig();
-		if (auto *scsi = g_rig->findDevice<SCSIDevice>())
-		{
-			ScsiTargetOptions opt;
-			opt.eth = slc.eth;
-			opt.redirs = slc.netRedirs;
-			opt.ethMac = slc.ethMac;
-			opt.ethLatency = slc.ethLatency;
-			opt.clock = []() { return static_cast<uint64_t>(g_ict.getCurrent()); };
-			opt.clockUnitsPerSecond = ScriptUnitsPerSecond();
-			opt.unattended = slc.headless || !slc.dbgScripts.empty();
-			for (int id = 0; id < 7; ++id)
-			{
-				if (slc.scsiTargets[id].empty() || slc.scsiTargets[id] == "none") continue;
-				if (g_rig->config().isIIFamily())
-				{
-					/* The II family's pseudo-DMA uses separate handshake regions and
-					   /DACK (A9) is not decoded there, so a driver could not transfer
-					   data.  Say so instead of attaching a target that cannot work. */
-					fprintf(stderr,
-							"[SCSI] ID %d: --scsi%d=%s is not supported on the Mac II family "
-							"(no pseudo-DMA /DACK decode); not attached\n",
-							id, id, slc.scsiTargets[id].c_str());
-					g_startupFailed = true;
-					continue;
-				}
-				if (auto t = CreateScsiTarget(slc.scsiTargets[id], id, opt))
-					scsi->attachTarget(id, std::move(t));
-				else
-					g_startupFailed = true; // already reported
-			}
-		}
-		else
-		{
-			for (const auto &t : slc.scsiTargets)
-			{
-				if (t.empty() || t == "none") continue;
-				fprintf(stderr, "[SCSI] this Mac model has no SCSI port: %s not attached\n", t.c_str());
-				g_startupFailed = true;
-			}
-		}
-	}
+	AttachSerialBackends(lc);
+	AttachScsiTargets(lc);
 
 	/* A script must not start on a machine other than the one asked for. */
 	if (g_startupFailed && (lc.unattended() || lc.deviceOnCommandLine))

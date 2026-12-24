@@ -102,6 +102,8 @@ uint32_t s_nextHandlerId = 1;
 bool s_inHandler = false;
 } // namespace
 
+// Over STYLE.md's function length limit: parsing of one command's syntax, in
+// the order its words are written.
 void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (!args.empty() && args[0].isWord("list"))

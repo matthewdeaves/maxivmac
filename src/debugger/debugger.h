@@ -188,6 +188,7 @@ private:
 	Debugger();
 	void commandLoop();
 	struct Impl;
+	struct RunScope; // one executeScript() run
 	Impl *impl_;
 };
 
