@@ -32,6 +32,19 @@ static void ReportUnknownSubsystem(Debugger &dbg, const std::vector<Token> &args
 	ScriptError(dbg, "Unknown subsystem '%s'. Known:%s", written.c_str(), known.c_str());
 }
 
+static void DiagAll(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		ScriptError(dbg, "Usage: diag all <on|off>");
+		return;
+	}
+	bool on = false;
+	if (!ParseOnOff(dbg, args, on)) return;
+	Diag().setAll(on);
+	dbg.io().write("All diagnostics %s\n", on ? "enabled" : "disabled");
+}
+
 void CmdDiag(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -49,15 +62,7 @@ void CmdDiag(Debugger &dbg, const std::vector<Token> &args)
 
 	if (target == "all")
 	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			ScriptError(dbg, "Usage: diag all <on|off>");
-			return;
-		}
-		bool on = false;
-		if (!ParseOnOff(dbg, args, on)) return;
-		Diag().setAll(on);
-		dbg.io().write("All diagnostics %s\n", on ? "enabled" : "disabled");
+		DiagAll(dbg, args);
 		return;
 	}
 

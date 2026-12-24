@@ -165,7 +165,7 @@ void Ncr5380::attach(int id, scsi::ScsiTarget *t)
 	if (id < 0 || id > 6) return;
 	targets_[id] = t;
 	bool any = false;
-	for (auto *p : targets_) any = any || p != nullptr;
+	for (const auto *p : targets_) any = any || p != nullptr;
 	if (any != real_)
 	{
 		real_ = any;

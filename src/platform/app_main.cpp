@@ -15,6 +15,29 @@
 #include "core/main.h"
 #include "debugger/debugger.h"
 
+/* Reads the .mac file named on the command line into the launch settings.
+   Says why not and returns the exit status on failure. */
+static int LoadMacLaunch(const LaunchConfig &lc)
+{
+	MacFileEntry entry;
+	std::string err;
+	if (!ParseMacFile(lc.macFilePath, entry, err))
+	{
+		fprintf(stderr, "Error: %s\n", err.c_str());
+		// a file that is there but cannot be read is a mistake in it
+		return std::filesystem::exists(lc.macFilePath) ? kExitBadUsage : kExitStartupFailed;
+	}
+	std::string dataDir = ResolveDataDir("");
+	ValidateMacEntry(entry, dataDir);
+	if (!entry.romAvailable && lc.romPath.empty())
+	{
+		fprintf(stderr, "%s: %s\n", lc.macFilePath.c_str(), entry.validationError.c_str());
+		return kExitStartupFailed;
+	}
+	SetLaunchConfig(LaunchConfigFromMacEntry(entry, dataDir));
+	return kExitOk;
+}
+
 int main(int argc, char **argv)
 {
 	ProgramEarlyInit(argc, argv);
@@ -43,25 +66,12 @@ int main(int argc, char **argv)
 		/* Headless: parse .mac file if provided, then boot directly */
 		if (!lc.macFilePath.empty())
 		{
-			MacFileEntry entry;
-			std::string err;
-			if (!ParseMacFile(lc.macFilePath, entry, err))
+			const int failed = LoadMacLaunch(lc);
+			if (failed != kExitOk)
 			{
-				fprintf(stderr, "Error: %s\n", err.c_str());
 				ProgramCleanup();
-				// a file that is there but cannot be read is a mistake in it
-				return std::filesystem::exists(lc.macFilePath) ? kExitBadUsage : kExitStartupFailed;
+				return failed;
 			}
-			std::string dataDir = ResolveDataDir("");
-			ValidateMacEntry(entry, dataDir);
-			if (!entry.romAvailable && lc.romPath.empty())
-			{
-				fprintf(stderr, "%s: %s\n", lc.macFilePath.c_str(), entry.validationError.c_str());
-				ProgramCleanup();
-				return kExitStartupFailed;
-			}
-			LaunchConfig macLc = LaunchConfigFromMacEntry(entry, dataDir);
-			SetLaunchConfig(macLc);
 		}
 		if (!shell.init(argc, argv))
 		{
@@ -84,24 +94,12 @@ int main(int argc, char **argv)
 	else if (!lc.macFilePath.empty())
 	{
 		/* Direct .mac file launch — parse, validate, boot */
-		MacFileEntry entry;
-		std::string err;
-		if (!ParseMacFile(lc.macFilePath, entry, err))
+		const int failed = LoadMacLaunch(lc);
+		if (failed != kExitOk)
 		{
-			fprintf(stderr, "Error: %s\n", err.c_str());
 			ProgramCleanup();
-			return std::filesystem::exists(lc.macFilePath) ? kExitBadUsage : kExitStartupFailed;
+			return failed;
 		}
-		std::string dataDir = ResolveDataDir("");
-		ValidateMacEntry(entry, dataDir);
-		if (!entry.romAvailable && lc.romPath.empty())
-		{
-			fprintf(stderr, "%s: %s\n", lc.macFilePath.c_str(), entry.validationError.c_str());
-			ProgramCleanup();
-			return kExitStartupFailed;
-		}
-		LaunchConfig macLc = LaunchConfigFromMacEntry(entry, dataDir);
-		SetLaunchConfig(macLc);
 		if (!shell.init(argc, argv))
 		{
 			shell.shutdown();

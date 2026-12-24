@@ -287,6 +287,37 @@ static void AttachScsiTargets(const LaunchConfig &lc)
 	}
 }
 
+static void InsertCommandLineDisks(const LaunchConfig &lc)
+{
+	/* Insert disk images from command line */
+	for (const auto &diskPath : lc.diskPaths)
+	{
+		if (!Sony_Insert1(const_cast<char *>(diskPath.c_str()), false))
+		{
+			fprintf(stderr, "Error: cannot insert disk image '%s'\n", diskPath.c_str());
+			if (lc.unattended()) g_startupFailed = true;
+		}
+	}
+	Sony_RememberStartupDisks();
+}
+
+static void MountSharedDirs(const LaunchConfig &lc)
+{
+	/* Mount shared drive directories — after ProgramMain() so --diag= is active */
+	DIAG(ExtFS, "initMachine: %zu shared dir(s) to mount\n", lc.sharedDirs.size());
+	for (size_t i = 0; i < lc.sharedDirs.size(); ++i)
+		DIAG(ExtFS, "  sharedDirs[%zu] = \"%s\"\n", i, path_str(lc.sharedDirs[i]).c_str());
+	for (const auto &dp : lc.sharedDirs)
+	{
+		int slot = ExtFSMountDrive(dp);
+		if (slot < 0 && lc.unattended()) g_startupFailed = true; // already reported
+		if (slot < 0)
+			DIAG(ExtFS, "failed to mount drive: %s\n", path_str(dp).c_str());
+		else
+			DIAG(ExtFS, "mounted drive slot %d: %s\n", slot, path_str(dp).c_str());
+	}
+}
+
 bool EmulatorShell::initMachine()
 {
 	const LaunchConfig &lc = GetLaunchConfig();
@@ -332,32 +363,12 @@ bool EmulatorShell::initMachine()
 	if (!backend_->audioInit()) return false;
 	if (!createMainWindow()) return false;
 
-	/* Insert disk images from command line */
-	for (const auto &diskPath : lc.diskPaths)
-	{
-		if (!Sony_Insert1(const_cast<char *>(diskPath.c_str()), false))
-		{
-			fprintf(stderr, "Error: cannot insert disk image '%s'\n", diskPath.c_str());
-			if (lc.unattended()) g_startupFailed = true;
-		}
-	}
-	Sony_RememberStartupDisks();
+	InsertCommandLineDisks(lc);
 
 	if (!ProgramMain()) return false;
 
-	/* Mount shared drive directories — after ProgramMain() so --diag= is active */
-	DIAG(ExtFS, "initMachine: %zu shared dir(s) to mount\n", lc.sharedDirs.size());
-	for (size_t i = 0; i < lc.sharedDirs.size(); ++i)
-		DIAG(ExtFS, "  sharedDirs[%zu] = \"%s\"\n", i, path_str(lc.sharedDirs[i]).c_str());
-	for (const auto &dp : lc.sharedDirs)
-	{
-		int slot = ExtFSMountDrive(dp);
-		if (slot < 0 && lc.unattended()) g_startupFailed = true; // already reported
-		if (slot < 0)
-			DIAG(ExtFS, "failed to mount drive: %s\n", path_str(dp).c_str());
-		else
-			DIAG(ExtFS, "mounted drive slot %d: %s\n", slot, path_str(dp).c_str());
-	}
+	/* after ProgramMain(), so that --diag= is active */
+	MountSharedDirs(lc);
 
 	/* Allocate ARGB framebuffer for screen conversion.
 	   Size for the largest resolution (classic + host-derived) at

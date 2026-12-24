@@ -10,20 +10,30 @@
 
 #include <cstdio>
 
-void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
+/* A target and an action are needed; nothing may follow them, unless the words
+   are trap names. */
+static bool TraceWordsFit(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.size() < 2 || args[0].isEnd() || args[1].isEnd())
 	{
 		ScriptError(dbg, "Usage: trace <traps|insn|io> <on|off|names...>");
-		return;
+		return false;
 	}
+	const std::string &target = args[0].text;
+	const bool onOff = args[1].text == "on" || args[1].text == "off";
+	const bool closed = target == "insn" || target == "io" || (target == "traps" && onOff);
+	return !closed || NoMoreArgs(dbg, args, 2);
+}
+
+void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (!TraceWordsFit(dbg, args)) return;
 
 	auto &target = args[0].text;
 	auto &action = args[1].text;
 
 	if (target == "traps")
 	{
-		if ((action == "on" || action == "off") && !NoMoreArgs(dbg, args, 2)) return;
 		if (action == "on")
 		{
 			dbg.addAllTraps();
@@ -90,7 +100,6 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else if (target == "insn")
 	{
-		if (!NoMoreArgs(dbg, args, 2)) return;
 		if (action == "on")
 		{
 			dbg.setTraceInsn(true);
@@ -108,7 +117,6 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else if (target == "io")
 	{
-		if (!NoMoreArgs(dbg, args, 2)) return;
 		if (action == "on")
 		{
 			dbg.setTraceIO(true);

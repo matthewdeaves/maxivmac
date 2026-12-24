@@ -65,7 +65,7 @@ std::string ResolveDataPath(const std::string &relPath)
 	const char *env = std::getenv("MAXIVMAC_ROOT");
 	auto cands = DataPathCandidates(relPath, env ? env : "", ExecutableDir(), src);
 	std::error_code ec;
-	for (auto &c : cands)
+	for (const auto &c : cands)
 		if (fs::is_regular_file(c, ec)) return c;
 	return relPath;
 }

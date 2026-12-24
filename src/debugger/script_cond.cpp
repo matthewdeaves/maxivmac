@@ -114,7 +114,7 @@ void ListHandlers(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (!NoMoreArgs(dbg, args, 1)) return;
 	if (s_handlers.empty()) dbg.io().write("No text handlers\n");
-	for (auto &h : s_handlers)
+	for (const auto &h : s_handlers)
 		dbg.io().write("  %u: on text \"%s\"%s do %s   (%s)\n", h.id, h.pattern.c_str(),
 					   h.once ? " once" : "", h.command[0].text.c_str(), h.origin.c_str());
 }
@@ -210,7 +210,7 @@ void ScriptRunTextHandlers(std::string_view utf8Text)
 		else
 			++i;
 	}
-	for (auto &h : fire)
+	for (const auto &h : fire)
 	{
 		dbg->io().write("Handler %u fired: text \"%s\" drawn as \"%.*s\"\n", h.id, h.pattern.c_str(),
 						static_cast<int>(utf8Text.size()), utf8Text.data());

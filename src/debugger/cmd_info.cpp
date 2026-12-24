@@ -538,33 +538,49 @@ static void InfoText(Debugger &dbg, const std::vector<Token> &args)
 	dbg.io().write("%s", s.c_str());
 }
 
-/* Refuses, and says why, words the sub-command has no use for */
+/* Whether the word is of the kind the sub-command takes */
+static bool InfoWordSuits(const std::string &sub, const Token &word)
+{
+	if (sub == "console") return word.isWord("clear");
+	if (sub == "text") return word.isNumber();
+	if (sub == "traps" || sub == "types") return word.isWord();
+	return true; /* symbol takes an address in any form */
+}
+
+/* A sub-command is needed; refuses, and says why, words it has no use for */
 static bool InfoWordsFit(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (args.empty() || args[0].isEnd())
+	{
+		ScriptError(dbg, "Usage: info <break|reg|trace|traps|globals|types|symbol|insn|script|keys|text>");
+		return false;
+	}
 	const std::string &sub = args[0].text;
-	/* How many words each sub-command has a use for (globals checks its own) */
+	if (sub == "globals") return true; /* checks its own */
 	const bool takesOne = sub == "traps" || sub == "symbol" || sub == "types" ||
 						  sub == "console" || sub == "text";
-	if (sub != "globals" && !NoMoreArgs(dbg, args, takesOne ? 2 : 1)) return false;
-	if (args.size() > 1 && !args[1].isEnd() &&
-		((sub == "console" && !args[1].isWord("clear")) || (sub == "text" && !args[1].isNumber()) ||
-		 ((sub == "traps" || sub == "types") && !args[1].isWord())))
-	{
-		return NoMoreArgs(dbg, args, 1);
-	}
+	if (!NoMoreArgs(dbg, args, takesOne ? 2 : 1)) return false;
+	if (args.size() < 2 || args[1].isEnd() || InfoWordSuits(sub, args[1])) return true;
+	return NoMoreArgs(dbg, args, 1);
+}
+
+/* The sub-commands about what a script has sent and seen; false if `sub` is none */
+static bool InfoScriptInput(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (args[0].text == "keys")
+		InfoKeys(dbg);
+	else if (args[0].text == "text")
+		InfoText(dbg, args);
+	else
+		return false;
 	return true;
 }
 
 void CmdInfo(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (args.empty() || args[0].isEnd())
-	{
-		ScriptError(dbg, "Usage: info <break|reg|trace|traps|globals|types|symbol|insn|script|keys|text>");
-		return;
-	}
+	if (!InfoWordsFit(dbg, args) || InfoScriptInput(dbg, args)) return;
 
 	auto &sub = args[0].text;
-	if (!InfoWordsFit(dbg, args)) return;
 	if (sub == "break" || sub == "b")
 		InfoBreak(dbg);
 	else if (sub == "reg" || sub == "r")
@@ -589,10 +605,6 @@ void CmdInfo(Debugger &dbg, const std::vector<Token> &args)
 		InfoConsole(dbg, args);
 	else if (sub == "script")
 		InfoScript(dbg);
-	else if (sub == "keys")
-		InfoKeys(dbg);
-	else if (sub == "text")
-		InfoText(dbg, args);
 	else
 		ScriptError(dbg,
 					"Unknown info sub-command '%s'.\n"

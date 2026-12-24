@@ -160,6 +160,7 @@ public:
 	// Move `lines` in right after the line being executed, so they run next,
 	// before the rest of the running script (how `source` works inside a
 	// script).  Returns false, leaving `lines` alone, when no script is running.
+	// cppcheck-suppress functionConst ; it changes the pending script, through impl_
 	bool spliceScript(std::vector<ScriptLine> &lines);
 
 	// The script line being executed (null outside a script run).
@@ -170,6 +171,9 @@ public:
 	bool tryResumeScript(const Breakpoint *firedBp);
 	// Resume the script whose step/next/finish/until has just completed
 	bool resumeAfterExecution();
+	void resumePendingScript();
+	bool afterExecution();
+	const struct CmdEntry *runLine(std::string_view line, bool &unknown);
 
 	// Script-mode flag: when true, auto-exit at script EOF.
 	void setScriptMode(bool on);

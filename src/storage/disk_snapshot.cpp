@@ -14,7 +14,7 @@
 
 DiskSnapshots::~DiskSnapshots()
 {
-	for (auto &kv : copies_) fclose(kv.second);
+	for (const auto &kv : copies_) fclose(kv.second);
 }
 
 FILE *DiskSnapshots::open(const std::string &path, std::string *err)

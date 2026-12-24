@@ -58,6 +58,23 @@ static bool parseBoolSpec(std::string_view val, bool &outValue, std::string &err
 	return false;
 }
 
+/* The command line option that a .mac key stands for, if it is one */
+static const LaunchOption *FindMacOption(std::string_view key)
+{
+	for (const auto &o : LaunchOptions())
+		if (o.macKey && key == o.macKey) return &o;
+	return nullptr;
+}
+
+static bool ApplyMacOption(const LaunchOption &opt, std::string_view val, LaunchConfig &launch,
+						   std::string &errorOut)
+{
+	if (!opt.set(launch, std::string(val), errorOut)) return false;
+	if (launch.unknownModel.empty()) return true;
+	errorOut = "unknown model '" + launch.unknownModel + "'";
+	return false;
+}
+
 bool ParseMacFileFromString(std::string_view content, std::string_view path, MacFileEntry &out,
 							std::string &errorOut)
 {
@@ -98,9 +115,7 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 
 		/* A key without a value, or given a second time, would be dropped
 		   without a word.  disk is a list, as are the options that repeat. */
-		const LaunchOption *opt = nullptr;
-		for (const auto &o : LaunchOptions())
-			if (o.macKey && key == o.macKey) opt = &o;
+		const LaunchOption *opt = FindMacOption(key);
 		const bool isList = key == "disk" || (opt && opt->kind == OptionKind::Repeated);
 		const bool doubled = !isList && !keys.insert(std::string(key)).second;
 		if (doubled || (val.empty() && key != "description"))
@@ -113,14 +128,9 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 		   code; the rest describe the entry itself. */
 		if (opt)
 		{
-			if (!opt->set(launch, std::string(val), errorOut))
+			if (!ApplyMacOption(*opt, val, launch, errorOut))
 			{
 				errorOut = at + errorOut;
-				return false;
-			}
-			if (!launch.unknownModel.empty())
-			{
-				errorOut = at + "unknown model '" + launch.unknownModel + "'";
 				return false;
 			}
 		}

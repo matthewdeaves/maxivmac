@@ -270,23 +270,12 @@ static bool AddBreak(Debugger &dbg, const std::vector<Token> &args)
 	uint16_t trapWord = 0;
 	uint16_t subtrapSelector = 0;
 
-	if (args[0].isNumber())
-	{
-		addr = args[0].numValue;
-	}
-	else if (args[0].isWord())
-	{
-		if (!SymbolsResolve(args[0].text, addr, trapWord, subtrapSelector))
-		{
-			ScriptError(dbg, "Cannot resolve '%s'", args[0].text.c_str());
-			return false;
-		}
-	}
-	else
+	if (!args[0].isNumber() && !args[0].isWord())
 	{
 		ScriptError(dbg, "Expected address or symbol name");
 		return false;
 	}
+	if (!ResolveTarget(dbg, args[0], addr, trapWord, subtrapSelector)) return false;
 
 	std::string condition;
 	if (!ParseCondition(dbg, args, condition)) return false;

@@ -65,7 +65,7 @@ void ScriptSetOriginOverride(const std::string &origin)
 	s_originOverride = origin;
 }
 
-static std::string CurrentOrigin(Debugger &dbg)
+static std::string CurrentOrigin(const Debugger &dbg)
 {
 	if (!s_originOverride.empty()) return s_originOverride;
 	const ScriptLine *l = dbg.currentScriptLine();
@@ -322,13 +322,30 @@ bool ParseScreenPercent(Debugger &dbg, const std::vector<Token> &args, size_t &i
 	return true;
 }
 
+/* `wait for`, `wait screen` and `wait trap` need a word after them */
+static bool HasWaitArgument(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (args.size() >= 2 && !args[1].isEnd()) return true;
+	WaitUsage(dbg);
+	return false;
+}
+
+bool ResolveTarget(Debugger &dbg, const Token &target, uint32_t &addr, uint16_t &trapWord,
+				   uint16_t &subtrapSel)
+{
+	if (target.isNumber())
+	{
+		addr = target.numValue;
+		return true;
+	}
+	if (SymbolsResolve(target.text, addr, trapWord, subtrapSel)) return true;
+	ScriptError(dbg, "Cannot resolve '%s'", target.text.c_str());
+	return false;
+}
+
 static bool WaitForScreen(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
 {
-	if (args.size() < 2 || args[1].isEnd())
-	{
-		WaitUsage(dbg);
-		return false;
-	}
+	if (!HasWaitArgument(dbg, args)) return false;
 	bp.kind = Debugger::Breakpoint::Kind::Screen;
 	bp.what = "screen \"" + args[1].text + "\"";
 	if (!bp.screenMatcher.loadReference(args[1].text))
@@ -386,11 +403,7 @@ static void WaitForDuration(Debugger &dbg, const std::vector<Token> &args)
 
 static bool WaitForTrap(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
 {
-	if (args.size() < 2 || args[1].isEnd())
-	{
-		WaitUsage(dbg);
-		return false;
-	}
+	if (!HasWaitArgument(dbg, args)) return false;
 	uint32_t addr = 0;
 	uint16_t trapWord = 0;
 	uint16_t subtrapSel = 0;
@@ -418,23 +431,12 @@ static bool WaitForAddress(Debugger &dbg, const std::vector<Token> &args, Debugg
 					args[0].text.c_str(), args[1].text.c_str());
 		return false;
 	}
-	if (args[0].isNumber())
-	{
-		addr = args[0].numValue;
-	}
-	else if (args[0].isWord())
-	{
-		if (!SymbolsResolve(args[0].text, addr, trapWord, subtrapSel))
-		{
-			ScriptError(dbg, "Cannot resolve '%s'", args[0].text.c_str());
-			return false;
-		}
-	}
-	else
+	if (!args[0].isNumber() && !args[0].isWord())
 	{
 		WaitUsage(dbg);
 		return false;
 	}
+	if (!ResolveTarget(dbg, args[0], addr, trapWord, subtrapSel)) return false;
 	if (trapWord != 0)
 	{
 		bp.kind = Debugger::Breakpoint::Kind::Trap;

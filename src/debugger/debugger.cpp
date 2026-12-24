@@ -881,6 +881,19 @@ static bool ClosedQuotes(Debugger &dbg, const std::vector<Token> &tokens)
 	return true;
 }
 
+/* One typed or scripted line: runs its command and returns it.  `unknown` is
+   set when the line names no command (DispatchCommand has said so). */
+const CmdEntry *Debugger::runLine(std::string_view line, bool &unknown)
+{
+	auto tokens = Tokenize(line);
+	if (tokens.empty() || tokens[0].isEnd() || !ClosedQuotes(*this, tokens)) return nullptr;
+	const CmdEntry *entry =
+		DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
+	unknown = !entry;
+	if (entry) entry->handler(*this, std::vector<Token>(tokens.begin() + 1, tokens.end()));
+	return entry;
+}
+
 void Debugger::executeScript(std::vector<ScriptLine> cmds)
 {
 	RunScope scope(impl_);
@@ -895,15 +908,9 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 		if (auto p = line.find_first_not_of(" \t"); p != std::string::npos && line[p] == '#')
 			continue;
 
-		auto tokens = Tokenize(line);
-		if (tokens.empty() || tokens[0].isEnd()) continue;
-		if (!ClosedQuotes(*this, tokens)) continue;
-
-		auto *entry = DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
-		if (entry)
+		bool unknown = false;
+		if (const CmdEntry *entry = runLine(line, unknown))
 		{
-			std::vector<Token> args(tokens.begin() + 1, tokens.end());
-			entry->handler(*this, args);
 			/* so that whoever reads a pipe sees each line's result as it comes */
 			std::fflush(stdout);
 			if (impl_->state != DbgState::Stopped || impl_->scriptBreak)
@@ -921,7 +928,7 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 				return;
 			}
 		}
-		else if (impl_->scriptMode)
+		else if (unknown && impl_->scriptMode)
 		{
 			/* Unknown/ambiguous command (already reported by DispatchCommand):
 			   an unattended script must not carry on and exit 0. */
@@ -974,6 +981,16 @@ void Debugger::failUnfinishedScript(const char *why)
 	std::exit(kExitScriptFailed);
 }
 
+/* Runs what is left of the script that was waiting */
+void Debugger::resumePendingScript()
+{
+	auto &ps = impl_->pendingScript;
+	std::vector<ScriptLine> remaining(std::make_move_iterator(ps.lines.begin() + ps.nextLine),
+									  std::make_move_iterator(ps.lines.end()));
+	ps.clear();
+	executeScript(std::move(remaining));
+}
+
 bool Debugger::tryResumeScript(const Breakpoint *firedBp)
 {
 	if (impl_->pendingScript.exhausted()) return false;
@@ -982,11 +999,7 @@ bool Debugger::tryResumeScript(const Breakpoint *firedBp)
 	if (!firedBp || firedBp->scriptOwned)
 	{
 		// Condition met — resume the pending script from where it left off
-		auto &ps = impl_->pendingScript;
-		std::vector<ScriptLine> remaining(std::make_move_iterator(ps.lines.begin() + ps.nextLine),
-										  std::make_move_iterator(ps.lines.end()));
-		ps.clear();
-		executeScript(std::move(remaining));
+		resumePendingScript();
 		return (impl_->state != DbgState::Stopped);
 	}
 	// Non-scriptOwned breakpoint → drop to interactive prompt
@@ -1000,11 +1013,7 @@ bool Debugger::tryResumeScript(const Breakpoint *firedBp)
 bool Debugger::resumeAfterExecution()
 {
 	if (!std::exchange(impl_->resumeAfterExec, false)) return false;
-	auto &ps = impl_->pendingScript;
-	std::vector<ScriptLine> remaining(std::make_move_iterator(ps.lines.begin() + ps.nextLine),
-									  std::make_move_iterator(ps.lines.end()));
-	ps.clear();
-	executeScript(std::move(remaining));
+	resumePendingScript();
 	return impl_->state != DbgState::Stopped;
 }
 
@@ -1061,7 +1070,7 @@ bool SourceFile(Debugger &dbg, std::string_view path)
 bool SourceFiles(Debugger &dbg, const std::vector<std::string> &paths, std::string *badPath)
 {
 	std::vector<ScriptLine> lines;
-	for (auto &p : paths)
+	for (const auto &p : paths)
 	{
 		if (!ReadScriptFile(dbg, p, lines))
 		{
@@ -1153,20 +1162,19 @@ void Debugger::commandLoop()
 			impl_->lastLine = std::string(line);
 		}
 
-		auto tokens = Tokenize(line);
-		if (tokens.empty() || tokens[0].isEnd()) continue;
-		if (!ClosedQuotes(*this, tokens)) continue;
-
-		auto *entry = DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
-		if (entry)
-		{
-			std::vector<Token> args(tokens.begin() + 1, tokens.end());
-			entry->handler(*this, args);
-		}
+		bool unknown = false;
+		runLine(line, unknown);
 	}
 }
 
 /* ── CPU hooks ──────────────────────────────────────── */
+
+/* A step, until, finish or next is done: the script goes on, or the prompt. */
+bool Debugger::afterExecution()
+{
+	if (!resumeAfterExecution()) commandLoop();
+	return true;
+}
 
 bool Debugger::instructionHook(uint32_t pc)
 {
@@ -1192,9 +1200,7 @@ bool Debugger::instructionHook(uint32_t pc)
 		if (--impl_->stepsRemaining == 0)
 		{
 			stop("step completed");
-			if (resumeAfterExecution()) return true;
-			commandLoop();
-			return true;
+			return afterExecution();
 		}
 		/* Show each intermediate instruction */
 		{
@@ -1209,9 +1215,7 @@ bool Debugger::instructionHook(uint32_t pc)
 	if (impl_->untilAddr != 0 && pc == impl_->untilAddr)
 	{
 		stop("until reached");
-		if (resumeAfterExecution()) return true;
-		commandLoop();
-		return true;
+		return afterExecution();
 	}
 
 	/* Finish check: SP >= saved SP and RTS/RTD/RTE */
@@ -1226,9 +1230,7 @@ bool Debugger::instructionHook(uint32_t pc)
 			if (opcode == 0x4E75 || opcode == 0x4E74 || opcode == 0x4E73)
 			{
 				stop("finish completed");
-				if (resumeAfterExecution()) return true;
-				commandLoop();
-				return true;
+				return afterExecution();
 			}
 		}
 	}
@@ -1268,9 +1270,7 @@ bool Debugger::instructionHook(uint32_t pc)
 				return true;
 			}
 			stop("next completed");
-			if (resumeAfterExecution()) return true;
-			commandLoop();
-			return true;
+			return afterExecution();
 		}
 	}
 
@@ -1368,29 +1368,29 @@ bool Debugger::instructionHook(uint32_t pc)
 	return false;
 }
 
+/* The selector of a dispatch trap, where it is passed in a register.
+   ParamLoc::Stack is 0, so idx would be -1: a selector on the stack is not read
+   (reading dregs[-1] was an out-of-bounds read). */
+static bool RegisterSelector(uint16_t trapWord, uint16_t &selector)
+{
+	const auto *info = g_trapDefs.dispatchInfo(trapWord);
+	const int idx = info ? static_cast<int>(info->selectorParam.loc) - 1 : -1;
+	if (idx < 0) return false;
+	uint32_t dregs[8], aregs[8];
+	m68k_getRegs(dregs, aregs);
+	selector = static_cast<uint16_t>(idx < 8 ? dregs[idx] : aregs[idx - 8]);
+	return true;
+}
+
 bool Debugger::trapHook(uint16_t trapWord)
 {
 	/* Trap breakpoint check */
 	auto *bp = lookupByTrap(trapWord);
 
 	/* Check for subtrap breakpoints on dispatch traps */
-	if (!bp && g_trapDefs.isDispatch(trapWord))
-	{
-		auto *info = g_trapDefs.dispatchInfo(trapWord);
-		if (info)
-		{
-			/* Register selectors only.  ParamLoc::Stack is 0, so idx would be -1: the selector
-			   is on the stack, not in a register (reading dregs[-1] was an out-of-bounds read). */
-			int idx = static_cast<int>(info->selectorParam.loc) - 1;
-			if (idx >= 0)
-			{
-				uint32_t dregs[8], aregs[8];
-				m68k_getRegs(dregs, aregs);
-				uint16_t selector = static_cast<uint16_t>(idx < 8 ? dregs[idx] : aregs[idx - 8]);
-				bp = lookupBySubtrap(trapWord, selector);
-			}
-		}
-	}
+	uint16_t selector = 0;
+	if (!bp && g_trapDefs.isDispatch(trapWord) && RegisterSelector(trapWord, selector))
+		bp = lookupBySubtrap(trapWord, selector);
 
 	if (bp)
 	{

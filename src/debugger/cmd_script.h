@@ -39,3 +39,8 @@ bool ParseScriptTime(const std::vector<Token> &args, size_t idx, uint64_t &out, 
 /* The match percentage written after a picture, at args[idx] (not the end). */
 bool ParseScreenPercent(Debugger &dbg, const std::vector<Token> &args, size_t &idx,
 						ScreenMatcher &matcher);
+
+/* The address a break or wait argument names: a number, or a symbol or trap
+   name.  False after "Cannot resolve". */
+bool ResolveTarget(Debugger &dbg, const Token &target, uint32_t &addr, uint16_t &trapWord,
+				   uint16_t &subtrapSel);

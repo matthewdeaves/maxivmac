@@ -571,6 +571,37 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 		dbg.io().write("%d match%s\n", found, found == 1 ? "" : "es");
 }
 
+/* Where disas stops: `+len` or an end address after the start, else 64 bytes on.
+   False after saying what is wrong with it. */
+static bool DisasEnd(Debugger &dbg, const std::vector<Token> &args, const ExprContext &ctx,
+					 uint32_t start, bool plusLen, uint32_t &end)
+{
+	end = start + 64; /* default: 64 bytes */
+	if (args.size() < 2 || args[1].isEnd()) return true;
+	if (plusLen) /* the tokenizer splits "+64" */
+		end = start + static_cast<uint32_t>(args[2].numValue);
+	else if (!args[1].text.empty() && args[1].text[0] == '+')
+	{
+		uint32_t len;
+		if (!ParseNumber(std::string_view(args[1].text).substr(1), len))
+		{
+			ScriptError(dbg, "Error: invalid length");
+			return false;
+		}
+		end = start + len;
+	}
+	else
+	{
+		std::string err;
+		if (!ExprEval(args[1].text, ctx, end, err))
+		{
+			ScriptError(dbg, "Error: %s", err.c_str());
+			return false;
+		}
+	}
+	return true;
+}
+
 void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -592,33 +623,8 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 
-	uint32_t end = start + 64; /* default: 64 bytes */
-	if (args.size() >= 2 && !args[1].isEnd())
-	{
-		if (plusLen) /* the tokenizer splits "+64" */
-			end = start + static_cast<uint32_t>(args[2].numValue);
-		else if (!args[1].text.empty() && args[1].text[0] == '+')
-		{
-			/* disas $start +len */
-			uint32_t len;
-			auto lenText = std::string_view(args[1].text).substr(1);
-			if (!ParseNumber(lenText, len))
-			{
-				ScriptError(dbg, "Error: invalid length");
-				return;
-			}
-			end = start + len;
-		}
-		else
-		{
-			/* disas $start $end */
-			if (!ExprEval(args[1].text, ctx, end, err))
-			{
-				ScriptError(dbg, "Error: %s", err.c_str());
-				return;
-			}
-		}
-	}
+	uint32_t end = 0;
+	if (!DisasEnd(dbg, args, ctx, start, plusLen, end)) return;
 
 	/* Disassemble from start until we reach or pass end */
 	uint32_t pc = start;
