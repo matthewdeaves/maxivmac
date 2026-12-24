@@ -365,6 +365,38 @@ TEST_CASE("ncr5380 bus: RST resets targets and frees the bus")
 	c.write(ICR, 0, false);
 }
 
+TEST_CASE("ncr5380 bus: RST through ICR clears MR, TCR, ODR and the other ICR bits")
+{
+	Rig r;
+	r.c.write(ODR, 0x55, false);
+	r.c.write(TCR, 0x05, false);
+	r.c.write(MR, 0x02, false);
+	r.c.write(ICR, 0x80 | I_ATN, false);
+	CHECK(r.c.read(ICR, false) == 0x80);
+	CHECK(r.c.read(MR, false) == 0);
+	CHECK(r.c.read(TCR, false) == 0);
+	r.c.write(ICR, I_DATA, false); // drive the data register onto the free bus
+	CHECK(r.c.read(CDR, false) == 0);
+}
+
+TEST_CASE("ncr5380 bus: RST clears the end-of-DMA flag")
+{
+	ScriptedTarget t;
+	Ncr5380 c;
+	Host h{c};
+	c.attach(4, &t);
+	t.plans.push_back(ScriptedTarget::dataIn({1}));
+	REQUIRE(h.select(4, false));
+	h.sendCdb({0x08, 0, 0, 0, 0, 0});
+	c.write(TCR, P_DATAIN, false);
+	c.write(MR, 0x02, false);
+	c.write(IDMARX, 0, false);
+	CHECK(c.read(CDR, true) == 1); // the target goes to STATUS: end of DMA
+	REQUIRE((c.read(BSR, false) & 0x80) != 0);
+	c.write(ICR, 0x80, false);
+	CHECK((c.read(BSR, false) & 0x80) == 0);
+}
+
 TEST_CASE("ncr5380 bus: detaching the last target restores the legacy stub")
 {
 	Ncr5380 c;

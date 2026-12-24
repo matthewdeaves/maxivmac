@@ -194,8 +194,12 @@ void Ncr5380::realBusReset()
 	req_ = ackPending_ = dmaActive_ = false;
 	sel_ = -1;
 	aip_ = la_ = false;
+	/* the chip clears its registers on RST; only the interrupt latch and the
+	   Assert RST bit itself survive (realReset() is the power-on form) */
+	odr_ = mr_ = tcr_ = ser_ = 0;
+	icr_ &= kIcrRst;
 	irq_ = true; /* RST on the bus interrupts the initiator */
-	busyErr_ = false;
+	endDma_ = busyErr_ = false;
 	if (lines_.onBusReset) lines_.onBusReset();
 }
 
@@ -431,6 +435,61 @@ void Ncr5380::ackFall()
 	}
 }
 
+/* Register 4 read: the current SCSI bus status */
+uint8_t Ncr5380::busStatus() const
+{
+	const bool bsy = phase_ != Phase::Free || (icr_ & kIcrBsy) || aip_;
+	uint8_t v = icr_ & kIcrRst;
+	if (bsy) v |= 0x40;
+	if (req_) v |= 0x20;
+	v |= static_cast<uint8_t>(phaseBits() << 2);
+	if (icr_ & kIcrSel) v |= 0x02;
+	return v;
+}
+
+/* Register 5 read: the Bus and Status register */
+uint8_t Ncr5380::busAndStatus() const
+{
+	uint8_t v = 0;
+	if (endDma_) v |= 0x80;
+	if (dmaRequest()) v |= 0x40;
+	if (irq_) v |= 0x10;
+	if (phaseMatch()) v |= 0x08;
+	if (busyErr_) v |= 0x04;
+	if (icr_ & kIcrAtn) v |= 0x02;
+	if (icr_ & kIcrAck) v |= 0x01;
+	return v;
+}
+
+void Ncr5380::writeInitiatorCommand(uint8_t v)
+{
+	const uint8_t old = icr_;
+	icr_ = v & ~(kIcrAip | kIcrLa);
+	if ((v & kIcrRst) && !(old & kIcrRst))
+	{
+		realBusReset();
+		return;
+	}
+	if (!(old & kIcrAck) && (v & kIcrAck)) ackRise();
+	if ((old & kIcrAck) && !(v & kIcrAck)) ackFall();
+	if (phase_ == Phase::Selected && !(v & kIcrSel))
+	{
+		cdb_.clear();
+		setPhase((v & kIcrAtn) ? Phase::MsgOut : Phase::Command, true);
+	}
+	checkSelect();
+}
+
+void Ncr5380::writeMode(uint8_t v)
+{
+	const uint8_t old = mr_;
+	mr_ = v;
+	if ((v & kMrArb) && !(old & kMrArb)) maybeArbitrate();
+	if (!(v & kMrArb)) aip_ = la_ = false;
+	if (!(v & kMrDma)) dmaActive_ = endDma_ = false;
+	checkSelect();
+}
+
 // Over STYLE.md's function length limit: the chip's read registers, one case
 // per register number, as the data sheet lists them.
 uint8_t Ncr5380::realRead(uint8_t reg, bool dack)
@@ -454,28 +513,8 @@ uint8_t Ncr5380::realRead(uint8_t reg, bool dack)
 	case 1: return (icr_ & ~(kIcrAip | kIcrLa)) | (aip_ ? kIcrAip : 0) | (la_ ? kIcrLa : 0);
 	case 2: return mr_;
 	case 3: return tcr_;
-	case 4:
-	{
-		const bool bsy = phase_ != Phase::Free || (icr_ & kIcrBsy) || aip_;
-		uint8_t v = icr_ & kIcrRst;
-		if (bsy) v |= 0x40;
-		if (req_) v |= 0x20;
-		v |= static_cast<uint8_t>(phaseBits() << 2);
-		if (icr_ & kIcrSel) v |= 0x02;
-		return v;
-	}
-	case 5:
-	{
-		uint8_t v = 0;
-		if (endDma_) v |= 0x80;
-		if (dmaRequest()) v |= 0x40;
-		if (irq_) v |= 0x10;
-		if (phaseMatch()) v |= 0x08;
-		if (busyErr_) v |= 0x04;
-		if (icr_ & kIcrAtn) v |= 0x02;
-		if (icr_ & kIcrAck) v |= 0x01;
-		return v;
-	}
+	case 4: return busStatus();
+	case 5: return busAndStatus();
 	case 7: /* reading resets parity / interrupt / busy-error state */
 		irq_ = busyErr_ = false;
 		return 0;
@@ -522,35 +561,8 @@ void Ncr5380::realWrite(uint8_t reg, uint8_t v, bool dack)
 			ackFall();
 		}
 		break;
-	case 1:
-	{
-		const uint8_t old = icr_;
-		icr_ = v & ~(kIcrAip | kIcrLa);
-		if ((v & kIcrRst) && !(old & kIcrRst))
-		{
-			realBusReset();
-			break;
-		}
-		if (!(old & kIcrAck) && (v & kIcrAck)) ackRise();
-		if ((old & kIcrAck) && !(v & kIcrAck)) ackFall();
-		if (phase_ == Phase::Selected && !(v & kIcrSel))
-		{
-			cdb_.clear();
-			setPhase((v & kIcrAtn) ? Phase::MsgOut : Phase::Command, true);
-		}
-		checkSelect();
-		break;
-	}
-	case 2:
-	{
-		const uint8_t old = mr_;
-		mr_ = v;
-		if ((v & kMrArb) && !(old & kMrArb)) maybeArbitrate();
-		if (!(v & kMrArb)) aip_ = la_ = false;
-		if (!(v & kMrDma)) dmaActive_ = endDma_ = false;
-		checkSelect();
-		break;
-	}
+	case 1: writeInitiatorCommand(v); break;
+	case 2: writeMode(v); break;
 	case 3: tcr_ = v & 0x0F; break;
 	case 4: ser_ = v; break;
 	case 5:
