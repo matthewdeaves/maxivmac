@@ -410,6 +410,8 @@ if(MAXIVMAC_ETHHUB AND UNIX)
     target_compile_options(ethhub-asan PRIVATE -Wall -Wextra -Werror -g -O1
         -fsanitize=address,undefined -fno-sanitize-recover=undefined)
     target_link_options(ethhub-asan PRIVATE -fsanitize=address,undefined)
+    # The hub is tested from Python (tools/ethhub/test): many clients at once, faked time and
+    # process control, which the C++ test program would only make longer.
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
         add_test(NAME ethhub_asan_build
@@ -572,4 +574,21 @@ if(BASH_PROGRAM AND UNIX)
         COMMAND "${CMAKE_COMMAND}" -E env MODEL=MacSE "${BASH_PROGRAM}" "${CMAKE_SOURCE_DIR}/test/net/run-ping.sh" "$<TARGET_FILE:maxivmac>"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(net_ping_se PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS "net" RESOURCE_LOCK net_disk)
+endif()
+
+# cmake --build <dir> --target health: the code health gate (tools/health.sh)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BASH_PROGRAM AND UNIX)
+    add_custom_target(health COMMAND "${BASH_PROGRAM}" tools/health.sh --out "${CMAKE_BINARY_DIR}/health"
+                      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL)
+endif()
+
+# cmake --build <dir> --target mutants: mutation testing (tools/mutants.cmake, mull.yml).
+# mutants.cmake is shared between repositories and sets the C compiler only; C++ comes from here.
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    add_custom_target(mutants
+        COMMAND ${CMAKE_COMMAND} -E env CXX=clang++-19
+                "CXXFLAGS=-O2 -g -grecord-command-line -fpass-plugin=/usr/lib/mull-ir-frontend-19"
+                CMAKE_BUILD_PARALLEL_LEVEL=2
+                ${CMAKE_COMMAND} -DBIN=${CMAKE_BINARY_DIR}/mutants -DMIN=80 -P tools/mutants.cmake
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} USES_TERMINAL VERBATIM)
 endif()

@@ -1,0 +1,17 @@
+# What `cmake --build <dir> --target mutants` changes (tools/mutants.cmake): the logic the fork
+# added that reads input from the command line, files or the network, or guards disks.
+# script_cond.cpp is not here: only test/scripts reach it, and those need a ROM and take
+# minutes, which is too slow to run once a mutant.
+mutators: [cxx_all, cxx_logical]
+includePaths:
+  - src/core/option_parse\.h
+  - src/core/config_loader\.cpp
+  - src/devices/eth_spec\.cpp
+  - src/devices/eth_hub\.cpp
+  - src/devices/eth_hub_auth\.cpp
+  - tools/ethhub/hmac_sha256\.h
+  - src/devices/scsi_daynaport\.cpp
+  - src/devices/ncr5380\.cpp
+  - src/storage/disk_snapshot\.cpp
+  - src/debugger/duration\.cpp
+  - src/debugger/settings\.cpp

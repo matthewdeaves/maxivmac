@@ -7,7 +7,7 @@ dir for `compile_commands.json`) goes to `--out` (default
 `$PWD/build/static-analysis`, which is git-ignored).
 
 ```sh
-tools/static-analysis.sh --fast                 # clang-tidy on the newest files only, all other steps
+tools/static-analysis.sh --fast                 # clang-tidy on the fork's own files only, all other steps
 tools/static-analysis.sh                        # everything (clang-tidy over the whole tree takes minutes)
 tools/static-analysis.sh --steps "cppcheck lizard"
 tools/static-analysis.sh --update-baseline      # after a deliberate change; never with --fast
@@ -26,6 +26,25 @@ looks in `/opt/homebrew/opt/llvm/bin`), cppcheck 2.22, shellcheck 0.11, ruff
 makes it an error); counts from a different version are not comparable.
 `CLANG_TIDY`, `RUN_CLANG_TIDY`, `CPPCHECK`, `SHELLCHECK`, `RUFF`, `LIZARD`,
 `CMAKE_ARGS` and `SA_JOBS` override binaries, CMake flags and parallelism.
+
+## The health gate and mutation testing
+
+```sh
+cmake --build bld/linux --target health     # tools/health.sh; CI runs it
+cmake --build bld/linux --target mutants    # tools/mutants.cmake, mull.yml
+```
+
+`health` runs clang-tidy, cppcheck and shellcheck against the baseline (on
+Debian 13, `static-analysis.baseline.debian13`), then the function limits
+(complexity 15, 80 lines) and the duplicated code check (jscpd 5.4, headers
+compared with sources). `tools/health.limits` lists the functions over a limit,
+each with its reason, and `tools/health.clones.json` the clones there are.
+All three only shrink: a new or grown finding fails, and so does a limit or
+clone entry that the code no longer needs. `--update-baseline` refuses a
+higher count.
+
+`mutants` needs clang 19 and Mull 0.40. It changes the files `mull.yml` names,
+one small change at a time, and fails when the unit tests catch under 80 %.
 
 ## Configuration
 

@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
         --out) OUT="$2"; shift 2 ;;
         --steps) STEPS="$2"; shift 2 ;;
         --update-baseline) UPDATE=1; shift ;;
-        --fast) FAST=1; shift ;;   # tidy: only the new-code files (ncr5380, scsi_*, eth_*, slirp, cmd_script, ethhub)
+        --fast) FAST=1; shift ;;   # tidy: only the files that are wholly the fork's (TIDY_RE)
         -h|--help) sed -n 2,28p "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -84,6 +84,8 @@ want() { case " $STEPS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 # New-code file name pattern (lizard split, clang-tidy --fast).
 NEWCODE_RE='(ncr5380|scsi_|eth_|slirp|cmd_script|script_|duration|startup_disks|ethhub)'
+# clang-tidy --fast: those and the other files that are wholly the fork's.
+TIDY_RE="$NEWCODE_RE|disk_snapshot|guest_log_format|guest_where|data_path|text_history"
 
 # ------------------------------------------------------ compile_commands.json
 make_cdb() {
@@ -98,20 +100,21 @@ make_cdb() {
         ninja -C "$bd" imgutil >>"$OUT/cmake.log" 2>&1 || true
     fi
     # Filtered database: no libs/, no Objective-C++, one entry per file.
-    python3 -I - "$bd/compile_commands.json" "$OUT/cdb" "$FAST" "$NEWCODE_RE" <<'PY'
+    python3 -I - "$bd/compile_commands.json" "$OUT" "$FAST" "$TIDY_RE" <<'PY'
 import json, os, re, sys
 src, outdir, fast, rx = sys.argv[1:5]
-os.makedirs(outdir, exist_ok=True)
 seen, out = set(), []
 for e in json.load(open(src)):
     f = e["file"]
     if "/libs/" in f or f.endswith(".mm") or "stb_impl" in f or f in seen:
         continue
-    if fast == "1" and not re.search(rx, os.path.basename(f)):
-        continue
     seen.add(f); out.append(e)
-json.dump(out, open(os.path.join(outdir, "compile_commands.json"), "w"), indent=1)
-print(f"compile_commands: {len(out)} translation units")
+# cdb/ holds everything (cppcheck); cdb-tidy/ is what --fast cuts down.
+for name, entries in (("cdb", out),
+                      ("cdb-tidy", [e for e in out if fast != "1" or re.search(rx, os.path.basename(e["file"]))])):
+    os.makedirs(os.path.join(outdir, name), exist_ok=True)
+    json.dump(entries, open(os.path.join(outdir, name, "compile_commands.json"), "w"), indent=1)
+    print(f"compile_commands ({name}): {len(entries)} translation units")
 PY
 }
 
@@ -124,7 +127,7 @@ step_tidy() {
     make_cdb
     echo "== clang-tidy (config: $ROOT/.clang-tidy)"
     # The checks and per-directory exceptions live in .clang-tidy files, not here.
-    ( cd "$ROOT" && "$rct" -clang-tidy-binary "$tidy" -p "$OUT/cdb" -j "$JOBS" -quiet \
+    ( cd "$ROOT" && "$rct" -clang-tidy-binary "$tidy" -p "$OUT/cdb-tidy" -j "$JOBS" -quiet \
         -header-filter="$ROOT/(src|tools|test)/.*" \
         "$ROOT/(src|tools|test)/.*\\.(cpp|c)\$" ) >"$OUT/clang-tidy.txt" 2>&1 || true
     # Unique findings (headers are reported once per TU): file:line:col check
@@ -235,6 +238,14 @@ want lizard   && step_lizard
 # functions (lizard.*.functions) is reported but not gated: it is not a finding, and
 # gating it failed the run for any new or split function.
 if [ "$UPDATE" = 1 ]; then
+    # A baseline only shrinks.  To record a higher count (new tool versions),
+    # edit the file by hand, where the diff shows it.
+    if [ -f "$BASELINE" ] && ! awk '$1 !~ /functions$/ && ($1 in base) && $2 > base[$1] {
+            print "  WORSE " $1 ": " base[$1] " -> " $2; bad = 1 }
+            NR == FNR { base[$1] = $2 } END { exit bad }' "$BASELINE" "$CURRENT"; then
+        echo "baseline not written: counts went up" >&2
+        exit 1
+    fi
     sort -u "$CURRENT" >"$BASELINE"
     echo "baseline written: $BASELINE"
     exit 0
