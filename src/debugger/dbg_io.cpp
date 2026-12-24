@@ -149,7 +149,13 @@ public:
 			return;
 		}
 
-		if (clientFd_ < 0) return;
+		if (clientFd_ < 0)
+		{
+			/* Nobody is connected: what a --dbg-script says, and why it
+			   failed, must not be lost */
+			std::vfprintf(stderr, fmt, ap);
+			return;
+		}
 
 		char stackBuf[4096];
 		std::va_list ap2;
