@@ -304,6 +304,13 @@ expect "if text takes the then branch"             if_text.dbg         0 "menu b
 expect "if text takes the else branch and can wait" if_text.dbg        0 "after the conditional wait" disk
 expect "on text handlers fire (once and repeating)" on_handler.dbg      0 "handler saw the File menu" disk
 expect "on text once fires"                         on_handler.dbg      0 "handler saw the welcome banner" disk
+if [ -f "$DISK" ]; then
+    run on_handler.dbg disk
+    # listed once, before it has fired; not again
+    if [ "$(echo "$OUT" | grep -c '^ *1: on text')" -eq 1 ]; then pass "on text once is removed when it has fired"; else fail "on text once is removed when it has fired" "handler 1 still listed"; fi
+else
+    skip "on text once is removed when it has fired" "disk $DISK not found"
+fi
 expect "a failing handler names its on line"        on_fail.dbg         1 "on_fail.dbg:3" disk
 expect "a handler that would wait is rejected"      on_bad_wait.dbg     2 "cannot run from a handler"
 
@@ -405,7 +412,7 @@ command -v timeout >/dev/null && LIMIT="timeout 60"
 usage() {
     pat="$1"; shift
     name="usage error: $*"
-    case " $* " in *" --rom "* | *" --rom="* | *" --rom "*) ;; *) set -- --rom="$ROM" "$@" ;; esac
+    case " $* " in *" --rom "* | *" --rom="*) ;; *) set -- --rom="$ROM" "$@" ;; esac
     case " $* " in *" --model"* | *".mac "*) ;; *) set -- --model=MacPlus "$@" ;; esac
     # a mistake that is let through would run for ever, so there is a limit
     OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent --dbg-script="$WORK/noop.dbg" "$@" </dev/null 2>&1)"; RC=$?
