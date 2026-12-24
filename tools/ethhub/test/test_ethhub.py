@@ -7,6 +7,7 @@ exit status, so a sanitizer report fails the run.
 import hmac
 import hashlib
 import os
+import resource
 import random
 import re
 import signal
@@ -33,7 +34,7 @@ def frame(dst, src, payload=b"x" * 46, etype=b"\x08\x00"):
 
 
 class Hub:
-    def __init__(self, *args, listen="127.0.0.1:0", clock=False):
+    def __init__(self, *args, listen="127.0.0.1:0", clock=False, preexec_fn=None, err_pipe=False):
         self.dir = tempfile.TemporaryDirectory()
         env = dict(os.environ)
         self.now = 1000
@@ -43,8 +44,11 @@ class Hub:
             self._write_clock()
         self.errpath = os.path.join(self.dir.name, "stderr")
         self.err = open(self.errpath, "w+")
-        self.p = subprocess.Popen([HUB, "--listen", listen, *args],
-                                  stdout=subprocess.PIPE, stderr=self.err, text=True, env=env)
+        errto = self.err
+        if err_pipe:  # for a file size limit, which the stderr file would hit too
+            errto = subprocess.PIPE
+        self.p = subprocess.Popen([HUB, "--listen", listen, *args], stdout=subprocess.PIPE,
+                                  stderr=errto, text=True, env=env, preexec_fn=preexec_fn)
         line = self.p.stdout.readline()
         m = re.match(r"ethhub listening on (\d+)", line)
         if not m:
@@ -97,9 +101,12 @@ class Hub:
         for s in self.socks:
             s.close()
         self.p.send_signal(signal.SIGTERM)
+        piped = self.p.stderr.read() if self.p.stderr else ""
         rc = self.p.wait(timeout=10)
+        if self.p.stderr:
+            self.p.stderr.close()
         self.err.seek(0)
-        text = self.err.read()
+        text = self.err.read() + piped
         self.err.close()
         self.p.stdout.close()
         self.dir.cleanup()
@@ -438,6 +445,44 @@ class HubTest(HubBase):
         settle()
         h1.send(a, f)
         self.assertEqual(recv(b), f)
+
+    def test_pcap_on_a_full_disk_is_reported(self):
+        if os.path.exists("/dev/full"):  # the header cannot be written
+            r = subprocess.run([HUB, "--listen", "127.0.0.1:0", "--pcap", "/dev/full"],
+                               capture_output=True, timeout=10, check=False, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("--pcap /dev/full: write failed", r.stderr)
+
+    def test_pcap_that_fills_up_later_ends_with_status_1(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = os.path.join(d.name, "x.pcap")
+
+        def small_disk():  # files may grow to 100 bytes, then writes fail
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (100, 100))
+
+        h = Hub("--pcap", path, preexec_fn=small_disk, err_pipe=True)
+        a, b = h.client(), h.client()
+        h.send(a, b"")
+        h.send(b, b"")
+        h.send(a, frame(BCAST, mac(1)))
+        recv(b)
+        h.send(a, frame(BCAST, mac(1), b"q" * 200))
+        self.assertTrue(recv(b), "the hub goes on forwarding")
+        rc, text = h.stop()
+        self.assertEqual(rc, 1, text)
+        self.assertIn("the capture is incomplete", text)
+
+    def test_the_message_names_the_bad_option(self):
+        for args, named in ((["--bogus"], "unknown option: --bogus"),
+                            (["--max-clients", "0"], "bad --max-clients"),
+                            (["--pcap="], "--pcap needs a value"),
+                            (["--rate", "x"], "bad --rate"),
+                            (["--listen", "127.0.0.1:99999"], "bad --listen port")):
+            r = subprocess.run([HUB, *args], capture_output=True, timeout=10, check=False, text=True)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertIn(named, r.stderr, args)
 
     def test_bad_args(self):
         for args in (["--listen", "x:99999"], ["--max-clients", "0"], ["--bogus"],

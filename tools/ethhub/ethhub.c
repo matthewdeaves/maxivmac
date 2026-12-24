@@ -250,11 +250,28 @@ static void fmt_client(const Client *c, char *out, size_t n)
     }
 }
 
+static const char *g_pcap_path;
+static bool g_pcap_failed;
+
+/* A capture cut short by a full disk must not pass for a whole one: say so,
+ * stop capturing, and exit 1 at the end. */
+static void pcap_flush(void)
+{
+    if (fflush(g_pcap) == 0 && !ferror(g_pcap))
+        return;
+    fprintf(stderr, "ethhub: --pcap %s: write failed (%s); the capture is incomplete\n", g_pcap_path,
+            strerror(errno));
+    fclose(g_pcap);
+    g_pcap = NULL;
+    g_pcap_failed = true;
+}
+
 static void pcap_open(const char *path)
 {
+    g_pcap_path = path;
     g_pcap = fopen(path, "wb");
     if (!g_pcap) {
-        perror(path);
+        fprintf(stderr, "ethhub: --pcap %s: %s\n", path, strerror(errno));
         exit(1);
     }
     uint32_t magic = 0xa1b2c3d4u, zero = 0, snaplen = 65535, linktype = 1; /* Ethernet */
@@ -265,7 +282,9 @@ static void pcap_open(const char *path)
     fwrite(&zero, 4, 1, g_pcap); /* sigfigs */
     fwrite(&snaplen, 4, 1, g_pcap);
     fwrite(&linktype, 4, 1, g_pcap);
-    fflush(g_pcap);
+    pcap_flush();
+    if (g_pcap_failed)
+        exit(1);
 }
 
 static void pcap_write(const uint8_t *f, size_t len)
@@ -277,7 +296,7 @@ static void pcap_write(const uint8_t *f, size_t len)
     uint32_t rec[4] = {(uint32_t)ts.tv_sec, (uint32_t)(ts.tv_nsec / 1000), (uint32_t)len, (uint32_t)len};
     fwrite(rec, 4, 4, g_pcap);
     fwrite(f, 1, len, g_pcap);
-    fflush(g_pcap);
+    pcap_flush();
 }
 
 /* ---- SHA-256 / HMAC-SHA256 (FIPS 180-4, RFC 2104) -------------------------- */
@@ -1511,7 +1530,7 @@ static int parse_int(const char *s, int lo, int hi, const char *what)
     char *e;
     long v = strtol(s, &e, 10);
     if (*s == '\0' || *e != '\0' || v < lo || v > hi) {
-        fprintf(stderr, "bad %s: %s (range %d..%d)\n", what, s, lo, hi);
+        fprintf(stderr, "ethhub: bad %s: '%s' (range %d..%d)\n", what, s, lo, hi);
         exit(2);
     }
     return (int)v;
@@ -1523,14 +1542,14 @@ static void parse_rate(const char *s)
     const char *comma = strchr(s, ',');
     size_t fl = comma ? (size_t)(comma - s) : strlen(s);
     if (fl >= sizeof buf) {
-        fprintf(stderr, "bad --rate: %s\n", s);
+        fprintf(stderr, "ethhub: bad --rate: %s\n", s);
         exit(2);
     }
     memcpy(buf, s, fl);
     buf[fl] = '\0';
-    g_rate_fps = parse_int(buf, 1, 100000000, "rate frames/s");
+    g_rate_fps = parse_int(buf, 1, 100000000, "--rate frames/s");
     if (comma)
-        g_rate_bps = parse_int(comma + 1, 1, 2000000000, "rate bytes/s");
+        g_rate_bps = parse_int(comma + 1, 1, 2000000000, "--rate bytes/s");
 }
 
 typedef struct {
@@ -1556,17 +1575,16 @@ static bool opt_val(int argc, char **argv, int *i, const char *name, const char 
     size_t nl = strlen(name);
     if (!a || strncmp(a, name, nl) != 0)
         return false;
-    if (a[nl] == '=') {
+    if (a[nl] == '=')
         *v = a + nl + 1;
-        return true;
-    }
-    if (a[nl] != '\0')
+    else if (a[nl] != '\0')
         return false;
-    if (*i + 1 >= argc) {
-        fprintf(stderr, "%s needs a value\n", name);
+    else
+        *v = *i + 1 < argc ? argv[++*i] : "";
+    if (**v == '\0') {
+        fprintf(stderr, "ethhub: %s needs a value\n", name);
         exit(2);
     }
-    *v = argv[++*i];
     return true;
 }
 
@@ -1575,7 +1593,7 @@ static bool opt_table(int argc, char **argv, int *i, const IntOpt *io, size_t ni
     const char *v;
     for (size_t k = 0; k < ni; k++)
         if (opt_val(argc, argv, i, io[k].name, &v)) {
-            *io[k].dst = parse_int(v, io[k].lo, io[k].hi, io[k].name + 2);
+            *io[k].dst = parse_int(v, io[k].lo, io[k].hi, io[k].name);
             return true;
         }
     for (size_t k = 0; k < ns; k++)
@@ -1676,6 +1694,7 @@ static void parse_args(int argc, char **argv, Opts *o)
             continue;
         if (!opt_special(argc, argv, &i)) {
             usage(argv[0]);
+            fprintf(stderr, "ethhub: unknown option: %s\n", argv[i]);
             exit(2);
         }
     }
@@ -1689,14 +1708,14 @@ static bool parse_listen(const char *listen_spec, struct sockaddr_in *la)
     if (colon) {
         size_t hl = (size_t)(colon - listen_spec);
         if (hl >= sizeof host) {
-            fprintf(stderr, "bad --listen\n");
+            fprintf(stderr, "ethhub: bad --listen: %s (address too long)\n", listen_spec);
             return false;
         }
         memcpy(host, listen_spec, hl);
         host[hl] = '\0';
         port = colon + 1;
     }
-    la->sin_port = htons((uint16_t)parse_int(port, 0, 65535, "port"));
+    la->sin_port = htons((uint16_t)parse_int(port, 0, 65535, "--listen port"));
     if (host[0] && inet_pton(AF_INET, host, &la->sin_addr) != 1) {
         fprintf(stderr, "bad listen address: %s (IPv4 only)\n", host);
         return false;
@@ -1779,6 +1798,17 @@ static void announce(const struct sockaddr_in *la, const Opts *o)
                 ip, g_key_len ? "and knows the key joins" : "joins", g_nallow ? "" : "  Use --allow CIDR.");
 }
 
+/* Read a burst from one port. */
+static void drain(int fd, void (*handle)(uint8_t *), uint8_t *buf)
+{
+    for (int k = 0; k < 64; k++) {
+        struct pollfd p = {fd, POLLIN, 0};
+        handle(buf);
+        if (poll(&p, 1, 0) <= 0)
+            break;
+    }
+}
+
 /* False when a port has failed and the hub cannot go on. */
 static bool serve(const struct pollfd *pf, int npf, uint8_t *buf)
 {
@@ -1799,19 +1829,9 @@ static bool serve(const struct pollfd *pf, int npf, uint8_t *buf)
                 return false;
             }
             if (p[0].revents & POLLIN)
-                for (int k = 0; k < 64; k++) { /* drain a burst per wakeup */
-                    struct pollfd p1 = {g_sock, POLLIN, 0};
-                    handle_udp(buf);
-                    if (poll(&p1, 1, 0) <= 0)
-                        break;
-                }
+                drain(g_sock, handle_udp, buf);
             if (npf == 2 && (p[1].revents & POLLIN))
-                for (int k = 0; k < 64; k++) {
-                    struct pollfd p1 = {g_tap_fd, POLLIN, 0};
-                    handle_tap(buf);
-                    if (poll(&p1, 1, 0) <= 0)
-                        break;
-                }
+                drain(g_tap_fd, handle_tap, buf);
         }
         time_t now = now_s();
         if (now != last_age) {
@@ -1875,6 +1895,21 @@ static int attach_ports(const Opts *o)
     return 0;
 }
 
+/* Read the key files; false (and said why) if that cannot be done. */
+static bool load_keys(const Opts *o)
+{
+    if (o->key_path && load_key(o->key_path, &g_hkey, &g_key_len) < 0)
+        return false;
+    if (!o->connect_key_path)
+        return true;
+    if (!o->connect_spec) {
+        fprintf(stderr, "--connect-key needs --connect\n");
+        return false;
+    }
+    g_have_upkey = true;
+    return load_key(o->connect_key_path, &g_upkey, &(size_t){0}) >= 0;
+}
+
 static void install_signals(void)
 {
     struct sigaction sa;
@@ -1900,15 +1935,7 @@ int main(int argc, char **argv)
     la.sin_port = htons(DEF_PORT);
     if (o.listen_spec && !parse_listen(o.listen_spec, &la))
         return 2;
-    if (o.key_path && load_key(o.key_path, &g_hkey, &g_key_len) < 0)
-        return 2;
-    if (o.connect_key_path && (!o.connect_spec || load_key(o.connect_key_path, &g_upkey, &(size_t){0}) < 0)) {
-        if (!o.connect_spec)
-            fprintf(stderr, "--connect-key needs --connect\n");
-        return 2;
-    }
-    g_have_upkey = o.connect_key_path != NULL;
-    if (trunk_unsafe(&la))
+    if (!load_keys(&o) || trunk_unsafe(&la))
         return 2;
 
     seed_init();
@@ -1942,9 +1969,11 @@ int main(int argc, char **argv)
     print_stats(stderr);
     secure_zero(&g_hkey, sizeof g_hkey);
     secure_zero(&g_upkey, sizeof g_upkey);
-    if (g_pcap)
-        fclose(g_pcap);
+    if (g_pcap && fclose(g_pcap) != 0) {
+        fprintf(stderr, "ethhub: --pcap %s: %s; the capture is incomplete\n", g_pcap_path, strerror(errno));
+        g_pcap_failed = true;
+    }
     tables_free();
     close(g_sock);
-    return ok ? 0 : 1;
+    return ok && !g_pcap_failed ? 0 : 1;
 }
