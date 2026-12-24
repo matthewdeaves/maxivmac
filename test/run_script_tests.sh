@@ -122,39 +122,45 @@ if [ "$RC" -eq 2 ] && echo "$OUT" | grep -q -- "--model"; then pass "headless wi
 
 # A line that does not get what it asked for ends the run, naming the file,
 # line and command.  $1 = wanted status, the rest is the line.
+# refused <status> <line> <text its message has>
 refused() {
-    want="$1"; shift
-    printf '# line 1\n%s\nexit 0\n' "$*" > "$WORK/refused.dbg"
-    expect "refused with $want: $*" "$WORK/refused.dbg" "$want" "at $WORK/refused.dbg:2: "
+    printf '# line 1\n%s\nexit 0\n' "$2" > "$WORK/refused.dbg"
+    run "$WORK/refused.dbg"
+    if [ "$RC" -eq "$1" ] && echo "$OUT" | grep -q -F -e "at $WORK/refused.dbg:2: " &&
+        echo "$OUT" | grep -q -F -e "$3"; then
+        pass "refused with $1: $2"
+    else
+        fail "refused with $1: $2" "exit $RC, wanted '$3': $(echo "$OUT" | grep -B2 -A2 FAIL | tr '\n' ' ')"
+    fi
 }
 
-refused 2 'set showtext maybe'
-refused 2 'set no-such-setting 1'
-refused 2 'set default-timeout soon'
-refused 2 'show no-such-setting'
-refused 2 'launch'
-refused 2 'break'
-refused 2 'break NoSuchSymbol'
-refused 2 'tbreak NoSuchSymbol'
-refused 2 'watch NoSuchSymbol'
-refused 2 'until NoSuchSymbol'
-refused 2 'break screen "no-such.png"'
-refused 2 'source no-such-file.dbg'
-refused 2 'source'
-refused 2 'print nosuchthing'
-refused 2 'trace traps NoSuchTrap'
-refused 2 'info nosuchthing'
-refused 2 'exit soon'
-refused 2 'wait ?'
-refused 2 'frobnicate now'
-refused 2 'type "snow ☃"'
-refused 1 'delete 99'
-refused 2 'drive mount /no/such/directory'
-refused 1 'drive mount "/no/such/directory"'
-refused 1 'log file "/no/such/directory/x.log"'
+refused 2 'set no-such-setting 1' 'the settings, which need none'
+refused 2 'set default-timeout soon' "Expected number or duration for 'default-timeout'"
+refused 2 'show no-such-setting' "Unknown setting 'no-such-setting'"
+refused 2 'launch' 'Usage: launch'
+refused 2 'break' 'Break on power-off'
+refused 2 'break NoSuchSymbol' "Cannot resolve 'NoSuchSymbol'"
+refused 2 'tbreak NoSuchSymbol' "Cannot resolve 'NoSuchSymbol'"
+refused 2 'watch NoSuchSymbol' "Cannot resolve 'NoSuchSymbol'"
+refused 2 'until NoSuchSymbol' "Cannot resolve 'NoSuchSymbol'"
+refused 2 'break screen "no-such.png"' "cannot load reference PNG 'no-such.png'"
+refused 2 'source "no-such-file.dbg"' "cannot source 'no-such-file.dbg'"
+refused 2 'source no-such-file.dbg' "unexpected '-such-file.dbg'"
+refused 2 'source' 'Usage: source <path>'
+refused 2 'print nosuchthing' "unknown symbol 'nosuchthing'"
+refused 2 'trace traps NoSuchTrap' 'unknown trap: NoSuchTrap'
+refused 2 'info nosuchthing' "Unknown info sub-command 'nosuchthing'"
+refused 2 'exit soon' 'Usage: exit [status]'
+refused 2 'wait ?' 'duration/timeout:'
+refused 2 'frobnicate now' "Unknown command 'frobnicate'"
+refused 2 'type "snow ☃"' 'no key types one of the characters'
+refused 1 'delete 99' 'No breakpoint/watchpoint with id 99'
+refused 2 'drive mount /no/such/directory' "unexpected 'no/such/directory'"
+refused 1 'drive mount "/no/such/directory"' 'mount failed'
+refused 1 'log file "/no/such/directory/x.log"' 'for writing'
 # Under a plain file: missing directories are made, and root may make any.
 : > "$WORK/plain-file"
-refused 1 "screenshot \"$WORK/plain-file/x.png\""
+refused 1 "screenshot \"$WORK/plain-file/x.png\"" 'failed to save screenshot'
 
 printf 'shutdown\nexittoshell\n' > "$WORK/guestcmd.dbg"
 expect "a second guest command before the first is taken fails" "$WORK/guestcmd.dbg" 1 "guest has not yet taken"
@@ -393,167 +399,246 @@ boot "missing hub key file"                3 "start-up failed" --scsi3=daynaport
 # ── Every option, given no value, an empty one, a wrong one or two ──
 LIMIT=""
 command -v timeout >/dev/null && LIMIT="timeout 60"
-# usage <options>...  -> status 2 and an "Error:" line, before anything is booted
+# usage <text> <args>...  -> status 2 and an "Error:" line naming <text>.
+# The command line is a good one (model, ROM, a script that exits 0) apart from
+# <args>, so only the fault in them can be the reason for the refusal.
 usage() {
+    pat="$1"; shift
+    name="usage error: $*"
+    case " $* " in *" --rom "* | *" --rom="* | *" --rom "*) ;; *) set -- --rom="$ROM" "$@" ;; esac
+    case " $* " in *" --model"* | *".mac "*) ;; *) set -- --model=MacPlus "$@" ;; esac
     # a mistake that is let through would run for ever, so there is a limit
-    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent "$@" </dev/null 2>&1)"; RC=$?
-    if [ "$RC" -eq 2 ] && echo "$OUT" | grep -q "Error"; then
-        pass "usage error: $*"
+    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent --dbg-script="$WORK/noop.dbg" "$@" </dev/null 2>&1)"; RC=$?
+    if [ "$RC" -eq 2 ] && echo "$OUT" | grep "Error" | grep -q -F -e "$pat"; then
+        pass "$name"
     else
-        fail "usage error: $*" "exit $RC: $(echo "$OUT" | tail -2)"
+        fail "$name" "exit $RC, no error with '$pat': $(echo "$OUT" | grep -m2 -i error)"
     fi
 }
+boot "the line usage() adds its faults to is a good one" 0 "Exiting with code 0"
 
-# name | a good value | a wrong value ("-": any text is accepted here)
-while IFS='|' read -r opt good bad; do
-    usage "$opt"
-    usage "$opt="
-    [ "$bad" = - ] || usage --model=MacSE "$opt=$bad"
-    case "$opt" in
-        --dbg-script | --shared | --net-redir | --slip-redir) ;; # may be repeated
-        *) usage "$opt=$good" "$opt=$good" ;;
-    esac
-done <<'OPTIONS'
---model|MacSE|MacPluss
---ram|4M|banana
---speed|1|fast
---screen|512x342|wide
---scale|2|0
---log-start|1|x
---log-count|1|x
---snapshot-interval|1|x
---max-instructions|1|x
+# name | a good value | a wrong value ("-": any text is accepted here) | what
+# the refusal of the wrong value says
+OPTION_ROWS='
+--model|MacSE|MacPluss|unknown model '\''MacPluss'\''
+--ram|4M|banana|--ram:
+--speed|1|fast|--speed:
+--screen|512x342|wide|--screen:
+--scale|2|0|--scale: need a number
+--log-start|1|x|--log-start: need a number
+--log-count|1|x|--log-count: need a number
+--snapshot-interval|1|x|--snapshot-interval: need a number
+--max-instructions|1|x|--max-instructions: need a number
 --rom|x.rom|-
 --romdir|x|-
 --title|x|-
 --diag|scsi|-
---serial-a|pty|lopback
---serial-b|pty|lopback
+--serial-a|pty|lopback|unknown serial mode '\''lopback'\''
+--serial-b|pty|lopback|unknown serial mode '\''lopback'\''
 --trace|x|-
 --trace-cpu|x|-
 --record|x|-
 --verify|x|-
 --dbg-script|x.dbg|-
 --shared|.|-
---eth|none|slrip
---eth-mac|02:00:00:aa:bb:cc|nonsense
---eth-latency|1ms|fast
---net-redir|tcp:8080:10.0.2.15:80|tcp:nonsense
---slip-redir|tcp:8080:10.0.2.15:80|tcp:nonsense
---scsi0|none|disk
---scsi6|none|daynaport,bogus
-OPTIONS
+--eth|none|slrip|--eth=slrip:
+--eth-mac|02:00:00:aa:bb:cc|nonsense|bad --eth-mac '\''nonsense'\''
+--eth-latency|1ms|fast|latency
+--net-redir|tcp:8080:10.0.2.15:80|tcp:nonsense|bad --net-redir '\''tcp:nonsense'\''
+--slip-redir|tcp:8080:10.0.2.15:80|tcp:nonsense|bad --net-redir
+--scsi0|none|disk|--scsi0: unknown SCSI target
+--scsi1|none|disk|--scsi1:
+--scsi2|none|disk|--scsi2:
+--scsi3|none|disk|--scsi3:
+--scsi4|none|disk|--scsi4:
+--scsi5|none|disk|--scsi5:
+--scsi6|none|daynaport,bogus|--scsi6:
+'
+FLAGS='--fullscreen --headless --silent --trace-traps --report-odd-access --debugger --disk-snapshot --help'
 
-usage --debugserver=
-usage --headless=1
-usage --silent=yes
-usage --report-odd-access=1
-usage --no-such-option
-usage ""
-usage a.mac b.mac
-usage --debugger --debugserver
-usage --model=MacSE --eth=slirp
-usage --model=MacSE --eth-mac=02:00:00:aa:bb:cc
-usage --model=MacSE --eth-latency=1ms
-usage --model=MacII --report-odd-access
-usage --model=MacSE --record=a --verify=b
-usage --model=MacSE --verify=b --speed=1
-usage --model=MacSE --log-start=1
-usage --model=MacSE --snapshot-interval=1
-usage --model=MacSE --max-instructions=1
+printf '%s\n' "$OPTION_ROWS" > "$WORK/options.txt"
+while IFS='|' read -r opt good bad says; do
+    [ -n "$opt" ] || continue
+    usage "$opt needs a value" "$opt"
+    usage "$opt needs a value" "$opt="
+    [ "$bad" = - ] || usage "$says" "$opt=$bad"
+    case "$opt" in
+        --dbg-script | --shared | --net-redir | --slip-redir) ;; # may be repeated
+        *) usage "$opt is given twice" "$opt=$good" "$opt=$good" ;;
+    esac
+done < "$WORK/options.txt"
+for flag in $FLAGS; do
+    usage "$flag takes no value" "$flag=1"
+done
+
+# The table above and the documents cover every option --help lists.
+ALL="$("$EMU" --help 2>&1 | sed -n 's/^  \(-h, \)\{0,1\}\(--[a-z][a-z-]*\).*/\2/p' | sed 's/^--scsi$/--scsi0/')"
+untested=""; undocumented=""
+for opt in $ALL; do
+    case " $FLAGS --debugserver " in *" $opt "*) ;; *) grep -q -e "^$opt|" "$WORK/options.txt" || untested="$untested $opt" ;; esac
+    case "$opt" in --scsi0) opt=--scsiN ;; esac
+    grep -q -r -e "$opt\\b" "$DIR/README.md" "$DIR/docs" || undocumented="$undocumented $opt"
+done
+if [ -n "$ALL" ] && [ -z "$untested" ]; then pass "every option of --help is tried above"; else fail "every option of --help is tried above" "not:$untested"; fi
+if [ -z "$undocumented" ]; then pass "every option of --help is in the documents"; else fail "every option of --help is in the documents" "not:$undocumented"; fi
+
+usage "--debugserver needs a value" --debugserver=
+usage "unknown option '--no-such-option'" --no-such-option
+usage "empty argument" ""
+usage "only one .mac file" a.mac b.mac
+usage "mutually exclusive" --debugger --debugserver
+usage "need a network adapter" --eth=slirp
+usage "need a network adapter" --eth-mac=02:00:00:aa:bb:cc
+usage "need a network adapter" --eth-latency=1ms
+usage "--net-redir needs" --net-redir=tcp:8080:10.0.2.15:80
+usage "68000 models" --model=MacII --report-odd-access
+usage "--record" --record=a --verify=b
+usage "--speed" --verify=b --speed=1
+usage "--log-" --log-start=1
+usage "--snapshot-interval" --snapshot-interval=1
+usage "--max-instructions" --max-instructions=1
+usage "does not have that size (1M, 2M, 4M)" --model=MacSE --ram=3M
+usage "sub-MB sizes are not supported" --ram=512K
+usage "(fixed; --ram cannot change it)" --model=Mac128K --ram=4M
+usage "does not have that size (2M, 8M, 32M, 128M)" --model=MacII --ram=4M
+usage "option 'key' is given twice" --scsi3=daynaport --eth=hub,key=a,key=b
+usage "--eth=hub,key=: " --scsi3=daynaport --eth=hub,key=
+usage "takes no hostfwd" --scsi3=daynaport --eth=hub,hostfwd=tcp::8080-:80
+usage "bad serial mode 'file:tx='" --serial-a=file:tx=
+usage "bad serial mode 'file:tx=a,tx=b'" --serial-b=file:tx=a,tx=b
+
+# A .mac file: what is wrong in it, or beside it, ends with status 2.
+mac() { printf '%s\n' "$@" > "$WORK/t.mac"; }
+mac name=t model=MacPlus
+boot_mac="$WORK/t.mac"
+usage "--model cannot be used with a .mac file" --model=MacSE "$boot_mac"
+usage "--romdir cannot be used with a .mac file" --romdir=. "$boot_mac"
+mac name=t model=MacPluss
+usage "unknown model 'MacPluss'" "$boot_mac"
+mac name=t model=MacPlus model=MacSE
+usage "model is given twice" "$boot_mac"
+mac name=t model=MacPlus ram=
+usage "ram has no value" "$boot_mac"
+mac name=t model=MacPlus ram=3M
+usage "does not have that size" "$boot_mac"
+mac name=t model=MacPlus colour=red
+usage "unknown key 'colour'" "$boot_mac"
+OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent "$WORK/no-such.mac" </dev/null 2>&1)"; RC=$?
+if [ "$RC" -eq 3 ] && echo "$OUT" | grep -q "no-such.mac"; then pass "a .mac file that is not there exits 3"; else fail "a .mac file that is not there exits 3" "exit $RC"; fi
+
+# The default timeout is 60 s of the guest's clock, whatever the model and speed.
+# default_timeout <model> <rom> <speed> <text of the "Waiting" line>
+default_timeout() {
+    name="default timeout on $1 at --speed=$3"
+    if [ ! -f "$2" ] || [ ! -f "$DISK" ]; then skip "$name" "no ROM or disk"; return; fi
+    printf 'wait text "Welcome"\nexit 0\n' > "$WORK/deftime.dbg"
+    cp "$DISK" "$WORK/deftime.hfs"
+    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent --model="$1" --rom="$2" --speed="$3" \
+        --dbg-script="$WORK/deftime.dbg" "$WORK/deftime.hfs" </dev/null 2>&1)"; RC=$?
+    if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q -F "$4"; then pass "$name"; else
+        fail "$name" "exit $RC: $(echo "$OUT" | grep -m1 Waiting)"; fi
+}
+default_timeout MacPlus "$ROM" 0 "timeout 59.853 s emulated"
+default_timeout MacPlus "$ROM" 2 "timeout 239.412 s emulated"
+default_timeout MacII "${MAXIVMAC_TEST_ROM_II:-$DIR/data/roms/MacII.ROM}" 0 "timeout 59.853 s emulated"
 
 # ── Every script command, given a wrong, empty or surplus argument ──
-while IFS= read -r line; do
-    refused 2 "$line"
+while IFS='|' read -r line text; do
+    refused 2 "$line" "$text"
 done <<'COMMANDS'
-run now
-continue now
-step zero
-step 0
-step 1 2
-stepi x
-next x
-finish now
-until
-until 1000 2000
-break
-break 1000 whenever
-tbreak
-delete 1 2
-disable x
-enable x
-watch
-rwatch
-awatch
-commands x
-ignore 1
-x
-print
-print 1 2
-set
-set default-timeout 1s 2s
-set showtext on off
-show default-timeout extra
-find
-disas 1000 +x
-trace maybe
-diag no-such-subsystem
-info nothing
-info break extra
-log nonsense
-backtrace now
-help run extra
-source
-source a b
-quit now
-exit 256
-exit -1
-exit x
-exit 0 1
-drive sideways
-drive mount ""
-showtext on off
-screenshot
-screenshot ""
-screenshot "a.png" extra
-wait
-wait 5x
-wait 1s extra
-wait text ""
-wait text "a" 5x
-wait text "a" 1s extra
-expect text
-expect screen
-if
-if text "a"
-on
-on text "" log "x"
-clear now
-timeout
-timeout 1s 2s
-fail "a" "b"
-type
-type ""
-type "a" "b"
-key
-key nosuchkey
-key nosuch+a
-clearkeys now
-launch ""
-launch "a" 1s extra
-exittoshell now
-shutdown now
-click
-click 1
-click 1 2 3
-drag 1 2
-move 1
-move 1 2 3
-move 99999 1
-mousedown 1
-mouseup 1 2
-dialog extra
-debugger now
+run now|unexpected 'now'
+continue now|unexpected 'now'
+step zero|'zero' is not a number
+step 0|'0' is not a number
+step 1 2|unexpected '2'
+stepi x|'x' is not a number
+next x|'x' is not a number
+finish now|unexpected 'now'
+until|Usage: until <addr>
+until 1000 2000|unexpected '2000'
+break|Break on power-off
+break 1000 whenever|Usage: break <location>
+tbreak|Break on power-off
+delete 1 2|unexpected '2'
+disable x|Usage: disable <id>
+enable x|Usage: enable <id>
+watch|Usage:  watch <addr>
+rwatch|Usage: rwatch <addr>
+awatch|Usage: awatch <addr>
+commands x|Usage: commands <id>
+ignore 1|Usage: ignore <breakpoint-id>
+x|Usage: x[/FMT]
+print|Usage: print <expr>
+print 1 2|unexpected trailing text: '2'
+set|Usage: set <target>
+set default-timeout 1s 2s|unexpected '2s'
+set showtext on off|the settings, which need none
+show default-timeout extra|unexpected 'extra'
+find|Usage: find <start>
+disas 1000 +x|unexpected 'x'
+trace maybe|Usage: trace <
+diag no-such-subsystem|Unknown subsystem 'no-such-subsystem'
+info nothing|Unknown info sub-command 'nothing'
+info break extra|unexpected 'extra'
+log nonsense|Usage: log "message"
+backtrace now|unexpected 'now'
+help run extra|unexpected 'extra'
+source|Usage: source <path>
+source a b|unexpected 'b'
+quit now|unexpected 'now'
+exit 256|Usage: exit [status]
+exit -1|Usage: exit [status]
+exit x|Usage: exit [status]
+exit 0 1|unexpected '1'
+drive sideways|usage: drive mount
+drive mount ""|usage: drive mount
+showtext on off|unexpected 'off'
+screenshot|Usage: screenshot <filename>
+screenshot ""|Usage: screenshot <filename>
+screenshot "a.png" extra|unexpected 'extra'
+wait|duration/timeout:
+wait 5x|'5x' is not an address; to wait for a time
+wait 1s extra|'1s' is not an address; to wait for a time
+wait for 1s extra|unexpected 'extra'
+wait for 5x|cannot parse duration '5x'
+set confirm maybe|Expected on/off for 'confirm'
+set confirm on off|unexpected 'off'
+showtext maybe|Usage: showtext
+wait text ""|duration/timeout:
+wait text "a" 5x|cannot parse timeout '5x'
+wait text "a" 1s extra|unexpected 'extra'
+expect text|duration/timeout:
+expect screen|duration/timeout:
+if|Usage: if text
+if text "a"|Usage: if text
+on|on list
+on text "" log "x"|on list
+clear now|Usage: clear text
+timeout|Usage: timeout <duration>
+timeout 1s 2s|unexpected '2s'
+fail "a" "b"|unexpected 'b'
+type|Usage: type "text"
+type ""|Usage: type "text"
+type "a" "b"|unexpected 'b'
+key|Usage: key <keyspec>
+key nosuchkey|cannot resolve key 'nosuchkey'
+key nosuch+a|cannot resolve key 'nosuch+a'
+clearkeys now|unexpected 'now'
+launch ""|Usage: launch
+launch "a" 1s extra|unexpected 'extra'
+exittoshell now|unexpected 'now'
+shutdown now|unexpected 'now'
+click|Usage: click button
+click 1|Usage: click button
+click 1 2 3|unexpected '3'
+drag 1 2|Usage: drag <x1>
+move 1|Usage: move <x> <y>
+move 1 2 3|unexpected '3'
+move 99999 1|Usage: move <x> <y>
+mousedown 1|Usage: mousedown
+mouseup 1 2|unexpected '1 2'
+dialog extra|unexpected 'extra'
+debugger now|unexpected 'now'
 COMMANDS
 
 echo ""
