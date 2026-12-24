@@ -37,6 +37,26 @@ static bool RunTokens(Debugger &dbg, const std::vector<Token> &toks)
 
 /* ── if ─────────────────────────────────────────────── */
 
+namespace
+{
+/* The optional `recent [<time>]` of `if`; false after reporting a bad time */
+bool ParseRecentWindow(Debugger &dbg, const std::vector<Token> &args, size_t &idx, uint64_t &window)
+{
+	if (idx >= args.size() || !args[idx].isWord("recent") || args[idx].quoted) return true;
+	++idx;
+	if (idx >= args.size() || args[idx].isWord("then") || args[idx].isEnd()) return true;
+	size_t used;
+	if (!ParseScriptTime(args, idx, window, used))
+	{
+		ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
+		return false;
+	}
+	idx += used;
+	return true;
+}
+
+} // namespace
+
 // Over STYLE.md's function length limit: parsing of one command's syntax, in
 // the order its words are written.
 void CmdIf(Debugger &dbg, const std::vector<Token> &args)
@@ -50,20 +70,7 @@ void CmdIf(Debugger &dbg, const std::vector<Token> &args)
 	const uint64_t hz = ScriptUnitsPerSecond();
 	size_t idx = 2;
 	uint64_t window = 5 * hz;
-	if (idx < args.size() && args[idx].isWord("recent") && !args[idx].quoted)
-	{
-		++idx;
-		size_t used;
-		if (idx < args.size() && !args[idx].isWord("then") && !args[idx].isEnd())
-		{
-			if (!ParseScriptTime(args, idx, window, used))
-			{
-				ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
-				return;
-			}
-			idx += used;
-		}
-	}
+	if (!ParseRecentWindow(dbg, args, idx, window)) return;
 	if (idx >= args.size() || !args[idx].isWord("then") || args[idx].quoted)
 	{
 		ScriptError(dbg, "%s", kIfUsage);
@@ -102,28 +109,51 @@ struct Handler
 std::vector<Handler> s_handlers;
 uint32_t s_nextHandlerId = 1;
 bool s_inHandler = false;
+
+void ListHandlers(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (!NoMoreArgs(dbg, args, 1)) return;
+	if (s_handlers.empty()) dbg.io().write("No text handlers\n");
+	for (auto &h : s_handlers)
+		dbg.io().write("  %u: on text \"%s\"%s do %s   (%s)\n", h.id, h.pattern.c_str(),
+					   h.once ? " once" : "", h.command[0].text.c_str(), h.origin.c_str());
+}
+
+void ClearHandlers(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (!NoMoreArgs(dbg, args, 1)) return;
+	s_handlers.clear();
+	dbg.io().write("Cleared the text handlers\n");
+}
+
+/* Refuses, and says why, a command that a handler cannot run */
+bool CheckHandlerCommand(Debugger &dbg, const std::string &command)
+{
+	auto *entry = DispatchCommand(command, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
+	if (!entry)
+	{
+		ScriptError(dbg, "Error: cannot run script command: %s", command.c_str());
+		return false;
+	}
+	if (!ReactiveCommandAllowed(entry->name))
+	{
+		ScriptError(dbg,
+					"Error: '%.*s' cannot run from a handler (it would resume the guest); "
+					"use key, type, click, drag, move, mousedown, mouseup, screenshot, log, "
+					"fail, exit, ...",
+					static_cast<int>(entry->name.size()), entry->name.data());
+		return false;
+	}
+	return true;
+}
 } // namespace
 
 // Over STYLE.md's function length limit: parsing of one command's syntax, in
 // the order its words are written.
 void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (!args.empty() && args[0].isWord("list"))
-	{
-		if (!NoMoreArgs(dbg, args, 1)) return;
-		if (s_handlers.empty()) dbg.io().write("No text handlers\n");
-		for (auto &h : s_handlers)
-			dbg.io().write("  %u: on text \"%s\"%s do %s   (%s)\n", h.id, h.pattern.c_str(),
-						   h.once ? " once" : "", h.command[0].text.c_str(), h.origin.c_str());
-		return;
-	}
-	if (!args.empty() && args[0].isWord("clear"))
-	{
-		if (!NoMoreArgs(dbg, args, 1)) return;
-		s_handlers.clear();
-		dbg.io().write("Cleared the text handlers\n");
-		return;
-	}
+	if (!args.empty() && args[0].isWord("list")) return ListHandlers(dbg, args);
+	if (!args.empty() && args[0].isWord("clear")) return ClearHandlers(dbg, args);
 	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd())
 	{
 		ScriptError(dbg, "%s", kOnUsage);
@@ -148,21 +178,7 @@ void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 		ScriptError(dbg, "%s", kOnUsage);
 		return;
 	}
-	auto *entry = DispatchCommand(h.command[0].text, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
-	if (!entry)
-	{
-		ScriptError(dbg, "Error: cannot run script command: %s", h.command[0].text.c_str());
-		return;
-	}
-	if (!ReactiveCommandAllowed(entry->name))
-	{
-		ScriptError(dbg,
-					"Error: '%.*s' cannot run from a handler (it would resume the guest); "
-					"use key, type, click, drag, move, mousedown, mouseup, screenshot, log, "
-					"fail, exit, ...",
-					static_cast<int>(entry->name.size()), entry->name.data());
-		return;
-	}
+	if (!CheckHandlerCommand(dbg, h.command[0].text)) return;
 	h.id = s_nextHandlerId++;
 	if (const ScriptLine *l = dbg.currentScriptLine())
 		h.origin = l->file.empty() ? "typed" : l->file + ":" + std::to_string(l->line);

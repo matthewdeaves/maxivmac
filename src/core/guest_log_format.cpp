@@ -3,7 +3,34 @@
 */
 #include "core/guest_log_format.h"
 
+#include <string_view>
 #include <cstdio>
+
+namespace
+{
+/* Copies the flags, width and precision at fmt[i] into fmtspec, leaving i on
+   what follows them; returns the length written */
+int CopySpec(const std::string &fmt, size_t &i, char (&fmtspec)[16])
+{
+	/* consume optional flags/width/precision (e.g. "02", "-8") */
+	int fpos = 0;
+	int digitRun = 0; /* guest-controlled: "%.2000000000x" stalls the host for seconds */
+	fmtspec[fpos++] = '%';
+	while (i < fmt.size() &&
+		   std::string_view("-+ #.0123456789").find(fmt[i]) != std::string_view::npos)
+	{
+		/* A '0' before any width digit is the zero-pad flag, not part of the
+		   number ("%010x" is width 10); a number may have up to 3 digits (<=999). */
+		const bool isDigit = fmt[i] >= '0' && fmt[i] <= '9';
+		const bool isFlag = fmt[i] == '0' && digitRun == 0;
+		if (isDigit && !isFlag) digitRun++;
+		else if (!isDigit) digitRun = 0;
+		if (fpos < 12 && digitRun <= 3) fmtspec[fpos++] = fmt[i];
+		i++;
+	}
+	return fpos;
+}
+} // namespace
 
 // Over STYLE.md's function length limit: one scan of the format string, whose
 // bounds checks all depend on the same index and argument counter.
@@ -31,24 +58,8 @@ std::string formatGuestLog(const std::string &fmt, const uint32_t args[7], const
 			continue;
 		}
 
-		/* consume optional flags/width/precision (e.g. "02", "-8") */
 		char fmtspec[16];
-		int fpos = 0;
-		int digitRun = 0; /* guest-controlled: "%.2000000000x" stalls the host for seconds */
-		fmtspec[fpos++] = '%';
-		while (i < fmt.size() &&
-			   (fmt[i] == '-' || fmt[i] == '+' || fmt[i] == ' ' || fmt[i] == '0' || fmt[i] == '#' ||
-				(fmt[i] >= '1' && fmt[i] <= '9') || fmt[i] == '.'))
-		{
-			/* A '0' before any width digit is the zero-pad flag, not part of the
-			   number ("%010x" is width 10); a number may have up to 3 digits (<=999). */
-			const bool isDigit = fmt[i] >= '0' && fmt[i] <= '9';
-			const bool isFlag = fmt[i] == '0' && digitRun == 0;
-			if (isDigit && !isFlag) digitRun++;
-			else if (!isDigit) digitRun = 0;
-			if (fpos < 12 && digitRun <= 3) fmtspec[fpos++] = fmt[i];
-			i++;
-		}
+		int fpos = CopySpec(fmt, i, fmtspec);
 		if (i >= fmt.size()) break;
 
 		/* consume optional 'l' prefix */
@@ -65,27 +76,15 @@ std::string formatGuestLog(const std::string &fmt, const uint32_t args[7], const
 		switch (fmt[i])
 		{
 			case 'x':
-				fmtspec[fpos++] = 'x';
-				fmtspec[fpos] = '\0';
-				snprintf(numbuf, sizeof(numbuf), fmtspec, val);
-				out += numbuf;
-				break;
 			case 'X':
-				fmtspec[fpos++] = 'X';
-				fmtspec[fpos] = '\0';
-				snprintf(numbuf, sizeof(numbuf), fmtspec, val);
-				out += numbuf;
-				break;
-			case 'd':
-				fmtspec[fpos++] = 'd';
-				fmtspec[fpos] = '\0';
-				snprintf(numbuf, sizeof(numbuf), fmtspec, static_cast<int32_t>(val));
-				out += numbuf;
-				break;
 			case 'u':
-				fmtspec[fpos++] = 'u';
+			case 'd':
+				fmtspec[fpos++] = fmt[i];
 				fmtspec[fpos] = '\0';
-				snprintf(numbuf, sizeof(numbuf), fmtspec, val);
+				if (fmt[i] == 'd')
+					snprintf(numbuf, sizeof(numbuf), fmtspec, static_cast<int32_t>(val));
+				else
+					snprintf(numbuf, sizeof(numbuf), fmtspec, val);
 				out += numbuf;
 				break;
 			case 's':

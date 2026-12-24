@@ -83,6 +83,172 @@ static bool ParseValCond(Debugger &dbg, const std::vector<Token> &args, int star
 }
 
 /* Returns true if it added a breakpoint to the list. */
+/* break text "pattern" — text breakpoint */
+static bool AddTextBreak(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		ScriptError(dbg, "Usage: break text \"pattern\"");
+		return false;
+	}
+	if (!NoMoreArgs(dbg, args, 2)) return false;
+	Debugger::Breakpoint bp;
+	bp.enabled = true;
+	bp.kind = Debugger::Breakpoint::Kind::Text;
+	bp.textPattern = args[1].text;
+	uint32_t id = dbg.addBreakpoint(std::move(bp));
+	dbg.io().write("Breakpoint %u: text \"%s\"\n", id,
+				   dbg.breakpoints().back().textPattern.c_str());
+	return true;
+}
+
+/* break off — power-off breakpoint */
+static bool AddPowerOffBreak(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (!NoMoreArgs(dbg, args, 1)) return false;
+	Debugger::Breakpoint bp;
+	bp.enabled = true;
+	bp.kind = Debugger::Breakpoint::Kind::PowerOff;
+	uint32_t id = dbg.addBreakpoint(std::move(bp));
+	dbg.io().write("Breakpoint %u: power-off\n", id);
+	return true;
+}
+
+/* break screen "ref.png" [threshold%] — screen breakpoint */
+static bool AddScreenBreak(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		ScriptError(dbg, "Usage: break screen \"ref.png\" [threshold%%]");
+		return false;
+	}
+	Debugger::Breakpoint bp;
+	bp.enabled = true;
+	bp.kind = Debugger::Breakpoint::Kind::Screen;
+	if (!bp.screenMatcher.loadReference(args[1].text))
+	{
+		ScriptError(dbg, "Error: cannot load reference PNG '%s'", args[1].text.c_str());
+		return false;
+	}
+	size_t idx = 2;
+	if (idx < args.size() && !args[idx].isEnd() &&
+		!ParseScreenPercent(dbg, args, idx, bp.screenMatcher))
+		return false;
+	if (!NoMoreArgs(dbg, args, idx)) return false;
+	uint32_t id = dbg.addBreakpoint(std::move(bp));
+	dbg.io().write("Breakpoint %u: screen \"%s\" (threshold %.1f%%)\n", id,
+				   args[1].text.c_str(), dbg.breakpoints().back().screenMatcher.threshold);
+	return true;
+}
+
+/* break #N or break #-N — instruction-count breakpoint */
+static bool AddInsnBreak(Debugger &dbg, const std::vector<Token> &args)
+{
+	bool negative = false;
+	size_t numIdx = 1;
+
+	if (args[1].isOperator("-") && args.size() >= 3 && args[2].isNumber())
+	{
+		negative = true;
+		numIdx = 2;
+	}
+	else if (!args[1].isNumber())
+	{
+		ScriptError(dbg, "Usage: break #<N> or break #-<N>");
+		return false;
+	}
+
+	if (!NoMoreArgs(dbg, args, numIdx + 1)) return false;
+	uint32_t n = args[numIdx].numValue;
+	if (negative)
+	{
+		if (n > g_instructionCount)
+		{
+			ScriptFailure(dbg, "Error: offset %u exceeds current insn count %" PRIu64, n,
+						  g_instructionCount);
+			return false;
+		}
+		n = static_cast<uint32_t>(g_instructionCount - n);
+		dbg.io().write("(resolved to instruction #%u)\n", n);
+	}
+	uint32_t id = dbg.setInsnBreak(n);
+	dbg.io().write("Breakpoint %u at instruction #%u\n", id, n);
+	return false;
+}
+
+/* break cycle <N> or break cycle +<N> — cycle-count breakpoint */
+static bool AddCycleBreak(Debugger &dbg, const std::vector<Token> &args)
+{
+	ScaledCycleCount target = 0;
+	if (args[1].isOperator("+") && args.size() >= 3 && args[2].isNumber())
+	{
+		target = g_ict.getCurrent() + args[2].numValue;
+	}
+	else if (args[1].isNumber())
+	{
+		target = args[1].numValue;
+	}
+	else
+	{
+		ScriptError(dbg, "Usage: break cycle <N> or break cycle +<N>");
+		return false;
+	}
+	if (!NoMoreArgs(dbg, args, args[1].isNumber() ? 2 : 3)) return false;
+	uint32_t id = dbg.setCycleBreak(target);
+	dbg.io().write("Breakpoint %u at unit %" PRIu64 "\n", id, target);
+	return false;
+}
+
+/* The words after "if", as written; false after reporting a bad form */
+static bool ParseCondition(Debugger &dbg, const std::vector<Token> &args, std::string &condition)
+{
+	if (args.size() > 1 && !args[1].isEnd() &&
+		(!args[1].isWord("if") || args.size() < 3 || args[2].isEnd()))
+	{
+		ScriptError(dbg, "Usage: break <location> [if <condition>]");
+		return false;
+	}
+	for (size_t i = 1; i < args.size(); ++i)
+	{
+		if (args[i].isWord("if"))
+		{
+			/* Capture everything after "if" as the condition */
+			for (size_t j = i + 1; j < args.size(); ++j)
+			{
+				if (args[j].isEnd()) break;
+				if (!condition.empty() && !args[j].glued) condition += ' ';
+				condition += args[j].text;
+			}
+			break;
+		}
+	}
+	return true;
+}
+
+static void ReportAddressBreak(Debugger &dbg, uint32_t id, uint32_t addr, uint16_t trapWord,
+							   uint16_t subtrapSelector)
+{
+	if (subtrapSelector != 0)
+	{
+		dbg.io().write("Breakpoint %u on subtrap %s ($%04X sel $%02X)\n", id,
+					   SymbolsSubtrapName(trapWord, subtrapSelector), trapWord, subtrapSelector);
+	}
+	else if (trapWord)
+	{
+		dbg.io().write("Breakpoint %u on trap %s ($%04X)\n", id, SymbolsTrapName(trapWord),
+					   trapWord);
+	}
+	else
+	{
+		auto sym = SymbolsAtAddress(addr);
+		if (!sym.empty())
+			dbg.io().write("Breakpoint %u at $%08X (%.*s)\n", id, addr,
+						   static_cast<int>(sym.size()), sym.data());
+		else
+			dbg.io().write("Breakpoint %u at $%08X\n", id, addr);
+	}
+}
+
 static bool AddBreak(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -94,121 +260,11 @@ static bool AddBreak(Debugger &dbg, const std::vector<Token> &args)
 		return false;
 	}
 
-	/* break text "pattern" — text breakpoint */
-	if (args[0].isWord("text"))
-	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			ScriptError(dbg, "Usage: break text \"pattern\"");
-			return false;
-		}
-		if (!NoMoreArgs(dbg, args, 2)) return false;
-		Debugger::Breakpoint bp;
-		bp.enabled = true;
-		bp.kind = Debugger::Breakpoint::Kind::Text;
-		bp.textPattern = args[1].text;
-		uint32_t id = dbg.addBreakpoint(std::move(bp));
-		dbg.io().write("Breakpoint %u: text \"%s\"\n", id,
-					   dbg.breakpoints().back().textPattern.c_str());
-		return true;
-	}
-
-	/* break off — power-off breakpoint */
-	if (args[0].isWord("off"))
-	{
-		if (!NoMoreArgs(dbg, args, 1)) return false;
-		Debugger::Breakpoint bp;
-		bp.enabled = true;
-		bp.kind = Debugger::Breakpoint::Kind::PowerOff;
-		uint32_t id = dbg.addBreakpoint(std::move(bp));
-		dbg.io().write("Breakpoint %u: power-off\n", id);
-		return true;
-	}
-
-	/* break screen "ref.png" [threshold%] — screen breakpoint */
-	if (args[0].isWord("screen"))
-	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			ScriptError(dbg, "Usage: break screen \"ref.png\" [threshold%%]");
-			return false;
-		}
-		Debugger::Breakpoint bp;
-		bp.enabled = true;
-		bp.kind = Debugger::Breakpoint::Kind::Screen;
-		if (!bp.screenMatcher.loadReference(args[1].text))
-		{
-			ScriptError(dbg, "Error: cannot load reference PNG '%s'", args[1].text.c_str());
-			return false;
-		}
-		size_t idx = 2;
-		if (idx < args.size() && !args[idx].isEnd() &&
-			!ParseScreenPercent(dbg, args, idx, bp.screenMatcher))
-			return false;
-		if (!NoMoreArgs(dbg, args, idx)) return false;
-		uint32_t id = dbg.addBreakpoint(std::move(bp));
-		dbg.io().write("Breakpoint %u: screen \"%s\" (threshold %.1f%%)\n", id,
-					   args[1].text.c_str(), dbg.breakpoints().back().screenMatcher.threshold);
-		return true;
-	}
-
-	/* break #N or break #-N — instruction-count breakpoint */
-	if (args[0].isOperator("#") && args.size() >= 2)
-	{
-		bool negative = false;
-		size_t numIdx = 1;
-
-		if (args[1].isOperator("-") && args.size() >= 3 && args[2].isNumber())
-		{
-			negative = true;
-			numIdx = 2;
-		}
-		else if (!args[1].isNumber())
-		{
-			ScriptError(dbg, "Usage: break #<N> or break #-<N>");
-			return false;
-		}
-
-		if (!NoMoreArgs(dbg, args, numIdx + 1)) return false;
-		uint32_t n = args[numIdx].numValue;
-		if (negative)
-		{
-			if (n > g_instructionCount)
-			{
-				ScriptFailure(dbg, "Error: offset %u exceeds current insn count %" PRIu64, n,
-							  g_instructionCount);
-				return false;
-			}
-			n = static_cast<uint32_t>(g_instructionCount - n);
-			dbg.io().write("(resolved to instruction #%u)\n", n);
-		}
-		uint32_t id = dbg.setInsnBreak(n);
-		dbg.io().write("Breakpoint %u at instruction #%u\n", id, n);
-		return false;
-	}
-
-	/* break cycle <N> or break cycle +<N> — cycle-count breakpoint */
-	if (args[0].isWord("cycle") && args.size() >= 2)
-	{
-		ScaledCycleCount target = 0;
-		if (args[1].isOperator("+") && args.size() >= 3 && args[2].isNumber())
-		{
-			target = g_ict.getCurrent() + args[2].numValue;
-		}
-		else if (args[1].isNumber())
-		{
-			target = args[1].numValue;
-		}
-		else
-		{
-			ScriptError(dbg, "Usage: break cycle <N> or break cycle +<N>");
-			return false;
-		}
-		if (!NoMoreArgs(dbg, args, args[1].isNumber() ? 2 : 3)) return false;
-		uint32_t id = dbg.setCycleBreak(target);
-		dbg.io().write("Breakpoint %u at unit %" PRIu64 "\n", id, target);
-		return false;
-	}
+	if (args[0].isWord("text")) return AddTextBreak(dbg, args);
+	if (args[0].isWord("off")) return AddPowerOffBreak(dbg, args);
+	if (args[0].isWord("screen")) return AddScreenBreak(dbg, args);
+	if (args[0].isOperator("#") && args.size() >= 2) return AddInsnBreak(dbg, args);
+	if (args[0].isWord("cycle") && args.size() >= 2) return AddCycleBreak(dbg, args);
 
 	uint32_t addr = 0;
 	uint16_t trapWord = 0;
@@ -232,51 +288,11 @@ static bool AddBreak(Debugger &dbg, const std::vector<Token> &args)
 		return false;
 	}
 
-	/* Parse optional condition */
 	std::string condition;
-	if (args.size() > 1 && !args[1].isEnd() &&
-		(!args[1].isWord("if") || args.size() < 3 || args[2].isEnd()))
-	{
-		ScriptError(dbg, "Usage: break <location> [if <condition>]");
-		return false;
-	}
-	for (size_t i = 1; i < args.size(); ++i)
-	{
-		if (args[i].isWord("if"))
-		{
-			/* Capture everything after "if" as the condition */
-			for (size_t j = i + 1; j < args.size(); ++j)
-			{
-				if (args[j].isEnd()) break;
-				if (!condition.empty() && !args[j].glued) condition += ' ';
-				condition += args[j].text;
-			}
-			break;
-		}
-	}
+	if (!ParseCondition(dbg, args, condition)) return false;
 
 	uint32_t id = dbg.addBreakpoint(addr, trapWord, subtrapSelector, condition);
-
-	if (subtrapSelector != 0)
-	{
-		dbg.io().write("Breakpoint %u on subtrap %s ($%04X sel $%02X)\n", id,
-					   SymbolsSubtrapName(trapWord, subtrapSelector), trapWord, subtrapSelector);
-	}
-	else if (trapWord)
-	{
-		dbg.io().write("Breakpoint %u on trap %s ($%04X)\n", id, SymbolsTrapName(trapWord),
-					   trapWord);
-	}
-	else
-	{
-		auto sym = SymbolsAtAddress(addr);
-		if (!sym.empty())
-			dbg.io().write("Breakpoint %u at $%08X (%.*s)\n", id, addr,
-						   static_cast<int>(sym.size()), sym.data());
-		else
-			dbg.io().write("Breakpoint %u at $%08X\n", id, addr);
-	}
-
+	ReportAddressBreak(dbg, id, addr, trapWord, subtrapSelector);
 	if (!condition.empty()) dbg.io().write("  condition: %s\n", condition.c_str());
 	return true;
 }

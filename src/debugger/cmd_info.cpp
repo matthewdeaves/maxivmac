@@ -538,6 +538,23 @@ static void InfoText(Debugger &dbg, const std::vector<Token> &args)
 	dbg.io().write("%s", s.c_str());
 }
 
+/* Refuses, and says why, words the sub-command has no use for */
+static bool InfoWordsFit(Debugger &dbg, const std::vector<Token> &args)
+{
+	const std::string &sub = args[0].text;
+	/* How many words each sub-command has a use for (globals checks its own) */
+	const bool takesOne = sub == "traps" || sub == "symbol" || sub == "types" ||
+						  sub == "console" || sub == "text";
+	if (sub != "globals" && !NoMoreArgs(dbg, args, takesOne ? 2 : 1)) return false;
+	if (args.size() > 1 && !args[1].isEnd() &&
+		((sub == "console" && !args[1].isWord("clear")) || (sub == "text" && !args[1].isNumber()) ||
+		 ((sub == "traps" || sub == "types") && !args[1].isWord())))
+	{
+		return NoMoreArgs(dbg, args, 1);
+	}
+	return true;
+}
+
 void CmdInfo(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -547,17 +564,7 @@ void CmdInfo(Debugger &dbg, const std::vector<Token> &args)
 	}
 
 	auto &sub = args[0].text;
-	/* How many words each sub-command has a use for (globals checks its own) */
-	const bool takesOne = sub == "traps" || sub == "symbol" || sub == "types" ||
-						  sub == "console" || sub == "text";
-	if (sub != "globals" && !NoMoreArgs(dbg, args, takesOne ? 2 : 1)) return;
-	if (args.size() > 1 && !args[1].isEnd() &&
-		((sub == "console" && !args[1].isWord("clear")) || (sub == "text" && !args[1].isNumber()) ||
-		 ((sub == "traps" || sub == "types") && !args[1].isWord())))
-	{
-		NoMoreArgs(dbg, args, 1);
-		return;
-	}
+	if (!InfoWordsFit(dbg, args)) return;
 	if (sub == "break" || sub == "b")
 		InfoBreak(dbg);
 	else if (sub == "reg" || sub == "r")
