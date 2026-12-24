@@ -31,7 +31,7 @@ makes it an error); counts from a different version are not comparable.
 
 ```sh
 cmake --build bld/linux --target health     # tools/health.sh; CI runs it
-cmake --build bld/linux --target mutants    # tools/mutants.cmake, mull.yml
+cmake --build bld/linux --target mutants    # tools/mutants_fork.cmake, mull.yml
 ```
 
 `health` runs clang-tidy, cppcheck and shellcheck against the baseline (on
@@ -43,8 +43,9 @@ All three only shrink: a new or grown finding fails, and so does a limit or
 clone entry that the code no longer needs. `--update-baseline` refuses a
 higher count.
 
-`mutants` needs clang 19 and Mull 0.40. It changes the files `mull.yml` names,
-one small change at a time, and fails when the unit tests catch under 80 %.
+`mutants` needs clang 19, Mull 0.40 and a git checkout with history. In the
+files `mull.yml` names it changes the lines this fork wrote, one small change
+at a time, and fails when the unit tests catch under 80 %.
 
 ## Configuration
 

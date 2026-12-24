@@ -582,13 +582,14 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND BASH_PROGRAM AND UNIX)
                       WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL)
 endif()
 
-# cmake --build <dir> --target mutants: mutation testing (tools/mutants.cmake, mull.yml).
+# cmake --build <dir> --target mutants: mutation testing of the fork's own lines
+# (tools/mutants_fork.cmake, mull.yml); needs a git checkout with history.
 # mutants.cmake is shared between repositories and sets the C compiler only; C++ comes from here.
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     add_custom_target(mutants
         COMMAND ${CMAKE_COMMAND} -E env CXX=clang++-19
                 "CXXFLAGS=-O2 -g -grecord-command-line -fpass-plugin=/usr/lib/mull-ir-frontend-19"
                 CMAKE_BUILD_PARALLEL_LEVEL=2
-                ${CMAKE_COMMAND} -DBIN=${CMAKE_BINARY_DIR}/mutants -DMIN=80 -P tools/mutants.cmake
+                ${CMAKE_COMMAND} -DBIN=${CMAKE_BINARY_DIR}/mutants -DMIN=80 -P tools/mutants_fork.cmake
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} USES_TERMINAL VERBATIM)
 endif()
