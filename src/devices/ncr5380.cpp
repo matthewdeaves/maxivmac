@@ -431,6 +431,8 @@ void Ncr5380::ackFall()
 	}
 }
 
+// Over STYLE.md's function length limit: the chip's read registers, one case
+// per register number, as the data sheet lists them.
 uint8_t Ncr5380::realRead(uint8_t reg, bool dack)
 {
 	/* /DACK selects the data register and ignores A0-A2: on the real chip a
@@ -505,6 +507,8 @@ void Ncr5380::syncLines()
 	}
 }
 
+// Over STYLE.md's function length limit: the chip's write registers, one case
+// per register number, as the data sheet lists them.
 void Ncr5380::realWrite(uint8_t reg, uint8_t v, bool dack)
 {
 	if (dack) reg = 0; /* pseudo-DMA write: output data register, A0-A2 ignored */

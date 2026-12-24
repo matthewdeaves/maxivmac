@@ -23,6 +23,7 @@ nullPointerArithmeticRedundantCheck:*/src/devices/pmu.cpp
 # False positive (upstream code): `te` is moved from only when `replaced` is set, and
 # push_back(std::move(te)) runs only when it is not.
 accessMoved:*/src/lang/type_registry.cpp
-# Recorded with the pinned cppcheck (2.22); 2.17 reports nothing here.  Not re-checked
-# against 2.22 since, so the finding it hides has not been judged.
+# Judged with the pinned cppcheck (2.22): false positive.  It reports args[argIdx] in
+# CmdExamine when args is empty, but argIdx >= args.size() is tested first in the same
+# condition (empty args: 0 >= 0), so the element is never read.  Its only report in the file.
 containerOutOfBounds:*/src/debugger/cmd_memory.cpp
