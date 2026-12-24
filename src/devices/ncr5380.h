@@ -77,7 +77,7 @@ private:
 
 	scsi::ScsiTarget *targets_[7] = {};
 	bool real_ = false;
-	uint8_t odr_ = 0, icr_ = 0, mr_ = 0, tcr_ = 0, ser_ = 0;
+	uint8_t odr_ = 0, icr_ = 0, mr_ = 0, tcr_ = 0;
 	bool aip_ = false, la_ = false;
 	Phase phase_ = Phase::Free;
 	bool req_ = false, ackPending_ = false;

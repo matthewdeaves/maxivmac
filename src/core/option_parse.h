@@ -19,7 +19,7 @@ inline bool ParseWholeNumber(std::string_view s, uint64_t lo, uint64_t hi, uint6
 {
 	uint64_t v = 0;
 	const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-	if (s.empty() || ec != std::errc() || end != s.data() + s.size() || v < lo || v > hi)
+	if (ec != std::errc() || end != s.data() + s.size() || v < lo || v > hi)
 		return false;
 	out = v;
 	return true;

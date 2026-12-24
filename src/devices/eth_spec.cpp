@@ -15,8 +15,7 @@ namespace
 {
 bool parsePort(std::string_view s, uint16_t &out)
 {
-	unsigned v = 0;
-	if (s.empty()) return false;
+	unsigned v = 0; // an empty text leaves from_chars with an error
 	auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
 	if (ec != std::errc() || p != s.data() + s.size() || v > 65535) return false;
 	out = uint16_t(v);
@@ -42,7 +41,7 @@ bool validIpv4(std::string_view s)
 		if (j == std::string_view::npos) j = s.size();
 		unsigned v = 0;
 		std::string_view p = s.substr(i, j - i);
-		if (p.empty() || p.size() > 3) return false;
+		if (p.size() > 3) return false;
 		auto [e, ec] = std::from_chars(p.data(), p.data() + p.size(), v);
 		if (ec != std::errc() || e != p.data() + p.size() || v > 255) return false;
 		parts++;
@@ -219,7 +218,7 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 		comma = s.find(',');
 		const std::string_view opt = s.substr(0, comma);
 		const size_t eq = opt.find('=');
-		if (opt.empty() || eq == std::string_view::npos || eq == 0 || eq + 1 == opt.size())
+		if (eq == std::string_view::npos || eq == 0 || eq + 1 == opt.size())
 		{
 			err = "bad --eth option '" + std::string(opt) + "' (expected key=value)";
 			return false;

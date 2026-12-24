@@ -1,11 +1,10 @@
-/*
+/* SPDX-License-Identifier: GPL-2.0-only
+ * Part of maxivmac (GPL v2, see LICENSE).
+ *
  * hmac_sha256.h - SHA-256 (FIPS 180-4) and HMAC-SHA256 (RFC 2104) for the
  * keyed hello.  The one copy for both ends: ethhub.c includes it (the hub
  * still builds with one cc command) and so does the emulator's
  * src/devices/eth_hub_auth.cpp, so this is C that also compiles as C++.
- *
- * SPDX-License-Identifier: GPL-2.0-only
- * Part of maxivmac (GPL v2, see LICENSE).
  */
 #pragma once
 

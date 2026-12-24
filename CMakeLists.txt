@@ -133,6 +133,7 @@ set(MINIVMAC_SOURCES
     src/devices/eth_spec.cpp
     src/devices/eth_factory.cpp
     src/devices/ncr5380.cpp
+    src/devices/ncr5380_legacy.cpp
     src/devices/sony.cpp
     src/devices/screen.cpp
     src/devices/video.cpp
@@ -506,6 +507,8 @@ add_executable(tests
     test/test_ui.cpp
     test/test_model_defs.cpp
     test/test_mac_file.cpp
+    test/test_launch_options.cpp
+    test/test_values.cpp
     src/core/model_defs.cpp
     src/core/machine_config.cpp
     src/core/config_loader.cpp
@@ -516,6 +519,7 @@ add_executable(tests
     src/core/pict_convert.cpp
     test/test_stb_image_impl.cpp
     src/devices/ncr5380.cpp
+    src/devices/ncr5380_legacy.cpp
     test/test_ncr5380.cpp
     test/test_eth.cpp
     src/devices/scsi_daynaport.cpp

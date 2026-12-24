@@ -115,3 +115,31 @@ TEST_CASE("disk snapshot: a missing image reports an error")
 	CHECK(snaps.open("/nonexistent/dir/no.img", &err) == nullptr);
 	CHECK_FALSE(err.empty());
 }
+
+TEST_CASE("disk snapshot: an image longer than one read is copied whole")
+{
+	TempImage img;
+	std::string whole(200'000, '\0');
+	for (size_t i = 0; i < whole.size(); i++) whole[i] = static_cast<char>(i * 31 + i / 65536);
+	std::ofstream(img.path, std::ios::binary) << whole;
+	DiskSnapshots snaps;
+	std::string err;
+	FILE *f = snaps.open(img.path.string(), &err);
+	REQUIRE(f != nullptr);
+	std::string got(whole.size() + 1, '\0');
+	fseek(f, 0, SEEK_SET);
+	got.resize(fread(got.data(), 1, got.size(), f));
+	CHECK(got == whole);
+	fclose(f);
+}
+
+#ifndef _WIN32
+TEST_CASE("disk snapshot: an image that cannot be read is an error, not an empty disk")
+{
+	DiskSnapshots snaps;
+	std::string err;
+	// a directory opens for reading and then fails at the first read
+	CHECK(snaps.open(fs::temp_directory_path().string(), &err) == nullptr);
+	CHECK(err.find("cannot copy image") == 0);
+}
+#endif

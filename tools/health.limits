@@ -95,7 +95,6 @@ src/debugger/cmd_trace.cpp CmdTrace 32 112 # upstream's code
 src/debugger/dbg_client.cpp DebugClientMain 29 121 # upstream's code
 src/debugger/debugger.cpp Debugger::instructionHook 37 191 # upstream's code
 src/debugger/debugger.cpp Debugger::memoryHook 20 57 # upstream's code
-src/debugger/duration.cpp ParseDurationTokens 16 39 # one branch per spelling of a time
 src/debugger/expr.cpp ExprParseValue 50 166 # upstream's code
 src/debugger/expr.cpp ParseCompOp 16 56 # upstream's code
 src/debugger/script_cond.cpp CmdIf 17 34 # the arguments of `if` are checked in the order they are typed
@@ -106,7 +105,7 @@ src/devices/asc.cpp ASCDevice::access 80 446 # upstream's code
 src/devices/asc.cpp ASCDevice::subTick 52 343 # upstream's code
 src/devices/iwm.cpp IWMDevice::access 20 70 # upstream's code
 src/devices/mouse.cpp MouseDevice::update 17 76 # upstream's code
-src/devices/ncr5380.cpp Ncr5380::ackFall 25 62 # one branch per SCSI bus phase, kept together as the handshake it is
+src/devices/ncr5380.cpp Ncr5380::ackFall 25 61 # one branch per SCSI bus phase, kept together as the handshake it is
 src/devices/ncr5380.cpp Ncr5380::ackRise 16 26 # one branch per SCSI bus phase
 src/devices/pmu.cpp PMUDevice::checkCommandOp 49 233 # upstream's code
 src/devices/pmu.cpp PMUDevice::toReadyChangeNtfy 18 118 # upstream's code

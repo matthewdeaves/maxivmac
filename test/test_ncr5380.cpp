@@ -6,6 +6,7 @@
 #include "scsi_host.h"
 #include "scsi_scripted_target.h"
 
+#include <array>
 #include <memory>
 
 namespace
@@ -601,4 +602,282 @@ TEST_CASE("ncr5380 bus: without an override group-4 opcodes still take 16 bytes"
 	r.h.sendCdb({0x80, 0, 0, 0, 0, 0});
 	CHECK(r.t.calls.empty());
 	CHECK(r.h.phase() == P_CMD);
+}
+
+namespace
+{
+// A target whose DATA IN record lies inside a larger buffer, and one that never stops.
+struct OddTarget : ScriptedTarget
+{
+	std::array<uint8_t, 4> buf{1, 2, 0xAA, 0xAA};
+	int emptyRecords = 0; // how many more empty DATA IN records to hand out
+	int consumed = 0;
+	scsi::Step command(uint8_t, std::span<const uint8_t> cdb) override
+	{
+		scsi::Step s;
+		s.kind = cdb[0] == 0x0A ? scsi::Step::DataOut : scsi::Step::DataIn;
+		if (cdb[0] == 0x08 && !emptyRecords) s.in = std::span<const uint8_t>(buf.data(), 2);
+		return s;
+	}
+	scsi::Step dataInDone() override
+	{
+		consumed++;
+		scsi::Step s;
+		if (emptyRecords > 0)
+		{
+			emptyRecords--;
+			s.kind = scsi::Step::DataIn;
+		}
+		return s;
+	}
+};
+
+struct Bus
+{
+	OddTarget t;
+	Ncr5380 c;
+	Host h{c};
+	int irqs = 0;
+	explicit Bus(int id = 4) : c(Ncr5380::Lines{[this](bool on) { irqs += on; }, {}, {}}) { c.attach(id, &t); }
+	void command(uint8_t op, int id = 4)
+	{
+		REQUIRE(h.select(id, false));
+		h.sendCdb({op, 0, 0, 0, 0, 0});
+	}
+	void startDma(uint8_t tcr, uint8_t start)
+	{
+		c.write(TCR, tcr, false);
+		c.write(MR, 0x02, false);
+		c.write(start, 0, false);
+	}
+	uint8_t bsr() { return c.read(BSR, false); }
+};
+} // namespace
+
+TEST_CASE("ncr5380 bus: each register bit reads back as it is, and nothing else")
+{
+	Bus b;
+	CHECK(b.c.read(CSR, false) == 0);
+	CHECK(b.bsr() == 0x08); // phase match: bus free, TCR 0
+	b.c.write(ODR, 0x55, false);
+	CHECK(b.c.read(CDR, false) == 0); // the data bus is not asserted
+	b.c.write(ICR, I_ATN, false);
+	CHECK(b.bsr() == 0x0A);
+	b.c.write(ICR, I_ACK, false);
+	CHECK(b.bsr() == 0x09);
+	b.c.write(ICR, 0, false);
+	b.command(0x00);
+	b.h.recvByte(); // empty DATA IN goes straight on to status
+	b.h.recvByte();
+	CHECK(b.c.read(CSR, false) == 0);
+	CHECK(b.irqs == 0); // no MONITOR BUSY, no interrupt
+}
+
+TEST_CASE("ncr5380 bus: no selection without SEL and the data bus together")
+{
+	Bus b;
+	b.c.write(ODR, 0x90, false);
+	b.c.write(ICR, I_DATA, false);
+	CHECK_FALSE(b.h.bsy());
+	b.c.write(ICR, I_SEL, false);
+	CHECK_FALSE(b.h.bsy());
+	b.c.write(ICR, I_SEL | I_DATA, false);
+	CHECK(b.h.bsy());
+}
+
+TEST_CASE("ncr5380 bus: clearing ARBITRATE lets a waiting selection happen")
+{
+	Bus b;
+	b.c.write(ODR, 0x90, false);
+	b.c.write(MR, 0x01, false);
+	b.c.write(ICR, I_SEL | I_DATA, false);
+	CHECK(b.h.phase() == P_DATAOUT);
+	b.c.write(MR, 0x00, false);
+	b.c.write(ICR, I_DATA, false);
+	CHECK(b.h.phase() == P_CMD);
+}
+
+TEST_CASE("ncr5380 bus: nothing is read past a DATA IN record")
+{
+	Bus b;
+	b.command(0x08);
+	b.h.recvByte();
+	b.c.write(ICR, I_ACK, false); // the last byte taken, ACK still held
+	CHECK(b.c.read(CDR, false) == 0);
+}
+
+TEST_CASE("ncr5380 bus: empty records are skipped, a runaway target is cut off")
+{
+	Bus b;
+	b.t.emptyRecords = 3;
+	b.command(0x08);
+	CHECK(b.h.phase() == P_STATUS);
+	CHECK(b.h.recvByte() == 0);
+	b.h.recvByte();
+
+	b.t.consumed = 0;
+	b.t.emptyRecords = 100000;
+	b.command(0x08);
+	CHECK(b.h.phase() == P_STATUS);
+	CHECK(b.h.recvByte() == 0x02);
+	CHECK(b.t.consumed == 4096);
+}
+
+TEST_CASE("ncr5380 bus: an empty DATA OUT record goes on to status")
+{
+	Rig r;
+	r.t.plans.push_back(ScriptedTarget::dataOut(0));
+	r.connect();
+	r.h.sendCdb({0x0A, 0, 0, 0, 0, 0});
+	CHECK(r.h.phase() == P_STATUS);
+	CHECK(r.t.received.size() == 1);
+}
+
+TEST_CASE("ncr5380 bus: every opcode group has its CDB length")
+{
+	const std::pair<uint8_t, size_t> groups[] = {{0x00, 6},	 {0x20, 10}, {0x40, 10}, {0x60, 6},
+												 {0x80, 16}, {0xA0, 12}, {0xC0, 6},	 {0xE0, 6}};
+	for (const auto &[op, len] : groups)
+	{
+		CAPTURE(int(op));
+		Rig r;
+		r.connect();
+		for (size_t i = 0; i < len; i++)
+		{
+			CHECK(r.t.calls.empty());
+			r.h.sendByte(i ? 0 : op);
+		}
+		CHECK(r.t.calls.size() == 1);
+	}
+}
+
+TEST_CASE("ncr5380 bus: a second command without ATN starts a new CDB, at ID 0 too")
+{
+	Rig r(0);
+	r.t.cdbLens[0x80] = 6;
+	for (int i = 0; i < 2; i++)
+	{
+		REQUIRE(r.h.select(0, false));
+		r.h.sendCdb({0x80, 0, 0, 0, 0, 0});
+		r.h.finish();
+	}
+	REQUIRE(r.t.calls.size() == 2);
+	CHECK(r.t.calls[1].cdb.size() == 6);
+}
+
+TEST_CASE("ncr5380 bus: ATN is answered each time it is raised, and in STATUS")
+{
+	Rig r;
+	r.connect();
+	auto nop = [&] {
+		CHECK(r.h.phase() == P_MSGOUT);
+		r.h.sendByte(0x08);
+	};
+	r.h.sendByte(0, I_ATN);
+	nop();
+	CHECK(r.h.phase() == P_CMD);
+	r.h.sendByte(0, I_ATN);
+	nop();
+	for (int i = 0; i < 3; i++) r.h.sendByte(0);
+	r.h.sendByte(0, I_ATN); // the last CDB byte: the status is next
+	nop();
+	r.h.finish();
+}
+
+TEST_CASE("ncr5380 reset: the chip forgets everything")
+{
+	Bus b;
+	b.command(0x08);
+	b.startDma(P_DATAIN, IDMARX);
+	b.c.write(TCR, 0, false); // phase mismatch: end of DMA and an interrupt
+	CHECK((b.bsr() & 0x90) == 0x90);
+	b.c.write(ODR, 0x55, false);
+	b.c.reset();
+	CHECK(b.t.busResets == 2); // attach() and reset()
+	CHECK(b.c.read(CSR, false) == 0);
+	CHECK(b.bsr() == 0x08);
+	CHECK(b.c.read(ICR, false) == 0);
+	CHECK(b.c.read(MR, false) == 0);
+	CHECK(b.c.read(TCR, false) == 0);
+	b.c.write(ICR, I_DATA, false);
+	CHECK(b.c.read(CDR, false) == 0);
+}
+
+TEST_CASE("ncr5380 reset: DMA running at a reset does not come back")
+{
+	for (const bool busReset : {false, true})
+	{
+		Bus b;
+		b.command(0x08);
+		b.startDma(P_DATAIN, IDMARX);
+		if (busReset)
+		{
+			b.c.write(ICR, 0x80, false);
+			b.c.write(ICR, 0, false);
+		}
+		else
+			b.c.reset();
+		b.command(0x0A); // an empty DATA OUT record: straight to STATUS
+		b.c.write(TCR, P_STATUS, false);
+		b.c.write(MR, 0x02, false);
+		CHECK((b.bsr() & 0x40) == 0);
+	}
+}
+
+TEST_CASE("ncr5380 dma: nothing starts without DMA mode, and a new start clears end of DMA")
+{
+	Rig b;
+	b.t.plans.push_back(ScriptedTarget::dataOut(2));
+	b.connect();
+	b.h.sendCdb({0x0A, 0, 0, 0, 0, 0});
+	b.c.write(TCR, P_DATAOUT, false);
+	b.c.write(DMATX, 0, false); // MR has no DMA mode
+	b.c.write(MR, 0x02, false);
+	CHECK((b.c.read(BSR, false) & 0x40) == 0);
+}
+
+TEST_CASE("ncr5380 dma: /DACK moves bytes only in DMA, only in the direction of the phase")
+{
+	Rig out;
+	out.t.plans.push_back(ScriptedTarget::dataOut(2));
+	out.connect();
+	out.h.sendCdb({0x0A, 0, 0, 0, 0, 0});
+	out.c.write(ODR, 1, true); // no DMA yet
+	CHECK(out.h.req());
+	out.c.write(MR, 0x02, false);
+	out.c.write(DMATX, 0, false);
+	out.c.read(CDR, true); // a read in an output phase
+	out.c.write(ODR, 7, true);
+	out.c.write(ODR, 8, true);
+	REQUIRE(out.t.received.size() == 1);
+	CHECK(out.t.received[0] == std::vector<uint8_t>{7, 8});
+
+	Bus in;
+	in.command(0x08);
+	in.startDma(P_DATAIN, IDMARX);
+	in.c.write(ODR, 9, true); // a write in an input phase
+	CHECK(in.c.read(CDR, true) == 1);
+	CHECK(in.c.read(CDR, true) == 2);
+	CHECK((in.bsr() & 0x80) != 0);
+	in.c.write(TCR, P_STATUS, false); // a new start, now for the right phase
+	in.c.write(IDMARX, 0, false);
+	CHECK((in.bsr() & 0x80) == 0);
+}
+
+TEST_CASE("ncr5380 irq: losing the bus with MONITOR BUSY ends the DMA")
+{
+	Bus b;
+	REQUIRE(b.h.select(4, true));
+	b.c.write(MR, 0x06, false); // MONITOR BUSY and DMA mode
+	b.c.write(IDMARX, 0, false);
+	b.c.write(TCR, P_MSGOUT, false);
+	b.h.sendByte(0x06); // ABORT
+	CHECK_FALSE(b.h.bsy());
+	CHECK(b.irqs == 1);
+	b.c.write(ODR, 0x90, false);
+	b.c.write(ICR, I_SEL | I_DATA, false); // select again, the mode register untouched
+	b.c.write(ICR, I_DATA, false);
+	b.c.write(TCR, P_CMD, false);
+	CHECK(b.h.phase() == P_CMD);
+	CHECK((b.bsr() & 0x40) == 0);
 }

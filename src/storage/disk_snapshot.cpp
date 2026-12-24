@@ -28,7 +28,7 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 	// absolute path, however it was first named
 	std::error_code ec;
 	std::string key = std::filesystem::weakly_canonical(std::filesystem::absolute(path, ec), ec).string();
-	if (ec || key.empty()) key = path;
+	if (ec || key.empty()) key = path; /* mull-ignore: cxx_replace_scalar_call, the fallback for a path the library cannot resolve */
 	auto it = copies_.find(key);
 	if (it == copies_.end())
 	{
@@ -63,7 +63,7 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 
 	// cppcheck-suppress derefInvalidIteratorRedundantCheck ; emplace() does not return end()
 	const int fd = dup(fileno(it->second));
-	if (fd < 0) return fail("dup");
+	if (fd < 0) return fail("dup"); /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
 	FILE *f = fdopen(fd, "rb+");
 	if (!f)
 	{

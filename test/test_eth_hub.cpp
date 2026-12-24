@@ -517,4 +517,113 @@ TEST_CASE("eth hub: an answer that arrives while poll() is not being called stil
 	std::this_thread::sleep_for(std::chrono::milliseconds(400));
 	CHECK_FALSE(h->stats().keyHint);
 }
+
+TEST_CASE("eth hub: exactly a header and exactly a full frame pass, in both directions")
+{
+	FakeHub hub;
+	auto h = make(hub);
+	std::vector<uint8_t> d;
+	REQUIRE(hub.recv(d)); // hello
+	CHECK(h->send(makeFrame(kEthHeaderLen, 1)));
+	REQUIRE(hub.recv(d));
+	CHECK(d.size() == kEthHeaderLen);
+	hub.sendTo(hub.lastFrom, makeFrame(kEthHeaderLen, 2));
+	CHECK(waitFrame(*h) == kEthHeaderLen);
+	std::vector<uint8_t> buf(kEthMaxFrame);
+	h->receive(buf);
+	hub.sendTo(hub.lastFrom, makeFrame(kEthMaxFrame, 3));
+	CHECK(waitFrame(*h) == kEthMaxFrame);
+	CHECK(h->stats().rxBadSize == 0);
+}
+
+TEST_CASE("eth hub: one poll reads at most 128 datagrams")
+{
+	FakeHub hub;
+	auto h = make(hub);
+	std::vector<uint8_t> d;
+	REQUIRE(hub.recv(d));
+	for (int i = 0; i < 130; i++) hub.sendTo(hub.lastFrom, makeFrame(60, uint8_t(i)));
+	std::this_thread::sleep_for(std::chrono::milliseconds(50)); // loopback: all are waiting now
+	h->poll();
+	CHECK(h->stats().rxFrames == 128);
+	h->poll();
+	CHECK(h->stats().rxFrames == 130);
+}
+
+TEST_CASE("eth hub: a frame the socket refuses is counted as dropped")
+{
+	std::string err;
+	auto h = EthHub::create("255.255.255.255:9", err); // no broadcast permission: every send fails
+	REQUIRE(h);
+	CHECK_FALSE(h->send(makeFrame(60, 1)));
+	CHECK(h->stats().txDropped == 1);
+	CHECK(h->stats().txFrames == 0);
+}
+
+TEST_CASE("eth hub: the backend closes its socket")
+{
+	auto nextFd = [] {
+		const int fd = dup(0);
+		close(fd);
+		return fd;
+	};
+	FakeHub hub;
+	const int before = nextFd();
+	make(hub).reset();
+	CHECK(nextFd() == before);
+}
+
+TEST_CASE("eth hub: the hint comes when its time is up, not before, and says how long it waited")
+{
+	FakeHub hub; // never answers
+	int64_t wall = 100'000;
+	EthHub::Options o;
+	o.wallMs = [&] { return wall; };
+	o.hintAfterMs = 30'000;
+	o.key = bytes("correct horse battery staple");
+	auto h = make(hub, o);
+	wall += 29'999;
+	h->poll();
+	CHECK_FALSE(h->stats().keyHint);
+	wall += 1;
+	char log[] = "/tmp/maxivmac_stderr_XXXXXX";
+	const int out = mkstemp(log);
+	const int old = dup(2);
+	dup2(out, 2);
+	h->poll();
+	fflush(stderr);
+	dup2(old, 2);
+	close(old);
+	CHECK(h->stats().keyHint);
+	char said[512] = {};
+	CHECK(pread(out, said, sizeof said - 1, 0) > 0);
+	CHECK(std::string(said).find("for 30 s") != std::string::npos);
+	close(out);
+	unlink(log);
+}
+
+TEST_CASE("eth hub: a keyed hello carries the time of day")
+{
+	FakeHub hub;
+	EthHub::Options o;
+	o.key = bytes("correct horse battery staple");
+	const auto before = time(nullptr);
+	auto h = make(hub, o);
+	std::vector<uint8_t> d;
+	REQUIRE(hub.recv(d));
+	REQUIRE(d.size() == 13);
+	const uint32_t sent = uint32_t(d[1]) << 24 | uint32_t(d[2]) << 16 | uint32_t(d[3]) << 8 | d[4];
+	CHECK(sent >= uint32_t(before));
+	CHECK(sent <= uint32_t(time(nullptr)));
+}
+
+TEST_CASE("eth hub: a keepalive interval of zero starts no hello thread")
+{
+	FakeHub hub;
+	EthHub::Options o;
+	o.keepaliveMs = 0;
+	auto h = make(hub, o);
+	std::this_thread::sleep_for(std::chrono::milliseconds(30));
+	CHECK(h->stats().hellos == 1);
+}
 #endif

@@ -100,7 +100,7 @@ bool SettingFormat(std::string_view name, std::string &out)
 	case SettingType::UInt64:
 	{
 		const uint64_t v = std::get<uint64_t>(it->second);
-		if (name == "default-timeout" && v == kDefaultScriptTimeoutUnset)
+		if (v == kDefaultScriptTimeoutUnset) // default-timeout, the one number here
 		{
 			out = "60s of guest time";
 			return true;

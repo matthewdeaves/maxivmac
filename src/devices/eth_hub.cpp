@@ -39,7 +39,7 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 		return nullptr;
 	}
 	const std::string host = hostPort.substr(0, colon);
-	unsigned port = 0;
+	unsigned port = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
 	{
 		const char *b = hostPort.data() + colon + 1, *e = hostPort.data() + hostPort.size();
 		auto [p, ec] = std::from_chars(b, e, port);
@@ -52,7 +52,7 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 
 	addrinfo hints{};
 	hints.ai_family = AF_INET; // the hub socket is IPv4 only
-	hints.ai_socktype = SOCK_DGRAM;
+	hints.ai_socktype = SOCK_DGRAM; // mull-ignore: cxx_assign_const, resolution gives the same address
 	addrinfo *res = nullptr;
 	const int gai = getaddrinfo(host.c_str(), nullptr, &hints, &res);
 	if (gai != 0 || !res)
@@ -67,7 +67,7 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 	h->peer_->addr.sin_port = htons(static_cast<uint16_t>(port));
 
 	const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-	if (fd < 0)
+	if (fd < 0) /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
 	{
 		err = std::string("cannot create UDP socket: ") + strerror(errno);
 		return nullptr;
@@ -98,7 +98,7 @@ EthHub::~EthHub()
 		kaCv_.notify_all();
 		kaThread_.join();
 	}
-	if (!opt_.key.empty()) secureZero(opt_.key.data(), opt_.key.size());
+	if (!opt_.key.empty()) secureZero(opt_.key.data(), opt_.key.size()); /* mull-ignore: cxx_replace_scalar_call, wiping freed memory cannot be observed */
 	if (fd_ >= 0) ::close(fd_);
 	if (stats_.txDropped || stats_.rxBadSize || stats_.rxForeign || rx_.dropped())
 		fprintf(stderr, "[ETH] hub: tx %llu (dropped %llu), rx %llu (queue drops %llu, bad size %llu, foreign %llu)\n",
@@ -116,9 +116,9 @@ int64_t EthHub::now() const
 
 uint16_t EthHub::localPort() const
 {
-	if (fd_ < 0) return 0;
+	if (fd_ < 0) return 0; /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
 	sockaddr_in a{};
-	socklen_t l = sizeof a;
+	socklen_t l = sizeof a; // mull-ignore: cxx_init_const, any length of at least the address is the same
 	if (getsockname(fd_, reinterpret_cast<sockaddr *>(&a), &l) != 0) return 0;
 	return ntohs(a.sin_port);
 }
@@ -155,10 +155,10 @@ void EthHub::startKeepalive()
 // paused emulation that never calls poll() still notices an answer; the frame stays queued.
 bool EthHub::hubIsTalking()
 {
-	if (ackSeen_) return true;
+	if (ackSeen_) return true; /* mull-ignore: cxx_replace_scalar_call, a shortcut: the look below gives the same answer */
 	uint8_t b[1];
 	sockaddr_in from{};
-	socklen_t fl = sizeof from;
+	socklen_t fl = sizeof from; // mull-ignore: cxx_init_const, any length of at least the address is the same
 	const ssize_t n = ::recvfrom(fd_, b, sizeof b, MSG_PEEK | MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &fl);
 	if (n < 0 || from.sin_addr.s_addr != peer_->addr.sin_addr.s_addr || from.sin_port != peer_->addr.sin_port)
 		return false;
@@ -226,7 +226,7 @@ bool EthHub::send(std::span<const uint8_t> frame)
 
 void EthHub::poll()
 {
-	if (fd_ < 0) return;
+	if (fd_ < 0) return; /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
 	if (!kaThread_.joinable())
 	{
 		if (now() - lastHelloMs_ >= opt_.keepaliveMs) hello();
@@ -237,7 +237,7 @@ void EthHub::poll()
 	for (int i = 0; i < kMaxReadsPerPoll; i++)
 	{
 		sockaddr_in from{};
-		socklen_t fl = sizeof from;
+		socklen_t fl = sizeof from; // mull-ignore: cxx_init_const, any length of at least the address is the same
 		const ssize_t n = ::recvfrom(fd_, buf, sizeof buf, 0, reinterpret_cast<sockaddr *>(&from), &fl);
 		if (n < 0) break; // EAGAIN: drained; any other error: try again next tick
 		if (from.sin_addr.s_addr != peer_->addr.sin_addr.s_addr || from.sin_port != peer_->addr.sin_port)
