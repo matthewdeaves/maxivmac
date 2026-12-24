@@ -21,7 +21,7 @@
 # alpine 3.20, pinned by digest so that the same image is built every time
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS build
 RUN apk add --no-cache build-base linux-headers
-COPY tools/ethhub/ethhub.c /src/ethhub.c
+COPY tools/ethhub/ethhub.c tools/ethhub/hmac_sha256.h /src/
 RUN cc -std=c11 -O2 -Wall -Wextra -Werror -o /ethhub /src/ethhub.c && strip /ethhub
 
 FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
