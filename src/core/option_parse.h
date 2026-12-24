@@ -26,29 +26,30 @@ inline bool ParseWholeNumber(std::string_view s, uint64_t lo, uint64_t hi, uint6
 }
 
 static constexpr uint64_t kMaxRamMB = 128;
+static constexpr uint64_t kBytesPerMB = uint64_t{1024} * 1024;
 
 // "4M", "4096K"; with allowBare also a number of MB (up to 128) or of bytes.
 // RAM is given in whole megabytes.
 inline bool ParseRamMB(std::string_view s, bool allowBare, uint32_t &mb, std::string &err)
 {
 	uint64_t unit = 0;
-	if (!s.empty() && (s.back() == 'M' || s.back() == 'm')) unit = 1024 * 1024;
+	if (!s.empty() && (s.back() == 'M' || s.back() == 'm')) unit = kBytesPerMB;
 	if (!s.empty() && (s.back() == 'K' || s.back() == 'k')) unit = 1024;
 	const std::string_view digits = unit ? s.substr(0, s.size() - 1) : s;
 	uint64_t n = 0;
-	if (!ParseWholeNumber(digits, 1, kMaxRamMB * 1024 * 1024, n) || (!unit && !allowBare))
+	if (!ParseWholeNumber(digits, 1, kMaxRamMB * kBytesPerMB, n) || (!unit && !allowBare))
 	{
 		err = "bad RAM size '" + std::string(s) + "' (1M to 128M, e.g. 4M)";
 		return false;
 	}
-	if (!unit) unit = n <= kMaxRamMB ? 1024 * 1024 : 1;
+	if (!unit) unit = n <= kMaxRamMB ? kBytesPerMB : 1;
 	const uint64_t bytes = n * unit;
-	if (bytes % (1024 * 1024) != 0 || bytes > kMaxRamMB * 1024 * 1024)
+	if (bytes % (kBytesPerMB) != 0 || bytes > kMaxRamMB * kBytesPerMB)
 	{
 		err = "bad RAM size '" + std::string(s) + "' (1M to 128M in whole megabytes; sub-MB sizes are not supported)";
 		return false;
 	}
-	mb = static_cast<uint32_t>(bytes / (1024 * 1024));
+	mb = static_cast<uint32_t>(bytes / (kBytesPerMB));
 	return true;
 }
 

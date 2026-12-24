@@ -62,6 +62,7 @@ static bool parseBoolSpec(std::string_view val, bool &outValue, std::string &err
 static const LaunchOption *FindMacOption(std::string_view key)
 {
 	for (const auto &o : LaunchOptions())
+		// cppcheck-suppress returnDanglingLifetime ; the span views a static table
 		if (o.macKey && key == o.macKey) return &o;
 	return nullptr;
 }

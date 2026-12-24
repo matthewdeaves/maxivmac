@@ -14,7 +14,7 @@
 
 DiskSnapshots::~DiskSnapshots()
 {
-	for (const auto &kv : copies_) fclose(kv.second);
+	for (const auto &kv : copies_) (void)fclose(kv.second);
 }
 
 FILE *DiskSnapshots::open(const std::string &path, std::string *err)
@@ -37,30 +37,31 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 		FILE *copy = tmpfile();
 		if (!copy)
 		{
-			fclose(src);
+			(void)fclose(src); // only read from
 			return fail("cannot create temporary file");
 		}
 		char buf[64 * 1024];
 		size_t n;
 		bool ok = true;
-		while ((n = fread(buf, 1, sizeof buf, src)) > 0)
-			if (fwrite(buf, 1, n, copy) != n)
-			{
-				ok = false;
-				break;
-			}
+		// a short read is the end of the file, or an error: no read after it
+		do
+		{
+			n = fread(buf, 1, sizeof buf, src);
+			ok = fwrite(buf, 1, n, copy) == n;
+		} while (ok && n == sizeof buf);
 		const bool readErr = ferror(src) != 0;
-		fclose(src);
+		(void)fclose(src); // only read from
 		if (!ok || readErr || fflush(copy) != 0)
 		{
 			const int e = errno;
-			fclose(copy);
+			(void)fclose(copy); // the copy is thrown away
 			errno = e;
 			return fail("cannot copy image");
 		}
 		it = copies_.emplace(key, copy).first;
 	}
 
+	// cppcheck-suppress derefInvalidIteratorRedundantCheck ; emplace() does not return end()
 	const int fd = dup(fileno(it->second));
 	if (fd < 0) return fail("dup");
 	FILE *f = fdopen(fd, "rb+");

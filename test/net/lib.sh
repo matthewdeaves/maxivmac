@@ -30,6 +30,7 @@
 
 NETDIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REPO="$(cd "$NETDIR/../.." && pwd)"
+# shellcheck disable=SC2034  # for the scripts that source this file
 TOOLS="$REPO/tools/netdisk"
 
 skip() { echo "SKIP  $*"; exit 77; }
@@ -45,6 +46,7 @@ case "$MODEL" in
 esac
 BASE_DISK="${MAXIVMAC_BASE_DISK:-$REPO/extras/disks/608.hfs}"
 CACHE="${MAXIVMAC_NET_CACHE:-${TMPDIR:-/tmp}/maxivmac-net}"
+# shellcheck disable=SC2034  # for the scripts that source this file
 NET_DISK="${MAXIVMAC_NET_DISK:-$CACHE/net-disk.hfs}"
 
 need_tool() { command -v "$1" >/dev/null 2>&1 || skip "host tool '$1' not found${2:+ ($2)}"; }

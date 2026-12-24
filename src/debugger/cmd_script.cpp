@@ -141,7 +141,7 @@ static void TimeError(Debugger &dbg, const std::vector<Token> &args, size_t idx,
 }
 
 /* How long `launch` gives the program to appear, unless told otherwise. */
-static constexpr uint64_t kLaunchTicks = 20 * 60; // 20 s of guest time
+static constexpr uint64_t kLaunchTicks = uint64_t{20} * 60; // 20 s of guest time
 
 extern uint8_t get_vm_byte(uint32_t addr); // cpu/m68k.cpp
 

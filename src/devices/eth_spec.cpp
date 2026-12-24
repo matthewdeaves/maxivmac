@@ -129,8 +129,8 @@ bool parseMac(std::string_view s, std::array<uint8_t, 6> &out)
 		const std::string_view p = s.substr(size_t(i) * 3, 2);
 		if (i < 5 && s[size_t(i) * 3 + 2] != ':' && s[size_t(i) * 3 + 2] != '-') return false;
 		unsigned v = 0;
-		auto [e, ec] = std::from_chars(p.data(), p.data() + 2, v, 16);
-		if (ec != std::errc() || e != p.data() + 2) return false;
+		auto [e, ec] = std::from_chars(p.data(), p.data() + p.size(), v, 16);
+		if (ec != std::errc() || e != p.data() + p.size()) return false;
 		m[size_t(i)] = uint8_t(v);
 	}
 	if (m[0] & 1) return false; // group address cannot be a station address

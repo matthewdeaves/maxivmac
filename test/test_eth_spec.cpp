@@ -260,12 +260,13 @@ TEST_CASE("config: a .mac file and the command line pass one validator")
 	LaunchConfig lc;
 	lc.model = MacModel::SE;
 	CHECK(CheckLaunchConfig(lc).empty());
-	for (auto spoil : {+[](LaunchConfig &c) { c.scsiTargets[4] = "bogus"; },
-					   +[](LaunchConfig &c) { c.ethMac = "zz"; },
-					   +[](LaunchConfig &c) { c.ethLatency = "bogus"; },
-					   +[](LaunchConfig &c) { c.netRedirs = {"bogus"}; },
-					   +[](LaunchConfig &c) { c.eth = "carrier-pigeon"; },
-					   +[](LaunchConfig &c) { c.eth = "hub"; }})
+	void (*const spoils[])(LaunchConfig &) = {[](LaunchConfig &c) { c.scsiTargets[4] = "bogus"; },
+		[](LaunchConfig &c) { c.ethMac = "zz"; },
+		[](LaunchConfig &c) { c.ethLatency = "bogus"; },
+		[](LaunchConfig &c) { c.netRedirs = {"bogus"}; },
+		[](LaunchConfig &c) { c.eth = "carrier-pigeon"; },
+		[](LaunchConfig &c) { c.eth = "hub"; }};
+	for (auto *spoil : spoils)
 	{
 		LaunchConfig bad = lc;
 		spoil(bad);

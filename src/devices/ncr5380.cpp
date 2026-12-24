@@ -577,5 +577,6 @@ void Ncr5380::realWrite(uint8_t reg, uint8_t v, bool dack)
 			endDma_ = false;
 		}
 		break;
+	default: break;
 	}
 }

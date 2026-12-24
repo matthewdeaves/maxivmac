@@ -40,7 +40,9 @@
  * SPDX-License-Identifier: GPL-2.0-only
  * Part of maxivmac (GPL v2, see LICENSE).
  */
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the name POSIX asks for
 #define _POSIX_C_SOURCE 200809L
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the name glibc asks for
 #define _DEFAULT_SOURCE
 
 #include <arpa/inet.h>
@@ -215,9 +217,12 @@ static time_t now_s(void)
     if (g_test_clock) {
         FILE *f = fopen(g_test_clock, "r");
         if (f) {
-            long long v;
-            if (fscanf(f, "%lld", &v) == 1)
-                last = v;
+            char text[32], *end;
+            if (fgets(text, sizeof text, f)) {
+                const long long v = strtoll(text, &end, 10);
+                if (end != text)
+                    last = v;
+            }
             fclose(f);
         }
         return (time_t)last;

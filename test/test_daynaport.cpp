@@ -19,7 +19,7 @@ using Bytes = std::vector<uint8_t>;
 
 struct DnRig
 {
-	FakeEthernet *eth;
+	FakeEthernet *eth = nullptr;
 	DaynaPortTarget t;
 	Ncr5380 c;
 	Host h{c};

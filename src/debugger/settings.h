@@ -29,7 +29,7 @@ struct SettingDef
 // units that is depends on the model and --speed, so it is worked out when a
 // wait starts (ScriptDefaultTimeout()).
 inline constexpr uint64_t kDefaultScriptTimeoutUnset = UINT64_MAX;
-inline constexpr uint64_t kDefaultScriptTimeoutTicks = 60 * 60; // guest ticks
+inline constexpr uint64_t kDefaultScriptTimeoutTicks = uint64_t{60} * 60; // guest ticks
 
 // Initialize settings with default values.
 void SettingsInit();
