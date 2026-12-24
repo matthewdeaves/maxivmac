@@ -3,7 +3,9 @@
 maxivmac can present a DaynaPORT SCSI/Link Ethernet adapter on the SCSI bus.
 Unlike the SLIP serial route ([NETWORKING.md](NETWORKING.md)) the guest sees a
 real Ethernet link: EtherTalk, and MacTCP over Ethernet, with the stock Dayna
-driver. It needs a Mac with SCSI (Plus, SE, Classic). The Mac II family is not
+driver. The driver is Dayna's software and is **not included** with maxivmac:
+you have to supply the "DaynaPORT Installer" yourself (the steps are in
+[NETWORKING_TESTING.md](NETWORKING_TESTING.md)). It needs a Mac with SCSI (Plus, SE, Classic). The Mac II family is not
 supported: `--scsiN` there is refused with an error, because /DACK pseudo-DMA
 is not decoded on that path and a driver could not transfer data.
 
@@ -18,11 +20,11 @@ maxivmac --model=MacPlus --scsi4=daynaport \
 | Option | Meaning |
 |--------|---------|
 | `--scsiN=daynaport[,multiframe]` / `none` | Attach (or not) a DaynaPORT at SCSI ID N, 0-6. Any ID works; the Mac is ID 7. `multiframe` packs several received frames into one READ (default: one frame per READ, like BlueSCSI; unverified against the real driver). |
-| `--eth=slirp[,hostfwd=...]` | Backend. `slirp` is user-mode NAT; `hub:HOST:PORT` joins an ethhub virtual LAN (below); `none` is a cable that is out. **Default:** `slirp` in an interactive run (when built with libslirp), `none` with `--headless` or `--dbg-script`. libslirp runs on the host clock and real sockets, so a live link would make scripted runs non-deterministic; give `--eth=slirp` explicitly to get one there (a note is printed when the default applies). |
-| `hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT` | Host-to-guest forward, TCP or `udp`; `GUESTIP` may be empty (= 10.0.2.15). `HOSTIP` is the host address to listen on, a dotted quad; **empty means 127.0.0.1**, so the forward is reachable from this machine only. `0.0.0.0` (or an interface address) exposes it to the network and prints a warning. Repeatable. |
+| `--eth=slirp[,hostfwd=...]` | Backend. `slirp` is user-mode NAT, and **the guest can reach services on the host's loopback through it** (see [What a slirp guest can reach](#what-a-slirp-guest-can-reach)); `hub:HOST:PORT` joins an ethhub virtual LAN (below); `none` is a cable that is out. **Default:** `slirp` in an interactive run (when built with libslirp), `none` with `--headless` or `--dbg-script`. libslirp runs on the host clock and real sockets, so a live link would make scripted runs non-deterministic; give `--eth=slirp` explicitly to get one there (a note is printed when the default applies). |
+| `hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT` | Port forward from the host into the guest, TCP or `udp`; `GUESTIP` may be empty (= 10.0.2.15). `HOSTIP` is the host address to listen on, a dotted quad; **empty means 127.0.0.1**, so the forward is reachable from this machine only. `0.0.0.0` (or an interface address) exposes it to the network and prints a warning. Repeatable. |
 | `--eth-mac=xx:xx:xx:xx:xx:xx` | Adapter MAC. Default `02:6d:78:76:6d:01` (locally administered); with `--eth=hub:` the default is a random `02:6d:78:xx:xx:xx`, printed at start. A guest can override it with the driver's set-MAC command. |
 | `--eth-latency=DURATION` | Minimum delay before a received frame is visible to the guest, measured on the **emulated** clock. Default `10ms`; `500us`, `1s` (at most one second); `0` or `off` disables. A unit is required. See "Receive latency" below. |
-| `--net-redir=tcp:HOST:GUESTIP:GUEST` | Older form of host forward (loopback only, no host address). Applies to `--eth=slirp` and to `--serial-a=slip`. `--slip-redir` is kept as an alias. |
+| `--net-redir=tcp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT` | The same port forward as `hostfwd=`, as an option of its own, so that it also works with `--serial-a=slip`. Loopback only unless `HOSTIP` is given. The old spelling `--slip-redir` still works and, as in upstream, listens on every interface. |
 | `--diag=scsi` | Trace every CDB, data record and status the target sees. |
 
 The same settings exist as `.mac` file keys: `scsi0` ... `scsi6`, `eth`,
@@ -32,6 +34,17 @@ slirp addressing (one `SlirpStack::Config` in the code): network 10.0.2.0/24,
 gateway 10.0.2.2, DNS 10.0.2.3, guest 10.0.2.15. Configure MacTCP manually with
 those, or use the gateway as router; there is no DHCP-driven setup in System 6
 MacTCP.
+
+## What a slirp guest can reach
+
+slirp is NAT, not a firewall.  The guest can open connections to any machine the
+host can reach, **including services that listen only on the host's own
+loopback address**: the guest's 10.0.2.2 is the host's 127.0.0.1.  Development
+servers, databases and other services that trust local connections are exposed
+to whatever runs in the emulated Mac.  Run untrusted guest software with
+`--eth=none`, or on a host (or container) that has nothing on loopback.  Port
+forwards go the other way, from the host into the guest, and listen on
+127.0.0.1 unless you give a host address.
 
 ## Architecture
 
@@ -230,6 +243,6 @@ of the classic TCP/IP tools.
   BlueSCSI/PiSCSI protocol notes and has not been checked against the Dayna
   driver with more than one frame pending; hence packing is opt-in.
 - Two DaynaPORTs (`--scsi3=daynaport --scsi4=daynaport`) each get their own
-  slirp instance with the same addressing, MAC and host forwards: the second
+  slirp instance with the same addressing, MAC and port forwards: the second
   adapter's forwards fail to bind (a warning is printed) and the two guests
   would share the 10.0.2.15 address. Use `--eth=none` on one of them.

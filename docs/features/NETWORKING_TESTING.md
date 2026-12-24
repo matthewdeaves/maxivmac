@@ -175,7 +175,7 @@ final screenshot), `control-nolatency/`, `lat<N>ms/` (latency sweep).
 ## Not covered
 
 - **TCP**: there is no TCP client on this test's disk (Net Tools only has MacTCP
-  Ping), so TCP through slirp and host forwards are not exercised by this test.
+  Ping), so TCP through slirp and port forwards are not exercised by this test.
   TCP between the guest and a POSIX peer over an ethhub LAN is covered by the
   containerised end-to-end test, [NETWORKING_E2E.md](NETWORKING_E2E.md), which
   reuses this disk preparation and adds PeerTalk's 68k test apps

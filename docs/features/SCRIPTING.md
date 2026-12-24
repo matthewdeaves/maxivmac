@@ -7,7 +7,15 @@ debugger commands (breakpoints, tracing, memory inspection), so you
 can instrument a scripted run.
 
 Commands that inject guest-side actions (`launch`, `exittoshell`,
-`shutdown`) require the SharedDrive INIT to be loaded in the guest.
+`shutdown`) require the maxivmac INIT (which provides SharedDrive) in the
+guest's System Folder.  It is part of this repository: the "maxivmac Tools"
+floppy image `data/system/tools.hfs` holds a built copy (source in
+`macsrc/init`).  Attach it as a second disk, drag **maxivmac INIT** into the
+System Folder and restart:
+
+```sh
+maxivmac --model=MacPlus boot.hfs data/system/tools.hfs
+```
 
 ## Core model
 
@@ -29,9 +37,12 @@ breakpoint features (conditions, ignore counts, attached commands).
 Scripts are regular `.dbg` files, run with existing flags:
 
 ```sh
-maxivmac -disk boot.hfs --headless --dbg-script=build.dbg          # headless, max speed
-maxivmac -disk boot.hfs --debugger --dbg-script=build.dbg          # visible window, drops to prompt on finish
+maxivmac --model=MacPlus --headless --dbg-script=build.dbg boot.hfs    # headless, max speed
+maxivmac --model=MacPlus --debugger --dbg-script=build.dbg boot.hfs    # visible window, drops to prompt on finish
 ```
+
+`boot.hfs` is your own System disk; the disk is written to unless you add
+`--disk-snapshot`.  `--headless` needs `--model` (or a `.mac` file).
 
 `--headless` runs without a window at maximum speed (a cold System 6 boot
 to the Finder takes ~2.5 s of wall time).  Without `--debugger`, the
@@ -612,69 +623,61 @@ inspect, you continue, and the script picks up where it left off.
 
 ## Composability with existing commands
 
-Because `break text` and `break screen` are regular breakpoints, all
-existing features work.
-
-> **Not working in script files:** the `commands ... end` blocks in
-> the examples below read their command list from the interactive
-> console, not from the `.dbg` file.  In unattended script mode a
-> `commands` line is rejected with exit status 2 rather than silently
-> running the following lines immediately.  Use them from the interactive
-> prompt (`--debugger`), and in script files use [`on`](#on) and
-> [`if`](#if) instead.
+`break text` and `break screen` are regular breakpoints, so the other
+debugger features (`ignore`, `disable`, `delete`, tracing, memory inspection)
+work with them.  In a script file use [`on`](#on) and [`if`](#if) to react to
+what the guest draws; a `commands ... end` block reads its list from the
+interactive console, so in unattended script mode it is rejected with exit
+status 2.
 
 ```
-# Persistent text breakpoint with auto-commands (≈ "ontext")
-break text "Replace existing"
-  commands
-    key return
-  end
-
-# Catch errors — persistent, never deleted
-break text "Error"
-  commands
-    screenshot "error"
-    fail "compile error"
-  end
+# Handlers, active whatever the script is waiting for
+on text "Replace existing" once do key return
+on text "Error" do fail "compile error"
 
 # Trace every instruction between two UI events
 wait text "Open"
-trace insns on
+trace insn on
 key return
 wait text "MyFile.c"
-trace insns off
+trace insn off
 
-# Break on a trap during a compile
-wait text "SharedDrive.c"
+# Stop at a trap during a compile
 break GetResource
 key cmd-K
 wait text "Build succeeded" 50s
-delete 1
 ```
 
-Note: persistent breakpoints with `commands` that include `key` or
-`continue` give you reactive handlers — the old `ontext` concept
-falls out for free.
+At the `(dbg)` prompt a persistent breakpoint can carry its own commands:
+
+```
+(dbg) break text "Replace existing"
+(dbg) commands
+> key return
+> continue
+> end
+```
 
 ## Example: build an INIT with THINK C
 
+This needs a System disk that starts up in THINK C (your own copy; THINK C is
+not included) and a `shared` folder holding the project.  Run it with
+
+```sh
+maxivmac --model=MacPlus --headless --dbg-script=build.dbg --shared=shared thinkc-build.hfs
 ```
-# build.dbg — Build SharedDrive INIT with THINK C
-# Boot disk: thinkc-build.hfs (THINK C as startup app)
-# SharedDrive: shared/ (contains project + source)
 
-set default-timeout 5s
+```
+# build.dbg - build the INIT with THINK C.  Every wait has a time limit, so a
+# run that goes wrong ends with exit status 4 instead of sitting there.
+set default-timeout 60s
 
-# Dismiss unexpected "Replace?" dialogs automatically
-break text "Replace existing"
-  commands
-    key return
-    continue
-  end
+# Dismiss an unexpected "Replace?" dialog
+on text "Replace existing" once do key return
 
 # THINK C launches, shows Open dialog
 wait text "Open"
-key tab                            # switch to SharedDrive volume
+key tab
 type "Shared Drive"
 key return
 
@@ -683,10 +686,11 @@ wait text "SharedDrive.c"
 
 # Build
 key cmd-K
-wait text "Save code resource" 50s   # long compile
+wait text "Save code resource" 120s
 key return
 
 # Back to editor = build complete
 wait text "SharedDrive.c"
 shutdown
+wait for 5s
 ```

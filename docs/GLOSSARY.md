@@ -249,6 +249,61 @@ Avoid: signal bus, event bus
 
 ---
 
+## Networking
+
+Network terms used by the DaynaPORT, ethhub and SLIP documents.
+
+### Host and guest
+
+The host is the computer that runs maxivmac.  The guest is the emulated Mac
+and the software in it.
+
+### DaynaPORT
+
+A family of Ethernet adapters for old Macs.  maxivmac emulates the SCSI/Link
+model; the guest uses Dayna's own driver.
+
+### SCSI ID
+
+A number from 0 to 6 that says which device on the SCSI bus is meant.  A disk
+and the DaynaPORT need different ones.
+
+### slirp (user-mode NAT)
+
+A library that gives the guest a network using only the host's ordinary
+sockets, with no administrator rights.  NAT means the guest has a private
+address and its connections appear to come from the host.
+
+### Loopback
+
+The addresses (127.0.0.1) by which a computer talks to itself.  A service that
+listens only there cannot be reached from other machines.  A slirp guest can
+reach it, as 10.0.2.2.
+
+### Port forward
+
+A rule that makes a port on the host lead to a port in the guest, so that
+programs on the host can connect to a server in the emulated Mac.  Set with
+`--net-redir` or `hostfwd=` in `--eth=slirp`.
+
+**Avoid:** host forward, redirect, port mapping
+
+### ethhub (hub)
+
+A small program in `tools/ethhub` that passes Ethernet frames between several
+emulators over UDP, so that they share one virtual LAN.
+
+### SLIP
+
+Serial Line Internet Protocol: IP over a serial port, the older way for MacTCP
+to reach a network.
+
+### MacTCP
+
+Apple's TCP/IP software for System 6 and 7.
+
+---
+
 ## Classic Mac
 
 Terms defined by Apple — hardware chips, Mac OS concepts, and system

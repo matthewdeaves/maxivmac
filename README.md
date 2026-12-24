@@ -2,6 +2,14 @@
 
 > Just works. Finally hackable.
 
+**This is a fork** of [fstark/maxivmac](https://github.com/fstark/maxivmac), made
+to run old Mac software unattended, for tests.  It adds headless scripting with
+an exit status you can check, an emulated Ethernet adapter with a virtual LAN,
+and disk snapshots, so a test run can leave its disk image untouched.  Everything that
+differs from upstream is listed in [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md),
+and the other documents are indexed in [docs/README.md](docs/README.md).
+Upstream does not maintain these additions.
+
 <!-- TODO: replace with actual logo once media/logo.png is created -->
 <!-- ![maxivmac logo](media/logo.png) -->
 
@@ -102,13 +110,20 @@ maxivmac --serial-a=slip --net-redir=tcp:8080:10.0.2.15:80 disk.img
 ### DaynaPORT Ethernet
 
 A DaynaPORT SCSI/Link adapter gives the guest real Ethernet (EtherTalk,
-MacTCP over Ethernet) with the stock Dayna driver; see
-[docs/features/NETWORKING_DAYNAPORT.md](docs/features/NETWORKING_DAYNAPORT.md). The end-to-end MacTCP ping test and its disk preparation are in
+MacTCP over Ethernet) with the stock Dayna driver, which is not included: you
+supply Dayna's installer.  See
+[docs/features/NETWORKING_DAYNAPORT.md](docs/features/NETWORKING_DAYNAPORT.md);
+the end-to-end MacTCP ping test and its disk preparation are in
 [docs/features/NETWORKING_TESTING.md](docs/features/NETWORKING_TESTING.md).
 
 ```sh
 maxivmac --model=MacPlus --scsi4=daynaport --eth=slirp disk.hfs
 ```
+
+`slirp` is user-mode NAT: the guest shares the host's network without any
+privilege.  It can also reach **services listening on the host's loopback**
+(127.0.0.1) through the address 10.0.2.2, so give a network only to guest
+software you trust.
 
 The adapter sits on an emulated NCR5380 SCSI bus that accepts targets at any
 ID ([docs/features/SCSI.md](docs/features/SCSI.md)).  For a shared virtual
@@ -178,6 +193,9 @@ and, for known gaps, [docs/FINDINGS.md](docs/FINDINGS.md).
 
 ### macOS — Homebrew *(coming soon)*
 
+The packages in this section are upstream's and do not have this fork's
+additions; for those, build from source.
+
 ```sh
 brew install fstark/tap/maxivmac
 ```
@@ -191,7 +209,7 @@ run `maxivmac.exe`.
 ### Linux — build from source
 
 ```sh
-git clone https://github.com/fstark/maxivmac.git
+git clone https://github.com/matthewdeaves/maxivmac.git
 cd maxivmac
 cmake --preset linux
 cmake --build --preset linux
@@ -238,13 +256,16 @@ maxivmac --model=MacPlus --shared ~/Desktop/shared MacPlus.mac
 | `--fullscreen` | Start in fullscreen mode |
 | `--shared=PATH` | Mount host directory as HFS volume (repeatable) |
 | `--serial-a=MODE` | Modem port: `loopback` `slip` `pty` `file:tx=…` |
-| `--net-redir=SPEC` | Port forward for slirp (SLIP or `--eth=slirp`), listening on 127.0.0.1: `tcp:hostport:guestip:guestport` (`--slip-redir` is an alias) |
+| `--net-redir=SPEC` | Port forward into the guest (SLIP or `--eth=slirp`), listening on 127.0.0.1: `tcp:hostport:guestip:guestport` (`--slip-redir` is the old spelling; it listens on every interface) |
 | `--scsiN=TYPE` | Attach a SCSI target at ID N (0-6): `daynaport[,multiframe]` or `none` (compact Macs; refused on the Mac II family) |
 | `--eth=SPEC` | Ethernet backend for the DaynaPORT: `slirp[,hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT]` `hub:HOST:PORT[,key=FILE]` (join an [ethhub](docs/features/ETHHUB.md) LAN over UDP) or `none`. Default `slirp`, but `none` (cable out) with `--headless` or `--dbg-script` so scripted runs stay repeatable; forwards listen on 127.0.0.1 unless HOSTIP is given |
 | `--eth-mac=MAC` | DaynaPORT MAC address (default `02:6d:78:76:6d:01`; random `02:6d:78:xx:xx:xx` on a hub) |
 | `--eth-latency=D` | Minimum delay of received frames on the emulated clock: `10ms` (default), `500us`, `1s`, `0` = off. Needed because slirp answers before the guest's send has returned (MacTCP Ping) |
 | `--debugger` | Start paused at first instruction with `(dbg)` prompt |
 | `--dbg-script=FILE` | Load and execute a `.dbg` script at startup (repeatable) |
+| `--disk-snapshot` | Never write to the disk images: the guest works on a temporary copy |
+| `--headless` | No window, maximum speed; needs `--model` or a `.mac` file |
+| `--report-odd-access` | Report word and long accesses at odd addresses (68000 models) |
 | `--record=PATH` | Record a golden file for non-regression testing |
 | `--verify=PATH` | Verify against a golden file (exit 0 = pass) |
 | `-h` / `--help` | Full option list |
