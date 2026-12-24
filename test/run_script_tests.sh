@@ -60,7 +60,7 @@ run() {
     # depend on the current directory.
     case "$script" in /*) ;; *) script="$SCRIPTS/$script" ;; esac
     OUT="$(cd "$WORK" && "$EMU" --headless --silent --model=$RUN_MODEL --rom="$RUN_ROM" \
-        --dbg-script="$script" $args 2>&1)"
+        --dbg-script="$script" $args </dev/null 2>&1)"
     RC=$?
 }
 
@@ -396,7 +396,7 @@ command -v timeout >/dev/null && LIMIT="timeout 60"
 # usage <options>...  -> status 2 and an "Error:" line, before anything is booted
 usage() {
     # a mistake that is let through would run for ever, so there is a limit
-    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent "$@" 2>&1)"; RC=$?
+    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent "$@" </dev/null 2>&1)"; RC=$?
     if [ "$RC" -eq 2 ] && echo "$OUT" | grep -q "Error"; then
         pass "usage error: $*"
     else
