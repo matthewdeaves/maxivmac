@@ -15,12 +15,51 @@ maxivmac --model=MacPlus --scsi4=daynaport \
          --eth=slirp,hostfwd=tcp::8080-10.0.2.15:80 --eth-mac=02:00:00:aa:bb:cc disk.hfs
 ```
 
+## Two emulated Macs on one network
+
+You need: a ROM and a System 6 disk (each Mac gets **its own copy** of the
+disk), Dayna's "DaynaPORT Installer" as an HFS floppy image (not included,
+[NETWORKING_TESTING.md](NETWORKING_TESTING.md#inputs-none-of-them-is-in-the-repository)),
+and the hub:
+
+```sh
+cmake --build bld/linux --target ethhub
+cp system.hfs mac1.hfs && cp system.hfs mac2.hfs
+bld/linux/ethhub --listen 127.0.0.1:5555 &
+
+# one terminal for each Mac
+maxivmac --model=MacSE --rom=MacSE.ROM --speed=0 --scsi4=daynaport --eth=hub:127.0.0.1:5555 mac1.hfs installer.hfs
+maxivmac --model=MacSE --rom=MacSE.ROM --speed=0 --scsi4=daynaport --eth=hub:127.0.0.1:5555 mac2.hfs installer.hfs
+```
+
+Then, inside **each** Mac:
+
+1. **Driver.** Open the installer floppy, start *Installer*, *Custom Install*,
+   tick "AppleTalk" and "DaynaPORT SCSI/Link", install and restart. This is
+   needed once per disk.
+2. **EtherTalk.** In the Chooser set AppleTalk **Active**; in Control Panel >
+   Network choose **EtherTalk**.
+3. **MacTCP, only if you need TCP/IP, and only after step 2.** With MacTCP
+   already in the System Folder the switch to EtherTalk fails for lack of
+   memory (FINDINGS F24). Keep it outside, switch, then drag it in and
+   restart. A hub has no gateway and no DHCP: give each Mac its own manual
+   address.
+
+**Speed.** Keep `--speed=0` (the speed of a real Mac): on the SE, AppleTalk
+start-up stops with "divide by zero" at anything faster (FINDINGS F41), and
+network time-outs assume a real network's pace.
+
+What is checked: one System 6 guest talking to a program on the hub
+([NETWORKING_E2E.md](NETWORKING_E2E.md)), and frames between several emulator
+network backends on a real `ethhub` (test `eth_hub_ethhub`). Two guests talking
+to each other has no automated test.
+
 ## Options
 
 | Option | Meaning |
 |--------|---------|
 | `--scsiN=daynaport[,multiframe]` / `none` | Attach (or not) a DaynaPORT at SCSI ID N, 0-6. Any ID works; the Mac is ID 7. `multiframe` packs several received frames into one READ (default: one frame per READ, like BlueSCSI; unverified against the real driver). |
-| `--eth=slirp[,hostfwd=...]` | Backend. `slirp` is user-mode NAT, and **the guest can reach services on the host's loopback through it** (see [What a slirp guest can reach](#what-a-slirp-guest-can-reach)); `hub:HOST:PORT` joins an ethhub virtual LAN (below); `none` is a cable that is out. **Default:** `slirp` in an interactive run (when built with libslirp), `none` with `--headless` or `--dbg-script`. libslirp runs on the host clock and real sockets, so a live link would make scripted runs non-deterministic; give `--eth=slirp` explicitly to get one there (a note is printed when the default applies). |
+| `--eth=slirp[,hostfwd=...]` | Backend. A key with no value or given twice (except `hostfwd`), and `hostfwd` with a hub, are refused. `slirp` is user-mode NAT, and **the guest can reach services on the host's loopback through it** (see [What a slirp guest can reach](#what-a-slirp-guest-can-reach)); `hub:HOST:PORT` joins an ethhub virtual LAN (below); `none` is a cable that is out. **Default:** `slirp` in an interactive run (when built with libslirp), `none` with `--headless` or `--dbg-script`. libslirp runs on the host clock and real sockets, so a live link would make scripted runs non-deterministic; give `--eth=slirp` explicitly to get one there (a note is printed when the default applies). |
 | `hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT` | Port forward from the host into the guest, TCP or `udp`; `GUESTIP` may be empty (= 10.0.2.15). `HOSTIP` is the host address to listen on, a dotted quad; **empty means 127.0.0.1**, so the forward is reachable from this machine only. `0.0.0.0` (or an interface address) exposes it to the network and prints a warning. Repeatable. |
 | `--eth-mac=xx:xx:xx:xx:xx:xx` | Adapter MAC. Default `02:6d:78:76:6d:01` (locally administered); with `--eth=hub:` the default is a random `02:6d:78:xx:xx:xx`, printed at start. A guest can override it with the driver's set-MAC command. |
 | `--eth-latency=DURATION` | Minimum delay before a received frame is visible to the guest, measured on the **emulated** clock. Default `10ms`; `500us`, `1s` (at most one second); `0` or `off` disables. A unit is required. See "Receive latency" below. |
@@ -111,7 +150,8 @@ exchange). A real LAN never answers within microseconds either.
 `EthernetBackend`. It time-stamps each received frame when it first sees it
 (right after every `send()`, and in `poll()`) and shows it to the target only
 `--eth-latency` later. The clock is the emulator's cycle counter
-(`g_ict.getCurrent()`), so the delay is guest time: deterministic for a given
+(`g_ict.getCurrent()`), so the delay is emulated CPU time (script time,
+[SCRIPTING.md](SCRIPTING.md#script-time-and-guest-time)): deterministic for a given
 emulated run, independent of `--speed`, of the host clock and of how often the
 driver polls. Frame order is kept and the held queue is bounded like every
 backend's queue (64 frames, drop-oldest, counted in the lost-frames statistic).
@@ -146,10 +186,10 @@ of the classic TCP/IP tools.
 - The multi-frame flag value (0x10 in the last flag byte) follows the
   BlueSCSI/PiSCSI protocol notes and has not been checked against the Dayna
   driver with more than one frame pending; hence packing is opt-in.
-- Two DaynaPORTs (`--scsi3=daynaport --scsi4=daynaport`) each get their own
-  slirp instance with the same addressing, MAC and port forwards: the second
-  adapter's forwards fail to bind (a warning is printed) and the two guests
-  would share the 10.0.2.15 address. Use `--eth=none` on one of them.
+- Two DaynaPORTs in one Mac (`--scsi3=daynaport --scsi4=daynaport`) each get
+  their own slirp instance with the same addressing, MAC and port forwards
+  (`--eth` is for the whole machine). With a `hostfwd` the second cannot bind
+  and the emulator ends with status 3. Use one adapter.
 
 ## For maintainers
 

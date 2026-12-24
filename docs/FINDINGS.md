@@ -516,7 +516,7 @@ commit on `fix/static-findings`.
 
 - `--speed=` / `--scale=` (and the two-argument forms) used `atoi`: `abc` and
   out-of-range numbers were silently taken. Now whole-string, range-checked
-  (speed 0..5, scale 1..16), with a warning and the default on error.
+  (speed 0..5, scale 1..16); a bad value ends the run with exit status 2.
 - Missing `<cerrno>` / `<array>` includes added (they compiled by accident).
 - `test/debugger_smoke.sh` removed `/tmp/maxivmac-dbg-*.sock`, i.e. the sockets
   of every other running emulator; it now removes only its own.

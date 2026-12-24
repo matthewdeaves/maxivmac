@@ -45,7 +45,11 @@ often carried on and exited 0 after an error.
 | an option or `.mac` key given twice; a surplus or empty argument to a script command; `exit` outside 0 to 255 | exit 2 | the last one won, or the rest was ignored |
 | something asked for that cannot take effect (`--eth*` without an adapter, `--report-odd-access` on a 68020, `--verify` with `--speed`) | exit 2 | silently ignored |
 | options given beside a `.mac` file | merged; the command line wins (`--model` is refused) | dropped |
-| `launch` of a program that does not start | `LAUNCH FAILED`, exit 1 | carried on |
+| `launch` | the script waits until the program is running (up to 20 s of guest time, or the time given); if it does not start, `LAUNCH FAILED` and exit 1 | returned at once and the script carried on |
+| `--ram` or `.mac` `ram=` of a size the model does not boot with | refused, naming the sizes; exit 2 | accepted; the guest saw less memory, or did not start |
+| `--model` or `--romdir` beside a `.mac` file; `hostfwd=` with a hub; a `--eth` key with no value | exit 2 | ignored |
+| a fault inside a `.mac` file (unknown key or model, bad value) | exit 2 (a file that cannot be opened: 3) | exit 1, or ignored |
+| `click button` with no dialog or no such button | exit 1 | carried on |
 | bad or unknown script command (including `build-init.sh` scripts in the GUI build) | names file, line and text; exit 2 | reported and the script carried on |
 | script asks for what is not there (a `source` file, a symbol, a setting, a reference picture, an untypable character, a failed screenshot or `drive mount`) | ends the run with 2 or 1; an interactive prompt only reports it | carried on |
 | script that stops early (guest shut down with script left, or `launch`/`shutdown` not followed by a `wait`) | exit 1 | exit 0 |
@@ -59,11 +63,12 @@ often carried on and exited 0 after an error.
 | Area | Now | Was |
 |---|---|---|
 | time suffixes `s`, `ms`, `t` | emulated CPU time; the guest sees 1/2^speed of it (1/16 by default); `t` counts guest ticks ([more](features/SCRIPTING.md#script-time-and-guest-time)) | 8,000,000 scheduler units per "second", about 16 ms on a Plus. Raw numbers, `k` and `M` are unchanged |
-| `wait` default timeout | 60 s emulated (`set default-timeout`, which now works; `timeout` is an old spelling) | 40,000,000 units (about 80 ms) |
+| `wait` default timeout | 60 s of guest time, whatever `--speed` (`set default-timeout`, which now works; `timeout` is an old spelling) | 40,000,000 units (about 80 ms) |
 | `clear` | a command (`clear text`), so it no longer abbreviates `clearkeys`; likewise `ex` is now ambiguous (`exittoshell`, `expect`) | abbreviations of `clearkeys` and `exittoshell` |
 | script `key` | down for two of the guest's 60 Hz ticks (whatever `--speed`); `key ... hold <duration>` for longer | a very short press (about 0.16 ms), too brief for programs that poll the keyboard |
 | `source` inside a script | runs in place, then the script goes on; several `--dbg-script` files run in order | the lines after `source` were lost |
 | `wait text` | matches the drawn string itself, including bare Pascal strings | matched the trace formatting of it |
+| script lines | `# ...` after a command is a comment; inside quotes `\"` and `\\` stand for `"` and `\`; an unclosed quote or a stray character is refused | `#` and unknown characters were dropped or misread; no escapes |
 | numbers | `$`, `0x` or a literal that does not fit 64 bits is an error | taken as some other value |
 | screenshots | relative paths go under `MAXIVMAC_OUT_DIR` if set; directories are made and the full path is printed | current directory |
 | `data/` files | also found through `MAXIVMAC_ROOT`, next to the executable or in the source tree | current directory only |
