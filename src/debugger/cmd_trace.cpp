@@ -2,6 +2,7 @@
 	cmd_trace.cpp — Trace control commands
 */
 
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -13,7 +14,7 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.size() < 2 || args[0].isEnd() || args[1].isEnd())
 	{
-		dbg.io().write("Usage: trace <traps|insn|io> <on|off|names...>\n");
+		ScriptError(dbg, "Usage: trace <traps|insn|io> <on|off|names...>");
 		return;
 	}
 
@@ -55,7 +56,7 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 					adding = (args[i].text == "+");
 					if (++i >= args.size() || args[i].isEnd())
 					{
-						dbg.io().write("  missing trap name after '%c'\n", adding ? '+' : '-');
+						ScriptError(dbg, "  missing trap name after '%c'", adding ? '+' : '-');
 						break;
 					}
 				}
@@ -79,7 +80,7 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 				}
 				else
 				{
-					dbg.io().write("  unknown trap: %s\n", args[i].text.c_str());
+					ScriptError(dbg, "  unknown trap: %s", args[i].text.c_str());
 				}
 			}
 			dbg.setTraceTraps(true);
@@ -100,7 +101,7 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 		}
 		else
 		{
-			dbg.io().write("Usage: trace insn <on|off>\n");
+			ScriptError(dbg, "Usage: trace insn <on|off>");
 		}
 	}
 	else if (target == "io")
@@ -117,11 +118,11 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 		}
 		else
 		{
-			dbg.io().write("Usage: trace io <on|off>\n");
+			ScriptError(dbg, "Usage: trace io <on|off>");
 		}
 	}
 	else
 	{
-		dbg.io().write("Unknown trace target '%s'. Use: traps, insn, io\n", target.c_str());
+		ScriptError(dbg, "Unknown trace target '%s'. Use: traps, insn, io", target.c_str());
 	}
 }

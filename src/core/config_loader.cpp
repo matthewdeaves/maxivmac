@@ -5,6 +5,7 @@
 */
 
 #include "core/config_loader.h"
+#include "core/exit_status.h"
 #include "core/model_defs.h"
 #include "core/diag.h"
 #include "util/data_path.h"
@@ -223,6 +224,10 @@ void PrintUsage(const char *progname)
 			"                   (discarded at exit; makes repeated runs on one image identical)\n"
 			"  --shared=PATH    Mount host directory as shared drive (repeatable)\n"
 			"  -h, --help       Show this help\n"
+			"\n"
+			"Exit status: 0 success, 1 script failed, 2 bad option or script command,\n"
+			"  3 start-up failed (ROM, disk, network), 4 a script wait timed out.\n"
+			"  A script's own `exit N` sets the status to N.\n"
 			"\n"
 			"ROM auto-detection searches: ./<MODEL>.ROM, <romdir>/<MODEL>.ROM, roms/<MODEL>.ROM\n"
 			"\n"
@@ -543,7 +548,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 		{
 			fprintf(stderr, "Error: unknown option '%s'\n\n", arg);
 			PrintUsage(argv[0]);
-			exit(1);
+			std::exit(kExitBadUsage);
 		}
 
 		// Positional .mac file → direct launch
@@ -563,7 +568,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 	if (lc.debugger && !lc.debugServerPath.empty())
 	{
 		std::fprintf(stderr, "Error: --debugger and --debugserver are mutually exclusive\n");
-		std::exit(1);
+		std::exit(kExitBadUsage);
 	}
 
 	/* --dbg-script implies --debugger (unless --debugserver is active) */

@@ -2,6 +2,7 @@
 	cmd_memory.cpp — Memory examination, modification, and search commands
 */
 
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -107,7 +108,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 
 	if (argIdx >= static_cast<int>(args.size()) || args[argIdx].isEnd())
 	{
-		dbg.io().write("Usage: x[/FMT] <addr>\n");
+		ScriptError(dbg, "Usage: x[/FMT] <addr>");
 		return;
 	}
 
@@ -122,7 +123,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 		std::string err;
 		if (!ExprEval(args[argIdx].text, ctx, addr, err))
 		{
-			dbg.io().write("Cannot evaluate address: %s\n", err.c_str());
+			ScriptError(dbg, "Cannot evaluate address: %s", err.c_str());
 			return;
 		}
 		++argIdx;
@@ -141,7 +142,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 		std::string err;
 		if (!ExprEval(exprStr, ctx, addr, err))
 		{
-			dbg.io().write("Cannot evaluate address: %s\n", err.c_str());
+			ScriptError(dbg, "Cannot evaluate address: %s", err.c_str());
 			return;
 		}
 	}
@@ -196,14 +197,14 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 
 		if (typeName.empty())
 		{
-			dbg.io().write("Usage: x/t <addr> <TypeName> [variant]\n");
+			ScriptError(dbg, "Usage: x/t <addr> <TypeName> [variant]");
 			return;
 		}
 
 		auto &tr = g_typeRegistry();
 		if (!tr.has(typeName))
 		{
-			dbg.io().write("Unknown type: %s\n", typeName.c_str());
+			ScriptError(dbg, "Unknown type: %s", typeName.c_str());
 			return;
 		}
 
@@ -254,7 +255,7 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: print <expr>\n");
+		ScriptError(dbg, "Usage: print <expr>");
 		return;
 	}
 
@@ -276,7 +277,7 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else
 	{
-		dbg.io().write("Error: %s\n", err.c_str());
+		ScriptError(dbg, "Error: %s", err.c_str());
 	}
 }
 
@@ -285,8 +286,8 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: set <target> = <value>\n");
-		dbg.io().write("       set <setting> <value>\n");
+		ScriptError(dbg, "Usage: set <target> = <value>\n"
+						 "       set <setting> <value>");
 		return;
 	}
 
@@ -332,7 +333,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 					v = false;
 				else
 				{
-					dbg.io().write("Expected on/off for '%.*s'\n",
+					ScriptError(dbg, "Expected on/off for '%.*s'",
 								   static_cast<int>(d.name.size()), d.name.data());
 					return;
 				}
@@ -350,7 +351,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 				size_t used;
 				if (!ParseDurationTokens(args, nameToks, ScriptUnitsPerSecond(), units, used))
 				{
-					dbg.io().write("Expected number or duration for '%.*s'\n",
+					ScriptError(dbg, "Expected number or duration for '%.*s'",
 								   static_cast<int>(d.name.size()), d.name.data());
 					return;
 				}
@@ -364,11 +365,8 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 			}
 			case SettingType::String:
 			{
-				std::string val = (args.size() > nameToks && !args[nameToks].isEnd())
-									  ? args[nameToks].text
-									  : "";
 				// SettingSetString not implemented yet
-				dbg.io().write("String settings not yet supported\n");
+				ScriptError(dbg, "String settings not yet supported");
 				return;
 			}
 			}
@@ -377,7 +375,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.size() < 3)
 	{
-		dbg.io().write("Usage: set <target> = <value>\n");
+		ScriptError(dbg, "Usage: set <target> = <value>");
 		return;
 	}
 
@@ -393,7 +391,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (eqIdx < 1)
 	{
-		dbg.io().write("Expected '=' in set command\n");
+		ScriptError(dbg, "Expected '=' in set command");
 		return;
 	}
 
@@ -410,7 +408,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 	std::string err;
 	if (!ExprEval(valStr, ctx, val, err))
 	{
-		dbg.io().write("Cannot evaluate value: %s\n", err.c_str());
+		ScriptError(dbg, "Cannot evaluate value: %s", err.c_str());
 		return;
 	}
 
@@ -441,7 +439,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 		uint32_t addr;
 		if (!ExprEval(addrStr, ctx, addr, err))
 		{
-			dbg.io().write("Cannot evaluate address: %s\n", err.c_str());
+			ScriptError(dbg, "Cannot evaluate address: %s", err.c_str());
 			return;
 		}
 
@@ -465,11 +463,11 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 		// The plan says to use m68k_dreg(n) = val etc. but those are
 		// macros inside m68k.cpp. We'd need a setter API.
 		// For now, print that register writes are not yet supported.
-		dbg.io().write("Register write '%s' = $%08X — not yet supported\n", name.c_str(), val);
+		ScriptError(dbg, "Register write '%s' = $%08X — not yet supported", name.c_str(), val);
 		return;
 	}
 
-	dbg.io().write("Cannot parse target\n");
+	ScriptError(dbg, "Cannot parse target");
 }
 
 void CmdFind(Debugger &dbg, const std::vector<Token> &args)
@@ -477,7 +475,7 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.size() < 3)
 	{
-		dbg.io().write("Usage: find <start> <end> <pattern>\n");
+		ScriptError(dbg, "Usage: find <start> <end> <pattern>");
 		return;
 	}
 
@@ -486,14 +484,14 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 		start = args[0].numValue;
 	else
 	{
-		dbg.io().write("Expected start address\n");
+		ScriptError(dbg, "Expected start address");
 		return;
 	}
 	if (args[1].isNumber())
 		end = args[1].numValue;
 	else
 	{
-		dbg.io().write("Expected end address\n");
+		ScriptError(dbg, "Expected end address");
 		return;
 	}
 
@@ -545,13 +543,13 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 			continue;
 		}
 
-		dbg.io().write("Cannot parse pattern element '%s'\n", text.c_str());
+		ScriptError(dbg, "Cannot parse pattern element '%s'", text.c_str());
 		return;
 	}
 
 	if (pattern.empty())
 	{
-		dbg.io().write("No pattern specified\n");
+		ScriptError(dbg, "No pattern specified");
 		return;
 	}
 
@@ -591,7 +589,7 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: disas <start> [<end> | +<len>]\n");
+		ScriptError(dbg, "Usage: disas <start> [<end> | +<len>]");
 		return;
 	}
 
@@ -601,7 +599,7 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 	uint32_t start;
 	if (!ExprEval(args[0].text, ctx, start, err))
 	{
-		dbg.io().write("Error: %s\n", err.c_str());
+		ScriptError(dbg, "Error: %s", err.c_str());
 		return;
 	}
 
@@ -615,7 +613,7 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 			auto lenText = std::string_view(args[1].text).substr(1);
 			if (!ParseNumber(lenText, len))
 			{
-				dbg.io().write("Error: invalid length\n");
+				ScriptError(dbg, "Error: invalid length");
 				return;
 			}
 			end = start + len;
@@ -625,7 +623,7 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 			/* disas $start $end */
 			if (!ExprEval(args[1].text, ctx, end, err))
 			{
-				dbg.io().write("Error: %s\n", err.c_str());
+				ScriptError(dbg, "Error: %s", err.c_str());
 				return;
 			}
 		}
@@ -656,7 +654,7 @@ void CmdShow(Debugger &dbg, const std::vector<Token> &args)
 		}
 		else
 		{
-			dbg.io().write("Unknown setting '%s'\n", name.c_str());
+			ScriptError(dbg, "Unknown setting '%s'", name.c_str());
 		}
 		return;
 	}

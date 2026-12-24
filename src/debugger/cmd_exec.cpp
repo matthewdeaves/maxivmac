@@ -2,6 +2,7 @@
 	cmd_exec.cpp — Execution commands: run, continue, step, stepi, next, finish, until
 */
 
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -79,7 +80,7 @@ void CmdUntil(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: until <addr>\n");
+		ScriptError(dbg, "Usage: until <addr>");
 		return;
 	}
 
@@ -94,7 +95,7 @@ void CmdUntil(Debugger &dbg, const std::vector<Token> &args)
 		uint16_t tw;
 		if (!SymbolsResolve(args[0].text, addr, tw))
 		{
-			dbg.io().write("Cannot resolve '%s'\n", args[0].text.c_str());
+			ScriptError(dbg, "Cannot resolve '%s'", args[0].text.c_str());
 			return;
 		}
 	}
@@ -107,8 +108,9 @@ void CmdSource(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: source <path>\n");
+		ScriptError(dbg, "Usage: source <path>");
 		return;
 	}
-	SourceFile(dbg, args[0].text);
+	if (!SourceFile(dbg, args[0].text))
+		ScriptError(dbg, "Error: cannot source '%s'", args[0].text.c_str());
 }

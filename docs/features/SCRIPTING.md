@@ -40,9 +40,25 @@ you what happened:
 
 | Status | Meaning |
 |---|---|
-| 0 | script ran to the end (`[script completed]`) or executed `exit 0` |
-| 1 | a `wait` timed out, an `expect` failed, `fail` ran, `exit 1`, or a screenshot could not be saved |
-| 2 | the script itself is wrong: unreadable script file, unknown or ambiguous command, unparsable argument (e.g. a bad timeout, unresolvable key, unknown trap), a `commands` block |
+| 0 | the script ran to the end (`[script completed]`) or ran `exit 0` |
+| 1 | the script failed: an `expect` was not met, `fail` ran, `exit 1`, something a command asked for did not happen (a screenshot not saved, a folder not mounted, a `launch` the guest never took), or the emulated Mac stopped before the script ended |
+| 2 | it is written wrongly: a bad option, an unreadable script file, an unknown or ambiguous command, an argument that cannot be understood (a bad setting or timeout, an unresolvable symbol, key or trap), a `commands` block |
+| 3 | something asked for at start is not there (ROM, disk image, network) |
+| 4 | a `wait` ran out of time |
+
+Any non-zero status is a failure; `exit N` sets whatever status you give it.
+
+A command that does not get what it asked for ends the run at once, and
+the report names the script file, line and command:
+
+```
+Cannot resolve 'NoSuchSymbol'
+FAIL: bad script command
+  at /work/build.dbg:12: break NoSuchSymbol
+```
+
+Typed at the `(dbg)` prompt, the same command only prints its message and
+the session goes on.
 
 For timeouts, failed `expect`s and `fail`, the output ends with the failing
 command and what the guest was doing, and a screenshot is saved (see
@@ -234,7 +250,7 @@ wins.  The timeout defaults to the value set by `timeout` /
   the recent text (see [expect](#expect))
 - Save `timeout-screenshot.png` in the current working directory
 - In unattended script mode (`--dbg-script` without `--debugger`): exit
-  with status 1
+  with status 4
 - With `--debugger` / interactive: drop to the debugger prompt
 
 **Interactive use:** If you type `wait` at the prompt with no pending

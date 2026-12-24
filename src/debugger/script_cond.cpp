@@ -1,6 +1,7 @@
 /*
 	script_cond.cpp — `if` and `on` script commands
 */
+#include "debugger/script_error.h"
 #include "debugger/script_cond.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
@@ -10,18 +11,7 @@
 
 #include "core/ict_scheduler.h"
 
-#include <cstdlib>
 #include <string>
-
-static void Bad(Debugger &dbg, const char *usage)
-{
-	dbg.io().write("%s\n", usage);
-	if (dbg.scriptMode())
-	{
-		dbg.io().write("FAIL: bad script command\n");
-		std::exit(2);
-	}
-}
 
 static constexpr const char *kIfUsage =
 	"Usage: if text \"pattern\" [recent [window]] then <command> [else <command>]";
@@ -37,11 +27,7 @@ static bool RunTokens(Debugger &dbg, const std::vector<Token> &toks)
 	auto *entry = DispatchCommand(toks[0].text, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
 	if (!entry)
 	{
-		if (dbg.scriptMode())
-		{
-			dbg.io().write("FAIL: cannot run script command: %s\n", toks[0].text.c_str());
-			std::exit(2);
-		}
+		ScriptError(dbg, "Error: cannot run script command: %s", toks[0].text.c_str());
 		return false;
 	}
 	std::vector<Token> args(toks.begin() + 1, toks.end());
@@ -55,7 +41,7 @@ void CmdIf(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd())
 	{
-		Bad(dbg, kIfUsage);
+		ScriptError(dbg, "%s", kIfUsage);
 		return;
 	}
 	const std::string &pattern = args[1].text;
@@ -70,7 +56,7 @@ void CmdIf(Debugger &dbg, const std::vector<Token> &args)
 		{
 			if (!ParseDurationTokens(args, idx, hz, window, used))
 			{
-				Bad(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
+				ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
 				return;
 			}
 			idx += used;
@@ -78,7 +64,7 @@ void CmdIf(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (idx >= args.size() || !args[idx].isWord("then") || args[idx].quoted)
 	{
-		Bad(dbg, kIfUsage);
+		ScriptError(dbg, "%s", kIfUsage);
 		return;
 	}
 	size_t elsePos = FindKeyword(args, idx + 1, "else");
@@ -88,7 +74,7 @@ void CmdIf(Debugger &dbg, const std::vector<Token> &args)
 												 : SliceTokens(args, elsePos + 1, args.size());
 	if (thenCmd.size() < 2 || (elsePos != std::string::npos && elseCmd.size() < 2))
 	{
-		Bad(dbg, kIfUsage);
+		ScriptError(dbg, "%s", kIfUsage);
 		return;
 	}
 
@@ -134,7 +120,7 @@ void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd())
 	{
-		Bad(dbg, kOnUsage);
+		ScriptError(dbg, "%s", kOnUsage);
 		return;
 	}
 	size_t idx = 2;
@@ -147,28 +133,28 @@ void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (idx >= args.size() || !args[idx].isWord("do") || args[idx].quoted)
 	{
-		Bad(dbg, kOnUsage);
+		ScriptError(dbg, "%s", kOnUsage);
 		return;
 	}
 	h.command = SliceTokens(args, idx + 1, args.size());
 	if (h.command.size() < 2)
 	{
-		Bad(dbg, kOnUsage);
+		ScriptError(dbg, "%s", kOnUsage);
 		return;
 	}
 	auto *entry = DispatchCommand(h.command[0].text, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
 	if (!entry)
 	{
-		if (dbg.scriptMode()) std::exit(2);
+		ScriptError(dbg, "Error: cannot run script command: %s", h.command[0].text.c_str());
 		return;
 	}
 	if (!ReactiveCommandAllowed(entry->name))
 	{
-		dbg.io().write("Error: '%.*s' cannot run from a handler (it would resume the guest); "
-					   "use key, type, click, drag, move, mousedown, mouseup, screenshot, log, "
-					   "fail, exit, ...\n",
-					   static_cast<int>(entry->name.size()), entry->name.data());
-		if (dbg.scriptMode()) std::exit(2);
+		ScriptError(dbg,
+					"Error: '%.*s' cannot run from a handler (it would resume the guest); "
+					"use key, type, click, drag, move, mousedown, mouseup, screenshot, log, "
+					"fail, exit, ...",
+					static_cast<int>(entry->name.size()), entry->name.data());
 		return;
 	}
 	h.id = s_nextHandlerId++;

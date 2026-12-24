@@ -2,6 +2,9 @@
 	debugger.cpp — Debugger singleton, state machine, and command loop
 */
 
+#include "core/exit_status.h"
+#include "core/extn_extfs.h"
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -222,7 +225,7 @@ static CmdEntry s_commands[] = {
 	 "wait <addr|symbol> [timeout]\n  Resume until address is reached.\n"
 	 "wait trap <name> [timeout]\n  Resume until trap fires.\n"
 	 "  Timeout accepts: 5s, 500ms (emulated time), 1M, 100k, raw scheduler units, off.\n"
-	 "  Default: 'set default-timeout' (60s). A timeout exits the emulator with status 1.\n",
+	 "  Default: 'set default-timeout' (60s). An unattended script exits with status 4 on a timeout.\n",
 	 "Scripting"},
 	{"expect", "", CmdExpect, "Wait, failing with a report if it does not happen",
 	 "expect text \"pattern\" [timeout] [recent [window]]\n"
@@ -894,8 +897,7 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 		{
 			/* Unknown/ambiguous command (already reported by DispatchCommand):
 			   an unattended script must not carry on and exit 0. */
-			impl_->io->write("FAIL: cannot run script line: %s\n", line.c_str());
-			std::exit(2);
+			ScriptError(*this, "Error: cannot run script line: %s", line.c_str());
 		}
 	}
 	impl_->inScriptLine = false;
@@ -903,11 +905,41 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 	impl_->pendingScript.clear();
 
 	// Script-mode auto-exit: if no pending waits, exit cleanly
-	if (impl_->scriptMode && impl_->state == DbgState::Stopped)
+	if (impl_->scriptMode && impl_->state == DbgState::Stopped) completeScript();
+}
+
+/* The end of an unattended script: exit 0, unless something it asked the
+   guest to do was never taken up. */
+void Debugger::completeScript()
+{
+	if (ExtFS_GuestCmdPending())
+		failUnfinishedScript("the guest never took the last launch, exittoshell or shutdown "
+							 "(follow it with a wait; is the INIT installed?)");
+	impl_->io->write("[script completed]\n");
+	std::exit(kExitOk);
+}
+
+bool Debugger::scriptUnfinished() const
+{
+	if (!impl_->scriptMode) return false;
+	const auto &ps = impl_->pendingScript;
+	for (size_t i = static_cast<size_t>(ps.nextLine); i < ps.lines.size(); ++i)
 	{
-		impl_->io->write("[script completed]\n");
-		std::exit(0);
+		const std::string &text = ps.lines[i].text;
+		const auto p = text.find_first_not_of(" \t\r");
+		if (p != std::string::npos && text[p] != '#') return true;
 	}
+	/* A wait for something still outstanding.  `wait for` is not in this
+	   list: a guest that shuts down during a final pause is no failure. */
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.scriptOwned) return true;
+	return ExtFS_GuestCmdPending();
+}
+
+void Debugger::failUnfinishedScript(const char *why)
+{
+	impl_->io->write("FAIL: script did not finish: %s\n", why);
+	std::exit(kExitScriptFailed);
 }
 
 bool Debugger::tryResumeScript(const Breakpoint *firedBp)
@@ -1003,11 +1035,7 @@ void Debugger::commandLoop()
 
 	/* Script-mode auto-exit: if the script is exhausted and we've
 	   returned to the command loop, exit cleanly. */
-	if (impl_->scriptMode && impl_->pendingScript.exhausted())
-	{
-		impl_->io->write("[script completed]\n");
-		std::exit(0);
-	}
+	if (impl_->scriptMode && impl_->pendingScript.exhausted()) completeScript();
 
 	/* For socket mode: ensure a client is connected */
 	if (out.isSocket() && !impl_->clientConnected)
@@ -1043,7 +1071,8 @@ void Debugger::commandLoop()
 				continue;
 			}
 			out.write("\n");
-			std::exit(0);
+			if (scriptUnfinished()) failUnfinishedScript("end of input at the debugger prompt");
+			std::exit(kExitOk);
 		}
 
 		/* Strip trailing newline */

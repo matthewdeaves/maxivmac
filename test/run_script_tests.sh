@@ -7,6 +7,7 @@
 #   MAXIVMAC_TEST_ROM   Mac Plus ROM   (default: data/roms/MacPlus.ROM)
 #   MAXIVMAC_TEST_ROM_SE  Mac SE ROM  (default: data/roms/MacSE.ROM; the SE test
 #                       is skipped without it)
+#   MAXIVMAC_TEST_ROM_II  Mac II ROM  (default: data/roms/MacII.ROM)
 #   MAXIVMAC_TEST_DISK  bootable System 6 HFS image
 #                       (default: extras/disks/608.hfs, the verify.sh disk)
 #   MAXIVMAC_OUT_DIR    scratch dir for screenshots (default: a temp dir)
@@ -89,8 +90,8 @@ expect() {
 }
 
 # ── Needs only a ROM ───────────────────────────────────
-expect "default-timeout 100ms is 0.100 s"  units_timeout.dbg     1 "expired after 0.100 s emulated"
-expect "wait ... 50ms is 0.050 s"          explicit_timeout.dbg  1 "expired after 0.050 s emulated"
+expect "default-timeout 100ms is 0.100 s"  units_timeout.dbg     4 "expired after 0.100 s emulated"
+expect "wait ... 50ms is 0.050 s"          explicit_timeout.dbg  4 "expired after 0.050 s emulated"
 expect "unknown command exits 2"           bad_command.dbg       2 "FAIL"
 expect "bad timeout exits 2"               bad_wait_arg.dbg      2 "cannot parse timeout"
 expect "overflowing timeout exits 2"      huge_timeout.dbg      2 "cannot parse timeout"
@@ -107,9 +108,64 @@ if [ "$RC" -eq 2 ]; then pass "missing script exits 2"; else fail "missing scrip
 OUT="$("$EMU" --headless --silent --rom="$ROM" 2>&1)"; RC=$?
 if [ "$RC" -eq 2 ] && echo "$OUT" | grep -q -- "--model"; then pass "headless without --model exits 2 with a message"; else fail "headless without --model exits 2 with a message" "exit $RC"; fi
 
+# A line that does not get what it asked for ends the run, naming the file,
+# line and command.  $1 = wanted status, the rest is the line.
+refused() {
+    want="$1"; shift
+    printf '# line 1\n%s\nexit 0\n' "$*" > "$WORK/refused.dbg"
+    expect "refused with $want: $*" "$WORK/refused.dbg" "$want" "at $WORK/refused.dbg:2: "
+}
+
+refused 2 'set showtext maybe'
+refused 2 'set no-such-setting 1'
+refused 2 'set default-timeout soon'
+refused 2 'show no-such-setting'
+refused 2 'launch'
+refused 2 'break'
+refused 2 'break NoSuchSymbol'
+refused 2 'tbreak NoSuchSymbol'
+refused 2 'watch NoSuchSymbol'
+refused 2 'until NoSuchSymbol'
+refused 2 'break screen "no-such.png"'
+refused 2 'source no-such-file.dbg'
+refused 2 'source'
+refused 2 'print nosuchthing'
+refused 2 'trace traps NoSuchTrap'
+refused 2 'info nosuchthing'
+refused 2 'exit soon'
+refused 2 'wait ?'
+refused 2 'frobnicate now'
+refused 2 'type "snow ☃"'
+refused 1 'delete 99'
+refused 2 'drive mount /no/such/directory'
+refused 1 'drive mount "/no/such/directory"'
+refused 1 'log file "/no/such/directory/x.log"'
+refused 1 'screenshot "/no/such/directory/x.png"'
+
+printf 'launch "a:b"\nexittoshell\n' > "$WORK/guestcmd.dbg"
+expect "a second guest command before the first is taken fails" "$WORK/guestcmd.dbg" 1 "guest has not yet taken"
+printf 'shutdown\n' > "$WORK/guestcmd.dbg"
+expect "a guest command nobody took fails"  "$WORK/guestcmd.dbg" 1 "script did not finish"
+
+# Typed at the prompt, the same mistake only prints: the session goes on.
+printf 'exit 7\n' > "$WORK/typed.in"
+printf 'set showtext maybe\nbreak NoSuchSymbol\n' | cat - "$WORK/typed.in" > "$WORK/typed2.in"
+OUT="$(cd "$WORK" && "$EMU" --headless --silent --debugger --model=MacPlus --rom="$ROM" < "$WORK/typed2.in" 2>&1)"; RC=$?
+if [ "$RC" -eq 7 ] && echo "$OUT" | grep -q "Cannot resolve"; then pass "the prompt forgives what a script may not"; else fail "the prompt forgives what a script may not" "exit $RC"; fi
+
 # ── Needs a bootable disk ──────────────────────────────
 expect "boot to Finder"                    boot_wait.dbg         0 "text match" disk
-expect "timeout exits non-zero"            must_timeout.dbg      1 "TIMEOUT" disk
+expect "a timed out wait exits 4"          must_timeout.dbg      4 "TIMEOUT" disk
+
+# A Mac II can switch itself off (a Plus or SE only says it is safe to)
+ROM_II="${MAXIVMAC_TEST_ROM_II:-$DIR/data/roms/MacII.ROM}"
+if [ -f "$ROM_II" ]; then
+    RUN_MODEL=MacII RUN_ROM="$ROM_II"
+    expect "a Mac that switches off before the script ends fails" shutdown_unfinished.dbg 1 "did not finish" disk
+    RUN_MODEL=MacPlus RUN_ROM="$ROM"
+else
+    skip "a Mac that switches off before the script ends fails" "Mac II ROM not found"
+fi
 
 expect "open File menu" menu_open.dbg 0 "script completed" disk
 if [ -f "$MAXIVMAC_OUT_DIR/menu_open.png" ] && [ -f "$MAXIVMAC_OUT_DIR/menu_desktop.png" ]; then
@@ -172,14 +228,14 @@ else
     skip "--disk-snapshot leaves the image unchanged" "disk $DISK not found"
 fi
 expect "wait text recent sees text drawn before it" text_recent.dbg 0 "Text already drawn" disk
-expect "plain wait text does not see older text"    text_not_recent.dbg 1 "TIMEOUT" disk
-expect "clear text empties the recent buffer"       text_cleared.dbg    1 "TIMEOUT" disk
-expect "recent honours its window"                  text_too_old.dbg    1 "TIMEOUT" disk
+expect "plain wait text does not see older text"    text_not_recent.dbg 4 "TIMEOUT" disk
+expect "clear text empties the recent buffer"       text_cleared.dbg    4 "TIMEOUT" disk
+expect "recent honours its window"                  text_too_old.dbg    4 "TIMEOUT" disk
 
 expect "expect and log succeed"                     expect_ok.dbg       0 "] Finder is up" disk
 expect "failed expect reports the line and exit 1"  expect_fail.dbg     1 "expect_fail.dbg:5: expect text" disk
 expect "failed expect lists the recent text"        expect_fail.dbg     1 "recent text (newest last" disk
-expect "failed wait reports its line too"           must_timeout.dbg    1 "must_timeout.dbg:3: wait text" disk
+expect "failed wait reports its line too"           must_timeout.dbg    4 "must_timeout.dbg:3: wait text" disk
 expect "fail reports its line and the recent text"  fail_context.dbg    1 "fail_context.dbg:3: fail" disk
 
 expect "if text takes the then branch"             if_text.dbg         0 "menu bar was drawn" disk

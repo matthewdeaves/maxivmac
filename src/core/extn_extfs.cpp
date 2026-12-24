@@ -57,10 +57,17 @@ static constexpr uint16_t kExtFSGuestCmd = 0x220;
 static uint16_t s_pendingGuestCmd = 0;
 static std::string s_guestCmdPath; // MacRoman pascal-string content
 
-void ExtFS_QueueGuestCmd(uint16_t cmd, std::string_view path)
+bool ExtFS_QueueGuestCmd(uint16_t cmd, std::string_view path)
 {
+	const bool wasIdle = s_pendingGuestCmd == 0;
 	s_pendingGuestCmd = cmd;
 	s_guestCmdPath = path;
+	return wasIdle;
+}
+
+bool ExtFS_GuestCmdPending()
+{
+	return s_pendingGuestCmd != 0;
 }
 
 /* ── DriveManager instance ─────────────────────────── */

@@ -1,4 +1,5 @@
 // Script commands — wait, fail for automated scripting.
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -11,6 +12,7 @@
 #include "debugger/script_paths.h"
 #include "debugger/text_history.h"
 
+#include "core/exit_status.h"
 #include "core/machine.h"
 #include "core/ict_scheduler.h"
 #include "core/rig.h"
@@ -22,6 +24,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cstdarg>
 #include <cstdlib>
 
 uint64_t ScriptUnitsPerSecond()
@@ -76,33 +79,42 @@ static void PrintFailureContext(Debugger &dbg, const std::string &origin)
 	dbg.io().write("%s", s.c_str());
 }
 
-/* Report a bad script command.  In unattended script mode (--dbg-script
-   without --debugger) a script that cannot run as written must not carry on
-   and report success, so exit with status 2. */
-static void ScriptError(Debugger &dbg, const char *usage)
+static void ReportScriptError(Debugger &dbg, int status, const char *fmt, va_list ap)
 {
-	dbg.io().write("%s\n", usage);
-	if (dbg.scriptMode())
-	{
-		dbg.io().write("FAIL: bad script command\n");
-		std::exit(2);
-	}
+	dbg.io().vwrite(fmt, ap);
+	dbg.io().write("\n");
+	if (!dbg.scriptMode()) return;
+	dbg.io().write("FAIL: %s\n  at %s\n",
+				   status == kExitBadUsage ? "bad script command" : "script command failed",
+				   CurrentOrigin(dbg).c_str());
+	std::exit(status);
+}
+
+void ScriptError(Debugger &dbg, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	ReportScriptError(dbg, kExitBadUsage, fmt, ap);
+	va_end(ap);
+}
+
+void ScriptFailure(Debugger &dbg, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	ReportScriptError(dbg, kExitScriptFailed, fmt, ap);
+	va_end(ap);
 }
 
 static void WaitUsage(Debugger &dbg)
 {
-	dbg.io().write("Usage: wait text \"pattern\" [timeout]\n");
-	dbg.io().write("       wait screen \"ref.png\" [timeout] [pct]\n");
-	dbg.io().write("       wait for <duration>\n");
-	dbg.io().write("       wait off [timeout]\n");
-	dbg.io().write("       wait <addr|symbol> [timeout]\n");
-	dbg.io().write("       wait trap <name> [timeout]\n");
-	dbg.io().write("  duration/timeout: 5s, 500ms, 1M, 100k, off, or raw units\n");
-	if (dbg.scriptMode())
-	{
-		dbg.io().write("FAIL: bad script command\n");
-		std::exit(2);
-	}
+	ScriptError(dbg, "Usage: wait text \"pattern\" [timeout]\n"
+					 "       wait screen \"ref.png\" [timeout] [pct]\n"
+					 "       wait for <duration>\n"
+					 "       wait off [timeout]\n"
+					 "       wait <addr|symbol> [timeout]\n"
+					 "       wait trap <name> [timeout]\n"
+					 "  duration/timeout: 5s, 500ms, 1M, 100k, off, or raw units");
 }
 
 /* wait and expect: `expect` only takes `text` and `screen`, and running out
@@ -198,7 +210,7 @@ static void DoWait(Debugger &dbg, const std::vector<Token> &args, bool expect)
 		bp.what = "screen \"" + args[1].text + "\"";
 		if (!bp.screenMatcher.loadReference(args[1].text))
 		{
-			ScriptError(dbg, ("Error: cannot load reference PNG '" + args[1].text + "'").c_str());
+			ScriptError(dbg, "Error: cannot load reference PNG '%s'", args[1].text.c_str());
 			return;
 		}
 		idx = 2;
@@ -243,7 +255,7 @@ static void DoWait(Debugger &dbg, const std::vector<Token> &args, bool expect)
 		uint16_t subtrapSel = 0;
 		if (!SymbolsResolve(args[1].text, addr, trapWord, subtrapSel))
 		{
-			ScriptError(dbg, ("Cannot resolve '" + args[1].text + "'").c_str());
+			ScriptError(dbg, "Cannot resolve '%s'", args[1].text.c_str());
 			return;
 		}
 		bp.kind = Debugger::Breakpoint::Kind::Trap;
@@ -267,9 +279,14 @@ static void DoWait(Debugger &dbg, const std::vector<Token> &args, bool expect)
 		{
 			if (!SymbolsResolve(args[0].text, addr, trapWord, subtrapSel))
 			{
-				ScriptError(dbg, ("Cannot resolve '" + args[0].text + "'").c_str());
+				ScriptError(dbg, "Cannot resolve '%s'", args[0].text.c_str());
 				return;
 			}
+		}
+		else
+		{
+			WaitUsage(dbg);
+			return;
 		}
 		if (trapWord != 0)
 		{
@@ -366,7 +383,7 @@ void CmdFail(Debugger &dbg, const std::vector<Token> &args)
 	// Save a failure screenshot
 	SaveScreenshot(ScriptOutputPath("fail-screenshot.png"));
 
-	std::exit(1);
+	std::exit(kExitScriptFailed);
 }
 
 void CheckScriptTimeouts()
@@ -403,8 +420,8 @@ void CheckScriptTimeouts()
 		uint32_t bpId = bp.id;
 		dbg->deleteById(bpId);
 
-		// In headless/scripting mode, exit with error
-		std::exit(1);
+		// In headless/scripting mode, exit with error (the status says which)
+		std::exit(bp.expect ? kExitScriptFailed : kExitTimeout);
 	}
 }
 
@@ -419,6 +436,15 @@ void CmdType(Debugger &dbg, const std::vector<Token> &args)
 	// Convert UTF-8 argument to MacRoman for key lookup
 	std::string macRoman = MacRomanFromUTF8(args[0].text);
 	ScaledCycleCount t = EventQ_LatestKeyTime() + 160000;
+
+	/* A character the Mac cannot type is left out, or typed as '?'; an
+	   unattended script must not carry on as if it had been typed */
+	const auto &text = args[0].text;
+	if (std::count(macRoman.begin(), macRoman.end(), '?') >
+			std::count(text.begin(), text.end(), '?') ||
+		std::any_of(macRoman.begin(), macRoman.end(), [](char c)
+					{ return CharToMacKey(static_cast<uint8_t>(c)).first == 0xFF; }))
+		ScriptError(dbg, "Error: no key types one of the characters in \"%s\"", text.c_str());
 
 	for (uint8_t ch : macRoman)
 	{
@@ -466,7 +492,7 @@ void CmdKey(Debugger &dbg, const std::vector<Token> &args)
 	KeySpec ks = ParseKeySpec(spec);
 	if (ks.keycode == 0xFF)
 	{
-		ScriptError(dbg, ("Error: cannot resolve key '" + spec + "'").c_str());
+		ScriptError(dbg, "Error: cannot resolve key '%s'", spec.c_str());
 		return;
 	}
 
@@ -491,26 +517,32 @@ void CmdClearKeys(Debugger &dbg, const std::vector<Token> &)
 
 #include "core/extn_extfs.h"
 
+static void QueueGuestCmd(Debugger &dbg, uint8_t cmd, const std::string &path = {})
+{
+	if (!ExtFS_QueueGuestCmd(cmd, path))
+		ScriptFailure(dbg, "Error: the guest has not yet taken the previous launch, exittoshell or "
+						   "shutdown (is the INIT installed?)");
+}
+
 void CmdLaunch(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (args.empty())
+	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: launch \"path\"\n");
+		ScriptError(dbg, "Usage: launch \"path\"");
 		return;
 	}
-	auto path = MacRomanFromUTF8(args[0].text);
-	ExtFS_QueueGuestCmd(1, path);
+	QueueGuestCmd(dbg, 1, MacRomanFromUTF8(args[0].text));
 	dbg.io().write("Queued launch: %s\n", args[0].text.c_str());
 }
 
-void CmdExitToShell(Debugger &, const std::vector<Token> &)
+void CmdExitToShell(Debugger &dbg, const std::vector<Token> &)
 {
-	ExtFS_QueueGuestCmd(2);
+	QueueGuestCmd(dbg, 2);
 }
 
-void CmdShutdown(Debugger &, const std::vector<Token> &)
+void CmdShutdown(Debugger &dbg, const std::vector<Token> &)
 {
-	ExtFS_QueueGuestCmd(3);
+	QueueGuestCmd(dbg, 3);
 }
 
 /* ── Mouse ─────────────────────────────────────────── */
@@ -612,7 +644,7 @@ void CmdClick(Debugger &dbg, const std::vector<Token> &args)
 		auto *btn = guest::findButton(*dlg, args[1].text);
 		if (!btn)
 		{
-			ScriptError(dbg, ("Error: no button matching \"" + args[1].text + "\"").c_str());
+			ScriptError(dbg, "Error: no button matching \"%s\"", args[1].text.c_str());
 			return;
 		}
 		auto pt = guest::itemCenter(*dlg, *btn);

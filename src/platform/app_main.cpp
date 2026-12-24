@@ -6,11 +6,13 @@
 */
 
 #include "platform/imgui_backend.h"
+#include "core/exit_status.h"
 #include "platform/headless_backend.h"
 #include "platform/emulator_shell.h"
 #include "config/mac_file.h"
 #include "core/config_loader.h"
 #include "core/main.h"
+#include "debugger/debugger.h"
 
 int main(int argc, char **argv)
 {
@@ -35,7 +37,7 @@ int main(int argc, char **argv)
 		{
 			fprintf(stderr, "Error: --headless needs --model=MODEL (e.g. --model=MacPlus) or a .mac file\n");
 			ProgramCleanup();
-			return 2;
+			return kExitBadUsage;
 		}
 		/* Headless: parse .mac file if provided, then boot directly */
 		if (!lc.macFilePath.empty())
@@ -46,7 +48,7 @@ int main(int argc, char **argv)
 			{
 				fprintf(stderr, "%s\n", err.c_str());
 				ProgramCleanup();
-				return 1;
+				return kExitStartupFailed;
 			}
 			std::string dataDir = ResolveDataDir("");
 			ValidateMacEntry(entry, dataDir);
@@ -54,7 +56,7 @@ int main(int argc, char **argv)
 			{
 				fprintf(stderr, "%s: %s\n", lc.macFilePath.c_str(), entry.validationError.c_str());
 				ProgramCleanup();
-				return 1;
+				return kExitStartupFailed;
 			}
 			LaunchConfig macLc = LaunchConfigFromMacEntry(entry, dataDir);
 			SetLaunchConfig(macLc);
@@ -63,7 +65,7 @@ int main(int argc, char **argv)
 		{
 			shell.shutdown();
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 	}
 	else if (lc.modelExplicit)
@@ -73,7 +75,7 @@ int main(int argc, char **argv)
 		{
 			shell.shutdown();
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 		imguiBackend.setUIState(UIState::Windowed);
 	}
@@ -86,7 +88,7 @@ int main(int argc, char **argv)
 		{
 			fprintf(stderr, "%s\n", err.c_str());
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 		std::string dataDir = ResolveDataDir("");
 		ValidateMacEntry(entry, dataDir);
@@ -94,7 +96,7 @@ int main(int argc, char **argv)
 		{
 			fprintf(stderr, "%s: %s\n", lc.macFilePath.c_str(), entry.validationError.c_str());
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 		LaunchConfig macLc = LaunchConfigFromMacEntry(entry, dataDir);
 		SetLaunchConfig(macLc);
@@ -102,7 +104,7 @@ int main(int argc, char **argv)
 		{
 			shell.shutdown();
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 		imguiBackend.setUIState(UIState::Windowed);
 	}
@@ -113,7 +115,7 @@ int main(int argc, char **argv)
 		{
 			shell.shutdown();
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 
 		std::string dataDir = ResolveDataDir("");
@@ -122,7 +124,7 @@ int main(int argc, char **argv)
 			fprintf(stderr, "Error: data/ directory not found\n");
 			shell.shutdown();
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 
 		auto entries = ScanMacDirectory(dataDir + "/macs");
@@ -133,14 +135,23 @@ int main(int argc, char **argv)
 		{
 			shell.shutdown();
 			ProgramCleanup();
-			return 1;
+			return kExitStartupFailed;
 		}
 		imguiBackend.setUIState(UIState::Launcher);
 	}
 
 	backend.runLoop();
 
+	/* The machine stopped by itself (the guest shut down) under a script */
+	const Debugger *dbg = Debugger::instance();
+	const bool unfinished = dbg && dbg->scriptUnfinished();
+
 	shell.shutdown();
 	ProgramCleanup();
-	return 0;
+	if (unfinished)
+	{
+		fprintf(stderr, "FAIL: script did not finish: the emulated Mac stopped first\n");
+		return kExitScriptFailed;
+	}
+	return kExitOk;
 }

@@ -2,6 +2,7 @@
 	cmd_drive.cpp — Debugger command: mount/unmount/list shared drives
 */
 
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -15,15 +16,21 @@ void CmdDrive(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.empty())
 	{
-		io.write("usage: drive mount <path> | unmount <slot> | list\n");
+		ScriptError(dbg, "usage: drive mount <path> | unmount <slot> | list");
 		return;
 	}
 
 	if (args[0].text == "mount" && args.size() >= 2)
 	{
+		/* An unquoted path is split at each '/', and would mount the wrong one */
+		if (args.size() > 2 && !args[2].isEnd())
+		{
+			ScriptError(dbg, "usage: drive mount \"<path>\" (quote the path)");
+			return;
+		}
 		int slot = ExtFSMountDrive(args[1].text);
 		if (slot < 0)
-			io.write("mount failed: path invalid or no free slot\n");
+			ScriptFailure(dbg, "mount failed: path invalid or no free slot: %s", args[1].text.c_str());
 		else
 			io.write("mounted slot %d\n", slot);
 	}
@@ -31,7 +38,7 @@ void CmdDrive(Debugger &dbg, const std::vector<Token> &args)
 	{
 		int slot = std::atoi(args[1].text.c_str());
 		if (!ExtFSUnmountDrive(slot))
-			io.write("slot %d is not mounted\n", slot);
+			ScriptFailure(dbg, "slot %d is not mounted", slot);
 		else
 			io.write("unmounted slot %d\n", slot);
 	}
@@ -43,6 +50,6 @@ void CmdDrive(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else
 	{
-		io.write("usage: drive mount <path> | unmount <slot> | list\n");
+		ScriptError(dbg, "usage: drive mount <path> | unmount <slot> | list");
 	}
 }

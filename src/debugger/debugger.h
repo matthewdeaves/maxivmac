@@ -171,6 +171,10 @@ public:
 	void setScriptMode(bool on);
 	bool scriptMode() const;
 
+	// Unattended script mode with lines left to run, or a wait outstanding
+	bool scriptUnfinished() const;
+	[[noreturn]] void failUnfinishedScript(const char *why);
+
 	// Pending script state (for info script display)
 	bool hasPendingScript() const;
 	int pendingScriptLinesRemaining() const;
@@ -180,6 +184,7 @@ public:
 	int commandTableSize() const;
 
 private:
+	[[noreturn]] void completeScript();
 	Debugger();
 	void commandLoop();
 	struct Impl;

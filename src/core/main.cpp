@@ -24,6 +24,7 @@
 
 
 #include "core/main.h"
+#include "core/exit_status.h"
 #include "core/diag.h"
 #include "core/config_loader.h"
 #include "core/rig.h"
@@ -558,7 +559,7 @@ static void ApplyDiagFlags(const std::string &flags)
 		else
 		{
 			fprintf(stderr, "Error: unknown diag subsystem '%s'\n", name.c_str());
-			std::exit(1);
+			std::exit(kExitBadUsage);
 		}
 		pos = comma + 1;
 	}
@@ -586,7 +587,7 @@ void ProgramEarlyInit(int argc, char *argv[])
 	if (s_launchConfig.modelExplicit && !s_launchConfig.macFilePath.empty())
 	{
 		fprintf(stderr, "Error: --model and a .mac file cannot be used together\n");
-		std::exit(1);
+		std::exit(kExitBadUsage);
 	}
 
 	if (s_launchConfig.help)
@@ -614,13 +615,13 @@ void ProgramEarlyInit(int argc, char *argv[])
 		auto path = s_launchConfig.debugServerPath;
 		if (path == "auto") path = "/tmp/maxivmac-dbg-" + std::to_string(getpid()) + ".sock";
 		int listenFd = CreateListenSocket(path);
-		if (listenFd < 0) std::exit(1);
+		if (listenFd < 0) std::exit(kExitStartupFailed);
 		std::fprintf(stderr, "debugserver: listening on %s\n", path.c_str());
 		Debugger::create(CreateSocketIO(listenFd).release());
 		g_debuggerActive = true;
 #else
 		std::fprintf(stderr, "Debug server is not supported on Windows.\n");
-		std::exit(1);
+		std::exit(kExitStartupFailed);
 #endif
 	}
 
@@ -636,7 +637,7 @@ void ProgramEarlyInit(int argc, char *argv[])
 		if (!StateRecorder::readHeader(s_launchConfig.verifyPath, goldenHdr))
 		{
 			std::fprintf(stderr, "Cannot read golden file header, aborting.\n");
-			std::exit(1);
+			std::exit(kExitStartupFailed);
 		}
 		haveGoldenHdr = true;
 		s_launchConfig.model = static_cast<MacModel>(goldenHdr.modelId);
@@ -715,7 +716,7 @@ void ProgramEarlyInit(int argc, char *argv[])
 			if (!g_recorder.init(rc))
 			{
 				std::fprintf(stderr, "StateRecorder init failed, aborting.\n");
-				std::exit(1);
+				std::exit(kExitStartupFailed);
 			}
 		}
 	}
@@ -756,7 +757,7 @@ bool ProgramMain()
 		{
 			/* Unattended run: a missing script must not look like success. */
 			std::fprintf(stderr, "FAIL: cannot read script '%s'\n", bad.c_str());
-			std::exit(2);
+			std::exit(kExitBadUsage);
 		}
 	}
 

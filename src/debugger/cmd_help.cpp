@@ -2,6 +2,7 @@
 	cmd_help.cpp — Help and quit commands
 */
 
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -24,6 +25,7 @@ void CmdHelp(Debugger &dbg, const std::vector<Token> &args)
 						   entry->helpFull.data());
 			return;
 		}
+		ScriptError(dbg, "No help for '%s'", args[0].text.c_str());
 		return;
 	}
 
@@ -78,6 +80,11 @@ void CmdExit(Debugger &dbg, const std::vector<Token> &args)
 	int code = 0;
 	if (!args.empty() && args[0].isNumber())
 		code = static_cast<int>(args[0].numValue);
+	else if (!args.empty() && !args[0].isEnd())
+	{
+		ScriptError(dbg, "Usage: exit [status]");
+		return;
+	}
 	dbg.io().write("Exiting with code %d\n", code);
 	std::exit(code);
 }
