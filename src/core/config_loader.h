@@ -10,13 +10,16 @@
 #include "core/machine_config.h"
 #include "core/emulator_config.h"
 #include <array>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct LaunchConfig
 {
 	MacModel model = MacModel::II;
 	bool modelExplicit = false; // true only if --model was passed
+	std::string unknownModel;	// a model name nothing matches
 	std::string romPath;
 	std::vector<std::string> diskPaths;
 	uint32_t ramMB = 0;	  // 0 = use model default
@@ -86,6 +89,29 @@ struct LaunchConfig
 		return !explicitDebugger && debugServerPath.empty() && (headless || !dbgScripts.empty());
 	}
 };
+
+// How an option takes its value.
+enum class OptionKind
+{
+	Flag,		  // no value
+	Once,		  // one value, given once
+	Repeated,	  // one value each time: a list
+	OptionalValue // alone, or "--name=value"; once
+};
+
+// A row of the option table (config_loader.cpp).
+struct LaunchOption
+{
+	const char *name;	// "--model"
+	const char *macKey; // the key in a .mac file, or nullptr
+	OptionKind kind;
+	bool (*set)(LaunchConfig &lc, const std::string &value, std::string &err);
+	const char *shown; // how --help writes it, or nullptr if not listed
+	const char *help;
+};
+
+std::span<const LaunchOption> LaunchOptions();
+const LaunchOption *FindLaunchOption(std::string_view name); // nullptr if none
 
 // Parse command-line arguments into a LaunchConfig.
 LaunchConfig ParseCommandLine(int argc, char *argv[]);

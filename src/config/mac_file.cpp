@@ -5,7 +5,6 @@
 */
 
 #include "config/mac_file.h"
-#include "core/option_parse.h"
 #include "core/config_loader.h"
 #include "core/model_defs.h"
 #include "core/md5.h"
@@ -71,9 +70,8 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 	std::istringstream stream(contentStr);
 	std::string line;
 	int lineNum = 0;
-	bool hasName = false;
-	bool hasModel = false;
 	std::set<std::string> keys;
+	LaunchConfig launch;
 
 	while (std::getline(stream, line))
 	{
@@ -94,131 +92,84 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 			return false;
 		}
 
+		const std::string at = std::string(path) + ":" + std::to_string(lineNum) + ": ";
 		auto key = trim(trimmed.substr(0, eqPos));
 		auto val = trim(trimmed.substr(eqPos + 1));
 
 		/* A key without a value, or given a second time, would be dropped
-		   without a word (disk, shared and net-redir are lists) */
-		const bool isList = key == "disk" || key == "shared" || key == "net-redir";
+		   without a word.  disk is a list, as are the options that repeat. */
+		const LaunchOption *opt = nullptr;
+		for (const auto &o : LaunchOptions())
+			if (o.macKey && key == o.macKey) opt = &o;
+		const bool isList = key == "disk" || (opt && opt->kind == OptionKind::Repeated);
 		const bool doubled = !isList && !keys.insert(std::string(key)).second;
 		if (doubled || (val.empty() && key != "description"))
 		{
-			errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " +
-					   std::string(key) + (doubled ? " is given twice" : " has no value");
+			errorOut = at + std::string(key) + (doubled ? " is given twice" : " has no value");
 			return false;
 		}
 
-		if (key == "name")
+		/* The launch settings are the command line's options, read by the same
+		   code; the rest describe the entry itself. */
+		if (opt)
 		{
+			if (!opt->set(launch, std::string(val), errorOut))
+			{
+				errorOut = at + errorOut;
+				return false;
+			}
+			if (!launch.unknownModel.empty())
+			{
+				errorOut = at + "unknown model '" + launch.unknownModel + "'";
+				return false;
+			}
+		}
+		else if (key == "name")
 			out.name = std::string(val);
-			hasName = true;
-		}
 		else if (key == "description")
-		{
 			out.description = std::string(val);
-		}
+		else if (key == "page")
+			out.page = std::string(val);
+		else if (key == "icon")
+			out.iconPath = std::string(val);
+		else if (key == "disk")
+			out.disks.emplace_back(val);
 		else if (key == "active")
 		{
 			if (!parseBoolSpec(val, out.active, errorOut))
 			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
-				return false;
-			}
-		}
-		else if (key == "page")
-		{
-			out.page = std::string(val);
-			if (out.page.empty())
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) +
-						   ": page must not be empty";
-				return false;
-			}
-		}
-		else if (key == "model")
-		{
-			if (!ParseModelName(std::string(val), out.model))
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": unknown model '" +
-						   std::string(val) + "'";
-				return false;
-			}
-			hasModel = true;
-		}
-		else if (key == "disk")
-		{
-			out.disks.push_back(std::string(val));
-		}
-		else if (key == "shared")
-		{
-			out.sharedDirs.push_back(std::string(val));
-		}
-		else if (key == "serial-a")
-		{
-			out.serialA = std::string(val);
-		}
-		else if (key.size() == 5 && key.substr(0, 4) == "scsi" && key[4] >= '0' && key[4] <= '6')
-		{
-			out.scsiTargets[key[4] - '0'] = std::string(val);
-		}
-		else if (key == "eth")
-		{
-			out.eth = std::string(val);
-		}
-		else if (key == "eth-mac")
-		{
-			out.ethMac = std::string(val);
-		}
-		else if (key == "eth-latency")
-		{
-			out.ethLatency = std::string(val);
-		}
-		else if (key == "net-redir")
-		{
-			out.netRedirs.push_back(std::string(val));
-		}
-		else if (key == "ram")
-		{
-			if (!ParseRamMB(val, false, out.ramOverrideMB, errorOut))
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
-				return false;
-			}
-		}
-		else if (key == "screen")
-		{
-			if (!ParseScreen(val, out.screenW, out.screenH, out.screenDepth, errorOut))
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
-				return false;
-			}
-		}
-		else if (key == "icon")
-		{
-			out.iconPath = std::string(val);
-		}
-		else if (key == "speed")
-		{
-			if (!ParseSpeed(val, out.speed, errorOut))
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
+				errorOut = at + errorOut;
 				return false;
 			}
 		}
 		else
 		{
-			errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": unknown key '" +
-					   std::string(key) + "'";
+			errorOut = at + "unknown key '" + std::string(key) + "'";
 			return false;
 		}
 	}
 
-	if (!hasName)
+	out.model = launch.model;
+	out.sharedDirs = launch.sharedDirs;
+	out.serialA = launch.serialA;
+	out.scsiTargets = launch.scsiTargets;
+	out.eth = launch.eth;
+	out.ethMac = launch.ethMac;
+	out.ethLatency = launch.ethLatency;
+	out.netRedirs = launch.netRedirs;
+	out.ramOverrideMB = launch.ramMB;
+	out.screenW = launch.screenW;
+	out.screenH = launch.screenH;
+	// a .mac entry without a depth has always meant 1 bpp
+	if (launch.screenDepth != LaunchConfig::kScreenDepthDefault) out.screenDepth = launch.screenDepth;
+	out.speed = launch.speed;
+
+	if (out.name.empty())
 	{
 		errorOut = std::string(path) + ": missing required field 'name'";
 		return false;
 	}
-	if (!hasModel)
+	if (!launch.modelExplicit)
 	{
 		errorOut = std::string(path) + ": missing required field 'model'";
 		return false;

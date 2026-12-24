@@ -181,9 +181,13 @@ bool checkEthSpec(const EthSpec &spec, std::string &err)
 	}
 	for (const auto &[key, value] : spec.options)
 	{
-		// hostfwd on a hub is warned about by the hub backend itself.
-		if ((spec.kind == "slirp" && key == "hostfwd") || (spec.kind == "hub" && (key == "key" || key == "hostfwd")))
+		if ((spec.kind == "slirp" && key == "hostfwd") || (spec.kind == "hub" && key == "key"))
 			continue;
+		if (spec.kind == "hub" && key == "hostfwd")
+		{
+			err = "--eth=hub takes no hostfwd: host forwards need slirp";
+			return false;
+		}
 		err = "unknown --eth=" + spec.kind + " option '" + key + "'" +
 			  (spec.kind == "hub" ? " (known: key)" : spec.kind == "slirp" ? " (known: hostfwd)" : " (none takes none)");
 		return false;
@@ -215,7 +219,7 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 		comma = s.find(',');
 		const std::string_view opt = s.substr(0, comma);
 		const size_t eq = opt.find('=');
-		if (opt.empty() || eq == std::string_view::npos || eq == 0)
+		if (opt.empty() || eq == std::string_view::npos || eq == 0 || eq + 1 == opt.size())
 		{
 			err = "bad --eth option '" + std::string(opt) + "' (expected key=value)";
 			return false;
@@ -231,6 +235,13 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 			}
 			r.hostfwds.push_back(f);
 		}
+		// only hostfwd may repeat: a second value of anything else would be dropped
+		for (const auto &seen : r.options)
+			if (seen.first == key && key != "hostfwd")
+			{
+				err = "--eth option '" + key + "' is given twice";
+				return false;
+			}
 		r.options.emplace_back(key, val);
 	}
 	out = std::move(r);

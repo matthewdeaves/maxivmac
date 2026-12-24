@@ -106,7 +106,8 @@ std::unique_ptr<EthernetBackend> CreateEthBackend(const std::string &spec,
 	std::string err;
 	if (!parseEthSpec(s, es, err) || !checkEthSpec(es, err)) return noNetwork(err);
 	auto it = registry().find(es.kind);
-	if (it == registry().end()) return noNetwork("--eth=" + es.kind + " is not in this build");
+	if (it == registry().end()) return noNetwork("--eth=" + es.kind + " is not in this build" +
+						 (es.kind == "slirp" ? " (it needs libslirp >= 4.9 when built)" : ""));
 	std::vector<HostFwdSpec> extra;
 	for (const auto &r : redirs)
 	{

@@ -272,7 +272,7 @@ be given with one.
 | `--model=MODEL` | `MacPlus` `MacSE` `MacII` `MacIIx` `Classic` `PB100` `Mac128K` `Mac512Ke` … (default: `MacII`) |
 | `--rom=PATH` | ROM file (auto-detected from model name if omitted) |
 | `--romdir=DIR` | Additional directory to search for ROMs |
-| `--ram=SIZE` | `1M` `2M` `4M` `8M`, any whole number of megabytes up to `128M` (default: model-specific) |
+| `--ram=SIZE` | one the model boots with: `1M` `2M` `4M` (compact Macs and PB100), `2M` `8M` `32M` `128M` (Mac II, IIx); the 128K and Twiggy models are fixed (default: the model's own) |
 | `--screen=WxHxD` | e.g. `512x342x1`, `640x480x8` |
 | `--speed=N` | `0`=1× `1`=2× `2`=4× `3`=8× `4`=16× `5`=32× |
 | `--fullscreen` | Start in fullscreen mode |

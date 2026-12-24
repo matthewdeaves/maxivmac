@@ -109,6 +109,31 @@ inline bool ParseScreen(std::string_view s, uint16_t &w, uint16_t &h, uint8_t &d
 	return true;
 }
 
+// The part of --serial-a=file:... after "file:": "tx=PATH[,rx=PATH]", each once.
+inline bool ParseSerialFileSpec(std::string_view s, std::string &tx, std::string &rx,
+								std::string &err)
+{
+	const std::string bad = "bad serial mode 'file:" + std::string(s) +
+							"' (file:tx=PATH[,rx=PATH], each once)";
+	tx.clear();
+	rx.clear();
+	for (bool more = true; more;)
+	{
+		const size_t comma = s.find(',');
+		const std::string_view part = s.substr(0, comma);
+		std::string *to = part.starts_with("tx=") ? &tx : part.starts_with("rx=") ? &rx : nullptr;
+		if (!to || !to->empty() || part.size() == 3)
+		{
+			err = bad;
+			return false;
+		}
+		*to = part.substr(3);
+		more = comma != std::string_view::npos;
+		if (more) s.remove_prefix(comma + 1);
+	}
+	return true;
+}
+
 struct ScsiSpec
 {
 	std::string type; // "", "none" or "daynaport"

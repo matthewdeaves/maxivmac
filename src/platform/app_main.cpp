@@ -5,6 +5,7 @@
 	flag (or --verify, which implies headless).
 */
 
+#include <filesystem>
 #include "platform/imgui_backend.h"
 #include "core/exit_status.h"
 #include "platform/headless_backend.h"
@@ -46,9 +47,10 @@ int main(int argc, char **argv)
 			std::string err;
 			if (!ParseMacFile(lc.macFilePath, entry, err))
 			{
-				fprintf(stderr, "%s\n", err.c_str());
+				fprintf(stderr, "Error: %s\n", err.c_str());
 				ProgramCleanup();
-				return kExitStartupFailed;
+				// a file that is there but cannot be read is a mistake in it
+				return std::filesystem::exists(lc.macFilePath) ? kExitBadUsage : kExitStartupFailed;
 			}
 			std::string dataDir = ResolveDataDir("");
 			ValidateMacEntry(entry, dataDir);
@@ -86,9 +88,9 @@ int main(int argc, char **argv)
 		std::string err;
 		if (!ParseMacFile(lc.macFilePath, entry, err))
 		{
-			fprintf(stderr, "%s\n", err.c_str());
+			fprintf(stderr, "Error: %s\n", err.c_str());
 			ProgramCleanup();
-			return kExitStartupFailed;
+			return std::filesystem::exists(lc.macFilePath) ? kExitBadUsage : kExitStartupFailed;
 		}
 		std::string dataDir = ResolveDataDir("");
 		ValidateMacEntry(entry, dataDir);

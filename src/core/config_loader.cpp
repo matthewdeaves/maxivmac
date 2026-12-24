@@ -14,6 +14,7 @@
 #include "config/mac_file.h"
 #include "devices/eth_spec.h"
 #include "core/option_parse.h"
+#include "core/ram_sizes.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -21,6 +22,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
+#include <span>
+#include <tuple>
+#include <string_view>
 
 static std::string toLower(const std::string &s)
 {
@@ -80,78 +84,284 @@ bool ParseModelName(const std::string &name, MacModel &out)
 	return false;
 }
 
+/*
+	The one table of launch options: the command line, a .mac file, --help and
+	test/run_script_tests.sh all go by it, so an option is added here only.
+*/
+namespace
+{
+template <std::string LaunchConfig::*Field>
+bool SetText(LaunchConfig &lc, const std::string &v, std::string &)
+{
+	lc.*Field = v;
+	return true;
+}
+
+template <std::string LaunchConfig::*Field> // implies --headless
+bool SetGoldenPath(LaunchConfig &lc, const std::string &v, std::string &)
+{
+	lc.*Field = v;
+	lc.headless = true;
+	return true;
+}
+
+template <std::vector<std::string> LaunchConfig::*Field>
+bool AddText(LaunchConfig &lc, const std::string &v, std::string &)
+{
+	(lc.*Field).push_back(v);
+	return true;
+}
+
+template <bool LaunchConfig::*Field> bool SetFlag(LaunchConfig &lc, const std::string &, std::string &)
+{
+	lc.*Field = true;
+	return true;
+}
+
+template <typename T, T LaunchConfig::*Field, uint64_t Lo, uint64_t Hi>
+bool SetNumber(LaunchConfig &lc, const std::string &v, std::string &err)
+{
+	uint64_t n = 0;
+	if (!ParseWholeNumber(v, Lo, Hi, n))
+	{
+		err = "need a number from " + std::to_string(Lo) + " to " + std::to_string(Hi) + ", not '" +
+			  v + "'";
+		return false;
+	}
+	lc.*Field = static_cast<T>(n);
+	return true;
+}
+
+template <int Id> bool SetScsi(LaunchConfig &lc, const std::string &v, std::string &)
+{
+	static_assert(Id >= 0 && Id < std::tuple_size_v<decltype(lc.scsiTargets)>);
+	lc.scsiTargets[Id] = v;
+	return true;
+}
+
+bool SetModel(LaunchConfig &lc, const std::string &v, std::string &)
+{
+	if (ParseModelName(v, lc.model))
+		lc.modelExplicit = true;
+	else
+		lc.unknownModel = v; // fatal in a .mac file, and when unattended
+	return true;
+}
+
+bool SetRam(LaunchConfig &lc, const std::string &v, std::string &err)
+{
+	return ParseRamMB(v, true, lc.ramMB, err);
+}
+
+bool SetSpeed(LaunchConfig &lc, const std::string &v, std::string &err)
+{
+	return ParseSpeed(v, lc.speed, err);
+}
+
+bool SetScreen(LaunchConfig &lc, const std::string &v, std::string &err)
+{
+	return ParseScreen(v, lc.screenW, lc.screenH, lc.screenDepth, err);
+}
+
+bool SetDebugger(LaunchConfig &lc, const std::string &, std::string &)
+{
+	lc.debugger = lc.explicitDebugger = true;
+	return true;
+}
+
+bool SetDebugServer(LaunchConfig &lc, const std::string &v, std::string &)
+{
+	lc.debugServerPath = v.empty() ? "auto" : v;
+	return true;
+}
+
+bool SetSlipRedir(LaunchConfig &lc, const std::string &v, std::string &) // former --net-redir
+{
+	lc.netRedirs.push_back(legacyRedirAllInterfaces(v)); // upstream: all interfaces
+	return true;
+}
+
+using enum OptionKind;
+// clang-format off
+constexpr LaunchOption kLaunchOptions[] = {
+	{"--model", "model", Once, SetModel, "--model=MODEL",
+	 "Mac model (= ROM base name): MacPlus, MacSE, MacII, MacIIx,\n"
+	 "Classic, PB100, SEFDHD, Mac128K, Mac512Ke, MacPlusKanji,\n"
+	 "Twig43, Twiggy  (default: MacII; --headless has no default and\n"
+	 "needs --model or a .mac file)"},
+	{"--rom", nullptr, Once, SetText<&LaunchConfig::romPath>, "--rom=PATH",
+	 "Path to ROM file (auto-detected from model if omitted)"},
+	{"--romdir", nullptr, Once, SetText<&LaunchConfig::romDir>, "--romdir=DIR",
+	 "Directory to search for ROM files (not with a .mac file)"},
+	{"--ram", "ram", Once, SetRam, "--ram=SIZE",
+	 "RAM size, one the model has (default: the model's own):"},
+	{"--screen", "screen", Once, SetScreen, "--screen=WxHxD",
+	 "Screen size: 512x342x1, 640x480x8, etc."},
+	{"--speed", "speed", Once, SetSpeed, "--speed=N",
+	 "Emulation speed: 0 (1x), 1 (2x), 2 (4x), 3 (8x), 4 (16x), 5 (32x),\n"
+	 "or max / 255 (unthrottled)"},
+	{"--scale", nullptr, Once, SetNumber<int, &LaunchConfig::scale, 1, 16>, "--scale=N",
+	 "Window scale factor (default: 2)"},
+	{"--fullscreen", nullptr, Flag, SetFlag<&LaunchConfig::fullscreen>, "--fullscreen",
+	 "Start in fullscreen mode"},
+	{"--headless", nullptr, Flag, SetFlag<&LaunchConfig::headless>, "--headless",
+	 "Run without GUI (for testing/automation)"},
+	{"--silent", nullptr, Flag, SetFlag<&LaunchConfig::silent>, "--silent", "Disable audio output"},
+	{"--trace-traps", nullptr, Flag, SetFlag<&LaunchConfig::traceTraps>, "--trace-traps",
+	 "Enable hierarchical A-line trap tracing to stderr"},
+	{"--report-odd-access", nullptr, Flag, SetFlag<&LaunchConfig::reportOddAccess>,
+	 "--report-odd-access", "Report word and long accesses at odd addresses (68000 models)"},
+	{"--diag", nullptr, Once, SetText<&LaunchConfig::diagSubsystems>, "--diag=LIST",
+	 "Enable diagnostic traces, comma-separated:"},
+	{"--debugger", nullptr, Flag, SetDebugger, "--debugger",
+	 "Start with debugger prompt (paused at first instruction)"},
+	{"--dbg-script", nullptr, Repeated, AddText<&LaunchConfig::dbgScripts>, "--dbg-script=FILE",
+	 "Execute .dbg script at debugger startup (repeatable)"},
+	{"--debugserver", nullptr, OptionalValue, SetDebugServer, "--debugserver[=PATH]",
+	 "Start debug server on Unix socket"},
+	{"--title", nullptr, Once, SetText<&LaunchConfig::title>, "--title=TEXT", "Window title"},
+	{"--record", nullptr, Once, SetGoldenPath<&LaunchConfig::recordPath>, "--record=PATH",
+	 "Record golden file for non-regression testing"},
+	{"--verify", nullptr, Once, SetGoldenPath<&LaunchConfig::verifyPath>, "--verify=PATH",
+	 "Verify against golden file (exit 0=pass, 1=fail)"},
+	{"--trace", nullptr, Once, SetText<&LaunchConfig::tracePath>, "--trace=PATH",
+	 "Write CPU+IO text trace to file"},
+	{"--trace-cpu", nullptr, Once, SetText<&LaunchConfig::traceCpuPath>, "--trace-cpu=PATH",
+	 "Write CPU-only text trace to file"},
+	{"--snapshot-interval", nullptr, Once,
+	 SetNumber<uint32_t, &LaunchConfig::snapshotInterval, 1, UINT32_MAX>, "--snapshot-interval=N",
+	 "Instructions between snapshots (default: 100000)"},
+	{"--max-instructions", nullptr, Once,
+	 SetNumber<uint64_t, &LaunchConfig::maxInstructions, 1, UINT64_MAX>, "--max-instructions=N",
+	 "Instruction budget (default: 20000000)"},
+	{"--log-start", nullptr, Once, SetNumber<uint32_t, &LaunchConfig::logStart, 0, UINT32_MAX>,
+	 "--log-start=N", "First instruction to log (needs --log-count)"},
+	{"--log-count", nullptr, Once, SetNumber<uint32_t, &LaunchConfig::logCount, 1, UINT32_MAX>,
+	 "--log-count=N", "Number of instructions to log"},
+	{"--serial-a", "serial-a", Once, SetText<&LaunchConfig::serialA>, "--serial-a=MODE",
+	 "Modem port backend: loopback, file:tx=PATH[,rx=PATH], pty, slip\n"
+	 "(slip is the same slirp network: see the warning at --eth)"},
+	{"--serial-b", nullptr, Once, SetText<&LaunchConfig::serialB>, "--serial-b=MODE",
+	 "Printer port backend (same modes as --serial-a)"},
+	{"--scsi0", "scsi0", Once, SetScsi<0>, "--scsiN=TYPE",
+	 "Attach a SCSI target at ID N (0-6): daynaport[,multiframe], none\n"
+	 "(multiframe is EXPERIMENTAL: not verified against real software)\n"
+	 "(compact Macs only; refused on the Mac II family)"},
+	{"--scsi1", "scsi1", Once, SetScsi<1>, nullptr, nullptr},
+	{"--scsi2", "scsi2", Once, SetScsi<2>, nullptr, nullptr},
+	{"--scsi3", "scsi3", Once, SetScsi<3>, nullptr, nullptr},
+	{"--scsi4", "scsi4", Once, SetScsi<4>, nullptr, nullptr},
+	{"--scsi5", "scsi5", Once, SetScsi<5>, nullptr, nullptr},
+	{"--scsi6", "scsi6", Once, SetScsi<6>, nullptr, nullptr},
+	{"--eth", "eth", Once, SetText<&LaunchConfig::eth>, "--eth=SPEC",
+	 "Ethernet backend for a DaynaPORT: none, slirp[,hostfwd=FWD...] or\n"
+	 "hub[:HOST:PORT][,key=FILE] (join an ethhub virtual LAN over UDP; bare\n"
+	 "'hub' is 127.0.0.1:5555; key=FILE is the hub's shared secret, env\n"
+	 "MAXIVMAC_HUB_KEY_FILE).  FWD is tcp|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT\n"
+	 "(QEMU's spelling of --net-redir, e.g. tcp::2323-:23)\n"
+	 "WARNING: a slirp guest reaches services on this host's loopback, and hub\n"
+	 "traffic is not encrypted: use them with software and networks you trust.\n"
+	 "Default: slirp interactively; none (cable out) with --headless or\n"
+	 "--dbg-script, so scripted runs stay repeatable.  Give --eth=slirp for\n"
+	 "a live link there.  Forwards listen on 127.0.0.1 unless HOSTIP is given."},
+	{"--eth-mac", "eth-mac", Once, SetText<&LaunchConfig::ethMac>, "--eth-mac=MAC",
+	 "DaynaPORT MAC address (default 02:6d:78:76:6d:01; a random\n"
+	 "02:6d:78:xx:xx:xx on a hub, so emulators sharing one do not collide)"},
+	{"--eth-latency", "eth-latency", Once, SetText<&LaunchConfig::ethLatency>, "--eth-latency=D",
+	 "Minimum delay of received frames on the emulated clock\n"
+	 "(default 10ms; e.g. 500us, 1s; 0 = off)"},
+	{"--net-redir", "net-redir", Repeated, AddText<&LaunchConfig::netRedirs>, "--net-redir=SPEC",
+	 "Port forward for slirp (SLIP or --eth): tcp|udp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT\n"
+	 "Loopback only unless hostip is given (0.0.0.0 = every interface).\n"
+	 "(--slip-redir is an alias that, as upstream, listens on all interfaces)"},
+	{"--slip-redir", nullptr, Repeated, SetSlipRedir, nullptr, nullptr},
+	{"--disk-snapshot", nullptr, Flag, SetFlag<&LaunchConfig::diskSnapshot>, "--disk-snapshot",
+	 "Never write to disk images: the guest works on a temporary copy of each\n"
+	 "(discarded at exit; makes repeated runs on one image identical)"},
+	{"--shared", "shared", Repeated, AddText<&LaunchConfig::sharedDirs>, "--shared=PATH",
+	 "Mount host directory as shared drive (repeatable)"},
+	{"--help", nullptr, Flag, SetFlag<&LaunchConfig::help>, "-h, --help", "Show this help"},
+};
+// clang-format on
+
+// A name or .mac key in two rows would leave the second one dead.
+constexpr bool OptionRowsSound()
+{
+	for (const auto &o : kLaunchOptions)
+	{
+		if (!std::string_view(o.name).starts_with("--") || !o.set || !o.shown != !o.help) return false;
+		for (const auto *p = &o + 1; p != std::end(kLaunchOptions); ++p)
+		{
+			if (std::string_view(o.name) == p->name) return false;
+			if (o.macKey && p->macKey && std::string_view(o.macKey) == p->macKey) return false;
+		}
+	}
+	return true;
+}
+static_assert(OptionRowsSound(), "kLaunchOptions: a bad or repeated row");
+} // namespace
+
+std::span<const LaunchOption> LaunchOptions()
+{
+	return kLaunchOptions;
+}
+
+const LaunchOption *FindLaunchOption(std::string_view name)
+{
+	for (const auto &o : kLaunchOptions)
+		if (name == o.name) return &o;
+	return nullptr;
+}
+
+/* "1M, 2M" for one model. */
+static std::string RamSizeList(const RamSizes &sizes)
+{
+	std::string list;
+	for (uint32_t mb = 1; mb <= kMaxRamMB; mb *= 2)
+		if (sizes.has(mb)) list += (list.empty() ? "" : ", ") + std::to_string(mb) + "M";
+	return list.empty() ? "fixed; --ram cannot change it" : list;
+}
+
+/* One line of --help per option, plus the lists the program keeps elsewhere. */
+static std::string OptionHelp()
+{
+	static constexpr size_t kColumn = 19;
+	std::string out;
+	for (const auto &o : kLaunchOptions)
+	{
+		if (!o.shown) continue;
+		std::string line = std::string("  ") + o.shown;
+		line.append(line.size() < kColumn ? kColumn - line.size() : 1, ' ');
+		std::string text = o.help;
+		if (std::string_view(o.name) == "--ram")
+			for (const auto &sizes : kRamSizes)
+				text += std::string("\n  ") + ModelToString(sizes.model) + ": " + RamSizeList(sizes);
+		if (std::string_view(o.name) == "--diag")
+		{
+			std::string tags;
+			for (size_t i = 0; i < DiagConfig::count(); ++i)
+				tags += (tags.empty() ? "" : ",") + toLower(DiagConfig::tag(static_cast<DiagSubsystem>(i)));
+			text += "\n  " + tags;
+		}
+		for (char c : text)
+		{
+			line += c;
+			if (c == '\n') line.append(kColumn, ' ');
+		}
+		out += line + '\n';
+	}
+	return out;
+}
+
 void PrintUsage(const char *progname)
 {
-	/* Build the diag module list from the single source of truth. */
-	std::string diagList;
-	for (size_t i = 0; i < DiagConfig::count(); ++i)
-	{
-		if (i) diagList += ',';
-		const char *t = DiagConfig::tag(static_cast<DiagSubsystem>(i));
-		for (const char *p = t; *p; ++p)
-			diagList += static_cast<char>(std::tolower(static_cast<unsigned char>(*p)));
-	}
-
 	fprintf(stderr,
 			"Usage: %s [options] [disk1.img] [disk2.img] ...\n"
 			"\n"
-			"Options:\n"
-			"  --model=MODEL    Mac model (= ROM base name): MacPlus, MacSE, MacII, MacIIx,\n"
-			"                   Classic, PB100, SEFDHD, Mac128K, Mac512Ke, MacPlusKanji,\n"
-			"                   Twig43, Twiggy  (default: MacII; --headless has no default and\n"
-			"                   needs --model or a .mac file)\n"
-			"  --rom=PATH       Path to ROM file (auto-detected from model if omitted)\n"
-			"  --romdir=DIR     Directory to search for ROM files\n"
-			"  --ram=SIZE       RAM size: 1M, 2M, 4M, 8M (default: model-specific)\n"
-			"  --screen=WxHxD   Screen size: 512x342x1, 640x480x8, etc.\n"
-			"  --speed=N        Emulation speed: 0 (1x), 1 (2x), 2 (4x), 3 (8x), 4 (16x), 5 (32x),\n"
-			"                   or max / 255 (unthrottled)\n"
-			"  --scale=N        Window scale factor (default: 2)\n"
-			"  --fullscreen     Start in fullscreen mode\n"
-			"  --headless       Run without GUI (for testing/automation)\n"
-			"  --silent         Disable audio output\n"
-			"  --trace-traps    Enable hierarchical A-line trap tracing to stderr\n"
-			"  --report-odd-access  Report word and long accesses at odd addresses (68000 models)\n"
-			"  --diag=LIST      Enable diagnostic traces (comma-separated: %s)\n"
-			"  --debugger       Start with debugger prompt (paused at first instruction)\n"
-			"  --dbg-script=FILE  Execute .dbg script at debugger startup (repeatable)\n"
-			"  --debugserver[=PATH] Start debug server on Unix socket\n"
-			"  --title=TEXT     Window title\n"
-			"  --record=PATH    Record golden file for non-regression testing\n"
-			"  --verify=PATH    Verify against golden file (exit 0=pass, 1=fail)\n"
-			"  --trace=PATH     Write CPU+IO text trace to file\n"
-			"  --trace-cpu=PATH Write CPU-only text trace to file\n"
-			"  --snapshot-interval=N  Instructions between snapshots (default: 100000)\n"
-			"  --max-instructions=N   Instruction budget (default: 20000000)\n"
-			"  --serial-a=MODE  Modem port backend: loopback, file:tx=PATH[,rx=PATH], pty, slip\n"
-			"                   (slip is the same slirp network: see the warning at --eth)\n"
-			"  --serial-b=MODE  Printer port backend (same modes as --serial-a)\n"
-			"  --scsiN=TYPE     Attach a SCSI target at ID N (0-6): daynaport[,multiframe], none\n"
-			"                   (multiframe is EXPERIMENTAL: not verified against real software)\n"
-			"                   (compact Macs only; refused on the Mac II family)\n"
-			"  --eth=SPEC       Ethernet backend for a DaynaPORT: none, slirp[,hostfwd=FWD...] or\n"
-			"                   hub[:HOST:PORT][,key=FILE] (join an ethhub virtual LAN over UDP; bare\n"
-			"                   'hub' is 127.0.0.1:5555; key=FILE is the hub's shared secret, env\n"
-			"                   MAXIVMAC_HUB_KEY_FILE).  FWD is tcp|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT\n"
-			"                   (QEMU's spelling of --net-redir, e.g. tcp::2323-:23)\n"
-			"                   WARNING: a slirp guest reaches services on this host's loopback, and hub\n"
-			"                   traffic is not encrypted: use them with software and networks you trust.\n"
-			"                   Default: slirp interactively; none (cable out) with --headless or\n"
-			"                   --dbg-script, so scripted runs stay repeatable.  Give --eth=slirp for\n"
-			"                   a live link there.  Forwards listen on 127.0.0.1 unless HOSTIP is given.\n"
-			"  --eth-mac=MAC    DaynaPORT MAC address (default 02:6d:78:76:6d:01; a random\n"
-			"                   02:6d:78:xx:xx:xx on a hub, so emulators sharing one do not collide)\n"
-			"  --eth-latency=D  Minimum delay of received frames on the emulated clock\n"
-			"                   (default 10ms; e.g. 500us, 1s; 0 = off)\n"
-			"  --net-redir=SPEC Port forward for slirp (SLIP or --eth): tcp|udp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT\n"
-			"                   Loopback only unless hostip is given (0.0.0.0 = every interface).\n"
-			"                   (--slip-redir is an alias that, as upstream, listens on all interfaces)\n"
-			"  --disk-snapshot  Never write to disk images: the guest works on a temporary copy of each\n"
-			"                   (discarded at exit; makes repeated runs on one image identical)\n"
-			"  --shared=PATH    Mount host directory as shared drive (repeatable)\n"
-			"  -h, --help       Show this help\n"
+			"Options (a value may also follow as the next argument):\n"
+			"%s"
 			"\n"
-			"Exit status: 0 success, 1 script failed, 2 bad option or script command,\n"
+			"Exit status: 0 success, 1 script failed, 2 bad option, .mac file or script command,\n"
 			"  3 start-up failed (ROM, disk, network), 4 a script wait timed out.\n"
 			"  A script's own `exit N` sets the status to N.\n"
 			"\n"
@@ -162,7 +372,7 @@ void PrintUsage(const char *progname)
 			"Examples:\n"
 			"  %s --model=MacII system7.img\n"
 			"  %s --model=MacPlus disk.img\n",
-			progname, diagList.c_str(), progname, progname);
+			progname, OptionHelp().c_str(), progname, progname);
 }
 
 [[noreturn]] static void BadUsage(const std::string &what)
@@ -203,9 +413,13 @@ static std::string CheckPortValues(const LaunchConfig &lc)
 		if (!mode->empty() && *mode != "loopback" && *mode != "pty" && *mode != "slip" &&
 			mode->compare(0, 5, "file:") != 0)
 			return "unknown serial mode '" + *mode +
-				   "' (loopback, file:tx=PATH,rx=PATH, pty, slip)";
+				   "' (loopback, file:tx=PATH[,rx=PATH], pty, slip)";
+		std::string tx, rx, err;
+		if (mode->starts_with("file:") &&
+			!ParseSerialFileSpec(std::string_view(*mode).substr(5), tx, rx, err))
+			return err;
 #if !HAVE_SLIRP
-		if (*mode == "slip") return "--serial: this build has no libslirp, so no SLIP";
+		if (*mode == "slip") return "--serial: this build has no libslirp >= 4.9, so no SLIP";
 #endif
 	}
 	for (size_t id = 0; id < lc.scsiTargets.size(); ++id)
@@ -218,8 +432,17 @@ static std::string CheckPortValues(const LaunchConfig &lc)
 	return {};
 }
 
-/* Options that only act through something else: refused without it. */
-static std::string CheckDependencies(const LaunchConfig &lc)
+/* A size the model does not boot with would run as some other size. */
+static std::string CheckRamSize(const LaunchConfig &lc)
+{
+	const auto &sizes = kRamSizes[static_cast<size_t>(lc.model)];
+	if (lc.ramMB == 0 || sizes.has(lc.ramMB)) return {};
+	return "--ram=" + std::to_string(lc.ramMB) + "M: the " + ModelToString(lc.model) +
+		   " does not have that size (" + RamSizeList(sizes) + ")";
+}
+
+/* The network options only act through an adapter or a serial line. */
+static std::string CheckNetworkUse(const LaunchConfig &lc)
 {
 	const bool adapter = std::any_of(lc.scsiTargets.begin(), lc.scsiTargets.end(),
 									 [](const std::string &t) { return t.starts_with("daynaport"); });
@@ -235,6 +458,15 @@ static std::string CheckDependencies(const LaunchConfig &lc)
 		if (!adapter || !slirp)
 			return "--net-redir needs --serial-a=slip, or --scsiN=daynaport with --eth=slirp";
 	}
+	return {};
+}
+
+/* Options that only act through something else: refused without it. */
+static std::string CheckDependencies(const LaunchConfig &lc)
+{
+	std::string err = CheckNetworkUse(lc);
+	if (err.empty()) err = CheckRamSize(lc);
+	if (!err.empty()) return err;
 	if (lc.reportOddAccess && lc.modelExplicit && MachineConfigForModel(lc.model).use68020)
 		return std::string("--report-odd-access is for the 68000 models; the ") +
 			   ModelToString(lc.model) + " has a 68020";
@@ -249,63 +481,25 @@ std::string CheckLaunchConfig(const LaunchConfig &lc)
 	return err;
 }
 
-static bool IsScsiOption(const char *arg)
+/* A .mac file names the model, and takes its ROM from data/roms. */
+static void CheckMacFileCombination(const LaunchConfig &lc)
 {
-	return strncmp(arg, "--scsi", 6) == 0 && arg[6] >= '0' && arg[6] <= '6';
-}
-
-// The fork's options that need a value, written without the "=".
-static bool TakesSeparateValue(const char *arg)
-{
-	for (const char *name : {"--eth", "--eth-mac", "--eth-latency", "--net-redir", "--slip-redir"})
-		if (strcmp(arg, name) == 0) return true;
-	return IsScsiOption(arg) && arg[7] == '\0';
-}
-
-// The fork's networking and SCSI options, in their "--opt=value" form.
-static bool ParseNetworkOption(LaunchConfig &lc, const char *arg)
-{
-	if (strncmp(arg, "--net-redir=", 12) == 0)
-	{
-		lc.netRedirs.push_back(arg + 12);
-		return true;
-	}
-	if (strncmp(arg, "--slip-redir=", 13) == 0) // former name of --net-redir
-	{
-		lc.netRedirs.push_back(legacyRedirAllInterfaces(arg + 13)); // upstream: all interfaces
-		return true;
-	}
-	if (strncmp(arg, "--eth=", 6) == 0)
-	{
-		lc.eth = arg + 6;
-		return true;
-	}
-	if (strncmp(arg, "--eth-mac=", 10) == 0)
-	{
-		lc.ethMac = arg + 10;
-		return true;
-	}
-	if (strncmp(arg, "--eth-latency=", 14) == 0)
-	{
-		lc.ethLatency = arg + 14;
-		return true;
-	}
-	if (IsScsiOption(arg) && arg[7] == '=')
-	{
-		lc.scsiTargets[arg[6] - '0'] = arg + 8;
-		return true;
-	}
-	return false;
+	if (lc.macFilePath.empty()) return;
+	if (lc.modelExplicit || !lc.unknownModel.empty())
+		BadUsage("--model cannot be used with a .mac file (the file names the model)");
+	if (!lc.romDir.empty()) BadUsage("--romdir cannot be used with a .mac file (give --rom=PATH)");
 }
 
 // The checks and notes that need the whole command line.
-static void FinishLaunchConfig(LaunchConfig &lc, const std::string &badModel)
+static void FinishLaunchConfig(LaunchConfig &lc)
 {
-	if (!badModel.empty())
+	if (!lc.unknownModel.empty())
 	{
-		if (lc.unattended()) BadUsage("unknown model '" + badModel + "'");
-		fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", badModel.c_str());
+		if (lc.unattended()) BadUsage("unknown model '" + lc.unknownModel + "'");
+		fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", lc.unknownModel.c_str());
 	}
+
+	CheckMacFileCombination(lc);
 
 	/* What one option needs from another can only be judged once a .mac file
 	   has had its say: see SetLaunchConfig() */
@@ -320,285 +514,63 @@ static void FinishLaunchConfig(LaunchConfig &lc, const std::string &badModel)
 										 [](const std::string &t) { return !t.empty(); });
 }
 
-/* The options that are on by being named. */
-static bool ParseModeOption(LaunchConfig &lc, const char *arg)
+/* One "--name", "--name=value" or "--name value" argument. */
+static void ParseOption(LaunchConfig &lc, int argc, char *argv[], int &i,
+						std::set<std::string> &seen)
 {
-	static constexpr struct
+	const std::string_view text = argv[i];
+	const size_t eq = text.find('=');
+	const std::string name = text == "-h" ? "--help" : std::string(text.substr(0, eq));
+	const LaunchOption *opt = FindLaunchOption(name);
+	if (!opt)
 	{
-		const char *name;
-		bool LaunchConfig::*flag;
-	} kFlags[] = {
-		{"--fullscreen", &LaunchConfig::fullscreen},
-		{"--headless", &LaunchConfig::headless},
-		{"--disk-snapshot", &LaunchConfig::diskSnapshot},
-		{"--silent", &LaunchConfig::silent},
-		{"--trace-traps", &LaunchConfig::traceTraps},
-		{"--report-odd-access", &LaunchConfig::reportOddAccess},
-	};
-	for (const auto &f : kFlags)
-		if (strcmp(arg, f.name) == 0)
-		{
-			lc.*f.flag = true;
-			return true;
-		}
-	if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0)
-		lc.help = true;
-	else if (strcmp(arg, "--debugger") == 0)
-		lc.debugger = lc.explicitDebugger = true;
-	else if (strcmp(arg, "--debugserver") == 0)
-		lc.debugServerPath = "auto";
-	else
-		return false;
-	return true;
-}
-
-struct ValueOption
-{
-	const char *name;
-	bool (*set)(LaunchConfig &lc, const std::string &v, std::string &badModel, std::string &err);
-	bool repeatable;
-};
-
-template <std::string LaunchConfig::*Field>
-static bool SetText(LaunchConfig &lc, const std::string &v, std::string &, std::string &)
-{
-	lc.*Field = v;
-	return true;
-}
-
-template <std::string LaunchConfig::*Field> // implies --headless
-static bool SetGoldenPath(LaunchConfig &lc, const std::string &v, std::string &, std::string &)
-{
-	lc.*Field = v;
-	lc.headless = true;
-	return true;
-}
-
-template <typename T, T LaunchConfig::*Field, uint64_t Lo, uint64_t Hi>
-static bool SetNumber(LaunchConfig &lc, const std::string &v, std::string &, std::string &err)
-{
-	uint64_t n = 0;
-	if (!ParseWholeNumber(v, Lo, Hi, n))
-	{
-		err = "need a number from " + std::to_string(Lo) + " to " + std::to_string(Hi) + ", not '" +
-			  v + "'";
-		return false;
+		fprintf(stderr, "Error: unknown option '%s'\n\n", argv[i]);
+		PrintUsage(argv[0]);
+		std::exit(kExitBadUsage);
 	}
-	lc.*Field = static_cast<T>(n);
-	return true;
-}
 
-static const ValueOption *FindValueOption(const std::string &name)
-{
-	static const ValueOption kOptions[] = {
-		{"--model",
-		 [](LaunchConfig &lc, const std::string &v, std::string &badModel, std::string &) {
-			 MacModel m;
-			 if (ParseModelName(v, m))
-			 {
-				 lc.model = m;
-				 lc.modelExplicit = true;
-			 }
-			 else
-				 badModel = v; // only fatal when unattended
-			 return true;
-		 },
-		 false},
-		{"--ram",
-		 [](LaunchConfig &lc, const std::string &v, std::string &, std::string &err) {
-			 return ParseRamMB(v, true, lc.ramMB, err);
-		 },
-		 false},
-		{"--speed",
-		 [](LaunchConfig &lc, const std::string &v, std::string &, std::string &err) {
-			 return ParseSpeed(v, lc.speed, err);
-		 },
-		 false},
-		{"--screen",
-		 [](LaunchConfig &lc, const std::string &v, std::string &, std::string &err) {
-			 return ParseScreen(v, lc.screenW, lc.screenH, lc.screenDepth, err);
-		 },
-		 false},
-		{"--scale", SetNumber<int, &LaunchConfig::scale, 1, 16>, false},
-		{"--log-start", SetNumber<uint32_t, &LaunchConfig::logStart, 0, UINT32_MAX>, false},
-		{"--log-count", SetNumber<uint32_t, &LaunchConfig::logCount, 1, UINT32_MAX>, false},
-		{"--snapshot-interval",
-		 SetNumber<uint32_t, &LaunchConfig::snapshotInterval, 1, UINT32_MAX>, false},
-		{"--max-instructions",
-		 SetNumber<uint64_t, &LaunchConfig::maxInstructions, 1, UINT64_MAX>, false},
-		{"--rom", SetText<&LaunchConfig::romPath>, false},
-		{"--romdir", SetText<&LaunchConfig::romDir>, false},
-		{"--title", SetText<&LaunchConfig::title>, false},
-		{"--diag", SetText<&LaunchConfig::diagSubsystems>, false},
-		{"--debugserver", SetText<&LaunchConfig::debugServerPath>, false},
-		{"--serial-a", SetText<&LaunchConfig::serialA>, false},
-		{"--serial-b", SetText<&LaunchConfig::serialB>, false},
-		{"--trace", SetText<&LaunchConfig::tracePath>, false},
-		{"--trace-cpu", SetText<&LaunchConfig::traceCpuPath>, false},
-		{"--record", SetGoldenPath<&LaunchConfig::recordPath>, false},
-		{"--verify", SetGoldenPath<&LaunchConfig::verifyPath>, false},
-		{"--dbg-script",
-		 [](LaunchConfig &lc, const std::string &v, std::string &, std::string &) {
-			 lc.dbgScripts.push_back(v);
-			 return true;
-		 },
-		 true},
-		{"--shared",
-		 [](LaunchConfig &lc, const std::string &v, std::string &, std::string &) {
-			 lc.sharedDirs.push_back(v);
-			 return true;
-		 },
-		 true},
-	};
-	for (const auto &o : kOptions)
-		if (name == o.name) return &o;
-	return nullptr;
+	std::string value;
+	if (eq != std::string_view::npos)
+	{
+		if (opt->kind == OptionKind::Flag) BadUsage(name + " takes no value");
+		value = text.substr(eq + 1);
+		if (value.empty()) BadUsage(name + " needs a value");
+	}
+	else if (opt->kind == OptionKind::Once || opt->kind == OptionKind::Repeated)
+	{
+		if (i + 1 < argc && argv[i + 1][0] != '-') value = argv[++i];
+		if (value.empty()) BadUsage(name + " needs a value");
+	}
+
+	const bool once = opt->kind == OptionKind::Once || opt->kind == OptionKind::OptionalValue;
+	if (once && !seen.insert(name).second) BadUsage(name + " is given twice");
+	std::string err;
+	if (!opt->set(lc, value, err)) BadUsage(name + ": " + err);
 }
 
 /*
 	Parse all command-line arguments into a LaunchConfig.
-	Unrecognised arguments are treated as disk image paths.
+	Arguments that are not options are disk images, or one .mac file.
 */
 LaunchConfig ParseCommandLine(int argc, char *argv[])
 {
 	LaunchConfig lc;
-	std::string badModel; // --model value nothing matches
 	std::set<std::string> seen; // options that may be given only once
 
 	for (int i = 1; i < argc; ++i)
 	{
-		const char *arg = argv[i];
-
-		// "--eth slirp" as well as "--eth=slirp", as the older options allow.
-		std::string joined;
-		if (TakesSeparateValue(arg))
+		const std::string_view arg = argv[i];
+		if (arg.starts_with("-"))
+			ParseOption(lc, argc, argv, i, seen);
+		else if (arg.size() >= 4 && arg.ends_with(".mac")) // direct launch
 		{
-			if (i + 1 >= argc || argv[i + 1][0] == '-') BadUsage(std::string(arg) + " needs a value");
-			joined = std::string(arg) + "=" + argv[++i];
-			arg = joined.c_str();
+			if (!lc.macFilePath.empty()) BadUsage("only one .mac file can be given");
+			lc.macFilePath = arg;
 		}
-
-		const std::string_view whole = arg;
-		if (whole.starts_with("--") && whole.ends_with("="))
-			BadUsage(std::string(whole.substr(0, whole.size() - 1)) + " needs a value");
-
-		if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0)
-		{
-			lc.help = true;
-			continue;
-		}
-		if (strcmp(arg, "--fullscreen") == 0)
-		{
-			lc.fullscreen = true;
-			continue;
-		}
-		if (strcmp(arg, "--headless") == 0)
-		{
-			lc.headless = true;
-			continue;
-		}
-		if (strcmp(arg, "--disk-snapshot") == 0)
-		{
-			lc.diskSnapshot = true;
-			continue;
-		}
-		if (strcmp(arg, "--silent") == 0)
-		{
-			lc.silent = true;
-			continue;
-		}
-		if (strcmp(arg, "--trace-traps") == 0)
-		{
-			lc.traceTraps = true;
-			continue;
-		}
-		if (strcmp(arg, "--report-odd-access") == 0)
-		{
-			lc.reportOddAccess = true;
-			continue;
-		}
-		if (strncmp(arg, "--diag=", 7) == 0)
-		{
-			lc.diagSubsystems = arg + 7;
-			continue;
-		}
-		if (strcmp(arg, "--debugger") == 0)
-		{
-			lc.debugger = true;
-			lc.explicitDebugger = true;
-			continue;
-		}
-		if (strncmp(arg, "--dbg-script=", 13) == 0)
-		{
-			lc.dbgScripts.emplace_back(arg + 13);
-			continue;
-		}
-		if (strcmp(arg, "--debugserver") == 0)
-		{
-			lc.debugServerPath = "auto";
-			continue;
-		}
-		if (strncmp(arg, "--debugserver=", 14) == 0)
-		{
-			lc.debugServerPath = arg + 14;
-			continue;
-		}
-
-		if (ParseModeOption(lc, arg)) continue;
-		const std::string_view given = arg;
-		const std::string key(given.substr(0, given.find('=')));
-		if (ParseNetworkOption(lc, arg))
-		{
-			if (key != "--net-redir" && key != "--slip-redir" && !seen.insert(key).second)
-				BadUsage(key + " is given twice");
-			continue;
-		}
-
-		// Every other option takes a value: "--key=value" or "--key value"
-		if (arg[0] == '-' && arg[1] == '-')
-		{
-			const std::string_view text = arg;
-			const size_t eq = text.find('=');
-			const std::string name(text.substr(0, eq));
-			const ValueOption *opt = FindValueOption(name);
-			if (opt)
-			{
-				std::string value;
-				if (eq != std::string_view::npos)
-					value = text.substr(eq + 1);
-				else if (i + 1 < argc && argv[i + 1][0] != '-')
-					value = argv[++i];
-				if (value.empty()) BadUsage(name + " needs a value");
-				if (!opt->repeatable && !seen.insert(name).second)
-					BadUsage(name + " is given twice");
-				std::string err;
-				if (!opt->set(lc, value, badModel, err)) BadUsage(name + ": " + err);
-				continue;
-			}
-		}
-
-		// Reject unknown flags
-		if (arg[0] == '-')
-		{
-			fprintf(stderr, "Error: unknown option '%s'\n\n", arg);
-			PrintUsage(argv[0]);
-			std::exit(kExitBadUsage);
-		}
-
-		// Positional .mac file → direct launch
-		{
-			size_t len = std::strlen(arg);
-			if (len >= 4 && std::strcmp(arg + len - 4, ".mac") == 0)
-			{
-				if (!lc.macFilePath.empty()) BadUsage("only one .mac file can be given");
-				lc.macFilePath = arg;
-				continue;
-			}
-		}
-
-		// Positional arguments are disk image paths
-		if (!arg[0]) BadUsage("an empty argument is not a disk image");
-		lc.diskPaths.push_back(arg);
+		else if (arg.empty())
+			BadUsage("an empty argument is not a disk image");
+		else
+			lc.diskPaths.emplace_back(arg);
 	}
 
 	if (lc.debugger && !lc.debugServerPath.empty())
@@ -619,7 +591,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 		lc.traceCpuPath.empty() && (lc.snapshotInterval || lc.maxInstructions))
 		BadUsage("--snapshot-interval and --max-instructions need --record, --verify or --trace");
 
-	FinishLaunchConfig(lc, badModel);
+	FinishLaunchConfig(lc);
 
 	return lc;
 }

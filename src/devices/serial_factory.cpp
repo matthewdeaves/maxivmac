@@ -3,6 +3,7 @@
 */
 
 #include "devices/serial_factory.h"
+#include "core/option_parse.h"
 #include "devices/serial_loopback.h"
 #include "devices/serial_file.h"
 #ifndef _WIN32
@@ -13,27 +14,6 @@
 #endif
 #include <cstdio>
 #include <cstring>
-
-/* Parse "key=value" pairs from a comma-separated string after the prefix.
-   E.g. "tx=/tmp/out.bin,rx=/tmp/in.bin" → tx="/tmp/out.bin", rx="/tmp/in.bin" */
-static void parseKV(const std::string &s, std::string &tx, std::string &rx)
-{
-	size_t pos = 0;
-	while (pos < s.size())
-	{
-		size_t eq = s.find('=', pos);
-		if (eq == std::string::npos) break;
-		size_t comma = s.find(',', eq);
-		std::string key = s.substr(pos, eq - pos);
-		std::string val =
-			s.substr(eq + 1, (comma == std::string::npos) ? std::string::npos : comma - eq - 1);
-		if (key == "tx")
-			tx = val;
-		else if (key == "rx")
-			rx = val;
-		pos = (comma == std::string::npos) ? s.size() : comma + 1;
-	}
-}
 
 std::unique_ptr<SerialBackend> CreateSerialBackend(const std::string &mode, int chan)
 {
@@ -47,11 +27,10 @@ std::unique_ptr<SerialBackend> CreateSerialBackend(const std::string &mode, int 
 
 	if (mode.compare(0, 5, "file:") == 0)
 	{
-		std::string tx, rx;
-		parseKV(mode.substr(5), tx, rx);
-		if (tx.empty() && rx.empty())
+		std::string tx, rx, err;
+		if (!ParseSerialFileSpec(std::string_view(mode).substr(5), tx, rx, err))
 		{
-			fprintf(stderr, "[SER] ch%d: file backend needs tx= and/or rx= paths\n", chan);
+			fprintf(stderr, "[SER] ch%d: %s\n", chan, err.c_str());
 			return nullptr;
 		}
 		fprintf(stderr, "[SER] ch%d: file backend", chan);

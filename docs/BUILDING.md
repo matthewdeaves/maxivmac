@@ -83,7 +83,7 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 | `--model=MODEL` | Mac model: `MacPlus`, `MacSE`, `MacII`, `MacIIx`, `Classic`, `PB100`, `SEFDHD`, `Mac128K`, `Mac512Ke`, `MacPlusKanji`, `Twig43`, `Twiggy` (default: `MacII`) |
 | `--rom=PATH` | Path to ROM file (auto-detected from model if omitted) |
 | `--romdir=DIR` | Directory to search for ROM files |
-| `--ram=SIZE` | RAM size in whole megabytes, `1M` to `128M` (default: model-specific) |
+| `--ram=SIZE` | a size the model boots with; `--help` lists them per model (default: the model's own) |
 | `--screen=WxHxD` | Screen geometry: `512x342x1`, `640x480x8`, etc. (D = log₂ bpp) |
 | `--speed=N` | Emulation speed: `0`=1x to `5`=32x (also written `1x`, `2x`, `4x`, `8x`, `16x`, `32x`), or `max`; default `4` (16x) |
 | `--scale=N` | Window scale factor (default: 2) |
@@ -127,7 +127,7 @@ LAN is not encrypted.  Use them with software and networks you trust.
 - **Windows:** MinGW or MSVC
 
 Optional:
-- **libslirp** — enables TCP/IP networking via `--net-redir` (auto-detected at configure time)
+- **libslirp 4.9 or newer** — user-mode TCP/IP for `--eth=slirp` (with `hostfwd=` / `--net-redir`) and `--serial-a=slip` (auto-detected at configure time; Debian 13's 4.8 is too old, and the build then has no slirp)
 
 ## Build Presets
 

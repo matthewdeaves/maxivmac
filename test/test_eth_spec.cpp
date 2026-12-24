@@ -1,6 +1,7 @@
 // Tests for --eth / --eth-mac / --net-redir parsing and the backend factory.
 #include <doctest/doctest.h>
 
+#include "core/option_parse.h"
 #include "devices/eth_factory.h"
 #include "devices/eth_spec.h"
 
@@ -123,6 +124,31 @@ TEST_CASE("eth spec: bad specs report an error")
 	CHECK_FALSE(parseEthSpec("slirp,hostfwd", s, err));
 	CHECK_FALSE(parseEthSpec("slirp,hostfwd=tcp::bad", s, err));
 	CHECK(err.find("hostfwd") != std::string::npos);
+}
+
+TEST_CASE("eth spec: nothing is silently dropped")
+{
+	EthSpec s;
+	std::string err;
+	CHECK_FALSE(parseEthSpec("hub,key=", s, err));
+	CHECK_FALSE(parseEthSpec("hub,key=a,key=b", s, err));
+	CHECK(err.find("'key' is given twice") != std::string::npos);
+	REQUIRE(parseEthSpec("hub,hostfwd=tcp::8080-:80", s, err));
+	CHECK_FALSE(checkEthSpec(s, err));
+	CHECK(err.find("hostfwd") != std::string::npos);
+}
+
+TEST_CASE("serial file: spec takes tx= and rx= once each, with a path")
+{
+	std::string tx, rx, err;
+	REQUIRE(ParseSerialFileSpec("tx=a,rx=b", tx, rx, err));
+	CHECK(tx == "a");
+	CHECK(rx == "b");
+	for (const char *bad : {"", "tx=", "rx=a,rx=b", "tz=a", "tx=a,", "tx"})
+	{
+		CHECK_FALSE(ParseSerialFileSpec(bad, tx, rx, err));
+		CHECK(err.find("file:") != std::string::npos);
+	}
 }
 
 TEST_CASE("eth factory: none gives a link-down backend; unknown kinds fall back to none")
