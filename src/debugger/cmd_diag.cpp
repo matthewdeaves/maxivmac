@@ -8,6 +8,18 @@
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
 
+/* The on|off that is args[1], and the last word. */
+static bool ParseOnOff(Debugger &dbg, const std::vector<Token> &args, bool &on)
+{
+	if (args[1].text != "on" && args[1].text != "off")
+	{
+		ScriptError(dbg, "Error: expected on or off, not '%s'", args[1].text.c_str());
+		return false;
+	}
+	on = args[1].text == "on";
+	return NoMoreArgs(dbg, args, 2);
+}
+
 void CmdDiag(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -30,7 +42,8 @@ void CmdDiag(Debugger &dbg, const std::vector<Token> &args)
 			ScriptError(dbg, "Usage: diag all <on|off>");
 			return;
 		}
-		bool on = (args[1].text == "on");
+		bool on = false;
+		if (!ParseOnOff(dbg, args, on)) return;
 		Diag().setAll(on);
 		dbg.io().write("All diagnostics %s\n", on ? "enabled" : "disabled");
 		return;
@@ -52,7 +65,8 @@ void CmdDiag(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 
-	bool on = (args[1].text == "on");
+	bool on = false;
+	if (!ParseOnOff(dbg, args, on)) return;
 	Diag().set(s, on);
 	dbg.io().write("%s %s\n", DiagConfig::tag(s), on ? "enabled" : "disabled");
 }

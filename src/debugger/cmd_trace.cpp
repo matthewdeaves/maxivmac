@@ -23,6 +23,7 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 
 	if (target == "traps")
 	{
+		if ((action == "on" || action == "off") && !NoMoreArgs(dbg, args, 2)) return;
 		if (action == "on")
 		{
 			dbg.addAllTraps();
@@ -89,6 +90,7 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else if (target == "insn")
 	{
+		if (!NoMoreArgs(dbg, args, 2)) return;
 		if (action == "on")
 		{
 			dbg.setTraceInsn(true);
@@ -106,6 +108,7 @@ void CmdTrace(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else if (target == "io")
 	{
+		if (!NoMoreArgs(dbg, args, 2)) return;
 		if (action == "on")
 		{
 			dbg.setTraceIO(true);

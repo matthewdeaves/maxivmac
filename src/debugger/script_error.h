@@ -8,7 +8,11 @@
 */
 #pragma once
 
+#include <cstddef>
+#include <vector>
+
 class Debugger;
+struct Token;
 
 /* The command is written wrongly or cannot be understood (kExitBadUsage). */
 void ScriptError(Debugger &dbg, const char *fmt, ...);
@@ -16,3 +20,7 @@ void ScriptError(Debugger &dbg, const char *fmt, ...);
 /* The command is fine but what it asked for did not happen
    (kExitScriptFailed). */
 void ScriptFailure(Debugger &dbg, const char *fmt, ...);
+
+/* True when nothing follows args[idx - 1]; otherwise a ScriptError naming the
+   word the command has no use for. */
+bool NoMoreArgs(Debugger &dbg, const std::vector<Token> &args, size_t idx);

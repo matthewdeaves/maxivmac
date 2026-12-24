@@ -21,6 +21,8 @@ struct Token
 	std::string text;
 	uint64_t numValue = 0; // valid when kind == Number
 	bool quoted = false; // written "in quotes" (kind is Word)
+	bool glued = false;	 // no blank between this token and the one before
+	bool unterminated = false; // a quote that was never closed
 
 	bool isWord() const { return kind == Kind::Word; }
 	bool isWord(std::string_view s) const { return kind == Kind::Word && text == s; }
@@ -51,6 +53,10 @@ inline bool ParseNumber(std::string_view text, uint32_t &outVal)
 // into Word, Operator(-), Word...  Starts at args[0]; returns the joined name
 // and sets `count` to the number of tokens it spans (0 if args[0] is not a word).
 std::string JoinHyphenatedName(const std::vector<Token> &args, size_t &count);
+
+// The text of tokens [from, to) as it was written: a blank only where there
+// was one, so that "(a0 + 22).w" keeps its size suffix.
+std::string JoinTokens(const std::vector<Token> &args, size_t from, size_t to = SIZE_MAX);
 
 class Debugger; // forward
 

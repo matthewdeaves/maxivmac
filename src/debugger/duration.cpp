@@ -101,8 +101,14 @@ std::string FormatDuration(uint64_t cycles, uint64_t clockHz)
 	return std::to_string(cycles);
 }
 
+bool IsDurationUnit(std::string_view u)
+{
+	return u == "s" || u == "ms" || u == "t" || u == "M" || u == "k" || u == "K" || u == "c";
+}
+
 bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
-						 uint64_t unitsPerSecond, uint64_t &out, size_t &used)
+						 uint64_t unitsPerSecond, uint64_t &out, size_t &used,
+						 uint64_t unitsPerTick)
 {
 	used = 0;
 	if (idx >= toks.size() || toks[idx].isEnd()) return false;
@@ -119,7 +125,13 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 	if (idx + 1 < toks.size() && toks[idx + 1].isWord())
 	{
 		const std::string &u = toks[idx + 1].text;
-		if (u == "s" || u == "ms" || u == "M" || u == "k" || u == "K" || u == "c")
+		if (u == "t")
+		{
+			if (unitsPerTick == 0 || !MulFits(t.numValue, unitsPerTick, out)) return false;
+			used = 2;
+			return true;
+		}
+		if (IsDurationUnit(u))
 		{
 			/* a unit was given: an overflowing value is an error, not "number, then junk" */
 			if (!ParseDuration(std::to_string(t.numValue) + u, unitsPerSecond, out)) return false;
@@ -127,6 +139,8 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 			return true;
 		}
 	}
+	/* "5x" is a mistyped unit, not 5 units followed by a word */
+	if (idx + 1 < toks.size() && toks[idx + 1].glued && toks[idx + 1].isWord()) return false;
 	out = t.numValue;
 	used = 1;
 	return true;

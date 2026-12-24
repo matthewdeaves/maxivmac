@@ -26,6 +26,9 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <utility>
+#include <fstream>
 #include <unordered_map>
 
 /* ── Forward declarations for command handlers ──────── */
@@ -85,8 +88,9 @@ void CmdShutdown(Debugger &dbg, const std::vector<Token> &args);
 void CmdClick(Debugger &dbg, const std::vector<Token> &args);
 void CmdDialog(Debugger &dbg, const std::vector<Token> &args);
 
-static void CmdDebugger(Debugger &dbg, const std::vector<Token> &)
+static void CmdDebugger(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	dbg.io().write("[script break — type 'continue' to resume]\n");
 	dbg.setScriptMode(false); // override auto-exit
 	dbg.requestScriptBreak();
@@ -224,7 +228,8 @@ static CmdEntry s_commands[] = {
 	 "wait off [timeout]\n  Resume until guest power-off.\n"
 	 "wait <addr|symbol> [timeout]\n  Resume until address is reached.\n"
 	 "wait trap <name> [timeout]\n  Resume until trap fires.\n"
-	 "  Timeout accepts: 5s, 500ms (emulated time), 1M, 100k, raw scheduler units, off.\n"
+	 "  Timeout accepts: 5s, 500ms (emulated time: at the default 16x speed the guest sees\n"
+	 "  1/16 of it), 2t (guest ticks), 1M, 100k, raw scheduler units, off.\n"
 	 "  Default: 'set default-timeout' (60s). An unattended script exits with status 4 on a timeout.\n",
 	 "Scripting"},
 	{"expect", "", CmdExpect, "Wait, failing with a report if it does not happen",
@@ -267,13 +272,14 @@ static CmdEntry s_commands[] = {
 	 "clearkeys\n  Remove all pending future key events from the queue.\n",
 	 "Guest"},
 	{"launch", "", CmdLaunch, "Launch app via INIT",
-	 "launch \"path\"\n  Queue a launch command for the SharedDrive INIT.\n",
+	 "launch \"path\" [timeout]\n  Launch through the maxivmac INIT and wait until the program runs\n"
+	 "  (default: 20s of guest time); if it does not, the script fails.\n",
 	 "Guest"},
 	{"exittoshell", "", CmdExitToShell, "Quit current app via INIT",
-	 "exittoshell\n  Queue an ExitToShell command for the SharedDrive INIT.\n",
+	 "exittoshell\n  Queue an ExitToShell command for the maxivmac INIT.\n",
 	 "Guest"},
 	{"shutdown", "", CmdShutdown, "Shut down guest via INIT",
-	 "shutdown\n  Queue a shutdown command for the SharedDrive INIT.\n",
+	 "shutdown\n  Queue a shutdown command for the maxivmac INIT.\n",
 	 "Guest"},
 	{"click", "", CmdClick, "Click at coords or dialog button",
 	 "click button \"title\"\n  Click a dialog button by title.\n"
@@ -368,6 +374,7 @@ struct Debugger::Impl
 	ScriptLine activeLine;							/* copy of that line (handlers may splice) */
 	bool inScriptLine = false;
 	bool scriptBreak = false;
+	bool resumeAfterExec = false; /* a script line is stepping */
 	bool scriptMode = false;
 
 	/* I/O transport */
@@ -862,6 +869,18 @@ struct Debugger::RunScope
 	}
 };
 
+/* False after reporting a quote that was opened and never closed. */
+static bool ClosedQuotes(Debugger &dbg, const std::vector<Token> &tokens)
+{
+	for (const auto &t : tokens)
+		if (t.unterminated)
+		{
+			ScriptError(dbg, "Error: the quote before '%s' is never closed", t.text.c_str());
+			return false;
+		}
+	return true;
+}
+
 void Debugger::executeScript(std::vector<ScriptLine> cmds)
 {
 	RunScope scope(impl_);
@@ -878,18 +897,25 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 
 		auto tokens = Tokenize(line);
 		if (tokens.empty() || tokens[0].isEnd()) continue;
+		if (!ClosedQuotes(*this, tokens)) continue;
 
 		auto *entry = DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
 		if (entry)
 		{
 			std::vector<Token> args(tokens.begin() + 1, tokens.end());
 			entry->handler(*this, args);
+			/* so that whoever reads a pipe sees each line's result as it comes */
+			std::fflush(stdout);
 			if (impl_->state != DbgState::Stopped || impl_->scriptBreak)
 			{
 				// Script suspended — save remaining lines for resumption
 				// (a `source` inside this script has spliced its lines into
 				// cmds, so they are part of the remainder)
 				impl_->scriptBreak = false;
+				impl_->resumeAfterExec =
+					entry->handler == CmdStep || entry->handler == CmdStepi ||
+					entry->handler == CmdNext || entry->handler == CmdFinish ||
+					entry->handler == CmdUntil;
 				impl_->pendingScript.lines = std::move(cmds);
 				impl_->pendingScript.nextLine = static_cast<int>(i + 1);
 				return;
@@ -917,6 +943,10 @@ void Debugger::completeScript()
 	if (ExtFS_GuestCmdPending())
 		failUnfinishedScript("the guest never took the last launch, exittoshell or shutdown "
 							 "(follow it with a wait; is the INIT installed?)");
+	/* from an `on` handler, so no line of the script was waiting for it */
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.kind == Breakpoint::Kind::Launch)
+			failUnfinishedScript("a launched program had not yet appeared");
 	impl_->io->write("[script completed]\n");
 	std::exit(kExitOk);
 }
@@ -964,33 +994,62 @@ bool Debugger::tryResumeScript(const Breakpoint *firedBp)
 	return false;
 }
 
+/* A `step`, `next`, `finish` or `until` written in a script: the lines after
+   it run when it is done (and an empty remainder ends the script).  One typed
+   at the prompt stays at the prompt. */
+bool Debugger::resumeAfterExecution()
+{
+	if (!std::exchange(impl_->resumeAfterExec, false)) return false;
+	auto &ps = impl_->pendingScript;
+	std::vector<ScriptLine> remaining(std::make_move_iterator(ps.lines.begin() + ps.nextLine),
+									  std::make_move_iterator(ps.lines.end()));
+	ps.clear();
+	executeScript(std::move(remaining));
+	return impl_->state != DbgState::Stopped;
+}
+
 /* ── Source file ─────────────────────────────────────── */
 
-static bool ReadScriptFile(Debugger &dbg, const std::string &path, std::vector<ScriptLine> &out)
+static bool ReadScriptFile(Debugger &dbg, const std::string &path, std::vector<ScriptLine> &out,
+						   int depth = 1)
 {
-	std::FILE *f = std::fopen(path.c_str(), "r");
-	if (!f)
+	/* A directory opens, and reads as an empty script that succeeds */
+	std::error_code ec;
+	std::ifstream f(path);
+	if (!f || std::filesystem::is_directory(path, ec))
 	{
 		dbg.io().write("source: cannot open '%s'\n", path.c_str());
 		return false;
 	}
 
-	char buf[1024];
+	std::string text;
 	int lineNo = 0;
-	while (std::fgets(buf, sizeof(buf), f))
+	while (std::getline(f, text))
+		out.push_back({text, path, ++lineNo, depth});
+	if (f.bad())
 	{
-		size_t len = std::strlen(buf);
-		if (len > 0 && buf[len - 1] == '\n') buf[len - 1] = '\0';
-		out.push_back({buf, path, ++lineNo});
+		dbg.io().write("source: cannot read '%s'\n", path.c_str());
+		return false;
 	}
-	std::fclose(f);
 	return true;
 }
 
+/* A file that sources itself would otherwise never end. */
+static constexpr int kMaxSourceDepth = 16;
+
 bool SourceFile(Debugger &dbg, std::string_view path)
 {
+	const ScriptLine *from = dbg.currentScriptLine();
+	const int depth = from ? from->depth + 1 : 1;
+	if (depth > kMaxSourceDepth)
+	{
+		dbg.io().write("source: %s:%d: files nested more than %d deep (does one source itself?)\n",
+					   from->file.c_str(), from->line, kMaxSourceDepth);
+		return false;
+	}
+
 	std::vector<ScriptLine> lines;
-	if (!ReadScriptFile(dbg, std::string(path), lines)) return false;
+	if (!ReadScriptFile(dbg, std::string(path), lines, depth)) return false;
 
 	/* Inside a running script the file's lines run in place, before the
 	   lines that follow the `source`: a wait in the file suspends the whole
@@ -1096,6 +1155,7 @@ void Debugger::commandLoop()
 
 		auto tokens = Tokenize(line);
 		if (tokens.empty() || tokens[0].isEnd()) continue;
+		if (!ClosedQuotes(*this, tokens)) continue;
 
 		auto *entry = DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
 		if (entry)
@@ -1132,6 +1192,7 @@ bool Debugger::instructionHook(uint32_t pc)
 		if (--impl_->stepsRemaining == 0)
 		{
 			stop("step completed");
+			if (resumeAfterExecution()) return true;
 			commandLoop();
 			return true;
 		}
@@ -1148,6 +1209,7 @@ bool Debugger::instructionHook(uint32_t pc)
 	if (impl_->untilAddr != 0 && pc == impl_->untilAddr)
 	{
 		stop("until reached");
+		if (resumeAfterExecution()) return true;
 		commandLoop();
 		return true;
 	}
@@ -1164,6 +1226,7 @@ bool Debugger::instructionHook(uint32_t pc)
 			if (opcode == 0x4E75 || opcode == 0x4E74 || opcode == 0x4E73)
 			{
 				stop("finish completed");
+				if (resumeAfterExecution()) return true;
 				commandLoop();
 				return true;
 			}
@@ -1205,6 +1268,7 @@ bool Debugger::instructionHook(uint32_t pc)
 				return true;
 			}
 			stop("next completed");
+			if (resumeAfterExecution()) return true;
 			commandLoop();
 			return true;
 		}
@@ -1233,7 +1297,7 @@ bool Debugger::instructionHook(uint32_t pc)
 		bool wasScriptOwned = impl_->cycleBreakScriptOwned;
 		impl_->cycleBreakCount = 0; /* one-shot */
 		impl_->cycleBreakScriptOwned = false;
-		impl_->io->write("Breakpoint %u at cycle %" PRIu64 "\n", id, target);
+		impl_->io->write("Breakpoint %u at unit %" PRIu64 "\n", id, target);
 		stop("");
 		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
 		commandLoop();

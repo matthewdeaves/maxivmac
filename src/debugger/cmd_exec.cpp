@@ -13,25 +13,40 @@
 
 #include <cstdio>
 
-void CmdRun(Debugger &dbg, const std::vector<Token> &)
+void CmdRun(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	if (dbg.tryResumeScript(nullptr)) return;
 	dbg.io().write("[running]\n");
 	dbg.setRunning();
 }
 
-void CmdContinue(Debugger &dbg, const std::vector<Token> &)
+void CmdContinue(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	if (dbg.tryResumeScript(nullptr)) return;
 	dbg.io().write("[continuing]\n");
 	dbg.setRunning();
 }
 
+/* The optional count of `step` and `next`; false after an error. */
+static bool ParseCount(Debugger &dbg, const std::vector<Token> &args, uint32_t &n)
+{
+	n = 1;
+	if (args.empty() || args[0].isEnd()) return true;
+	if (!args[0].isNumber() || args[0].numValue == 0 || args[0].numValue > UINT32_MAX)
+	{
+		ScriptError(dbg, "Error: '%s' is not a number of instructions", args[0].text.c_str());
+		return false;
+	}
+	n = static_cast<uint32_t>(args[0].numValue);
+	return NoMoreArgs(dbg, args, 1);
+}
+
 void CmdStep(Debugger &dbg, const std::vector<Token> &args)
 {
-	uint32_t n = 1;
-	if (!args.empty() && args[0].isNumber()) n = args[0].numValue;
-	if (n == 0) n = 1;
+	uint32_t n;
+	if (!ParseCount(dbg, args, n)) return;
 	dbg.setStepping(n);
 }
 
@@ -42,9 +57,8 @@ void CmdStepi(Debugger &dbg, const std::vector<Token> &args)
 
 void CmdNext(Debugger &dbg, const std::vector<Token> &args)
 {
-	uint32_t n = 1;
-	if (!args.empty() && args[0].isNumber()) n = args[0].numValue;
-	if (n == 0) n = 1;
+	uint32_t n;
+	if (!ParseCount(dbg, args, n)) return;
 
 	/* Read opcode at current PC */
 	uint32_t pc = m68k_getPC_public();
@@ -68,8 +82,9 @@ void CmdNext(Debugger &dbg, const std::vector<Token> &args)
 	}
 }
 
-void CmdFinish(Debugger &dbg, const std::vector<Token> &)
+void CmdFinish(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	uint32_t d[8], a[8];
 	m68k_getRegs(d, a);
 	dbg.io().write("[finishing, SP=$%08X]\n", a[7]);
@@ -83,6 +98,7 @@ void CmdUntil(Debugger &dbg, const std::vector<Token> &args)
 		ScriptError(dbg, "Usage: until <addr>");
 		return;
 	}
+	if (!NoMoreArgs(dbg, args, 1)) return;
 
 	uint32_t addr = 0;
 	if (args[0].isNumber())
@@ -111,6 +127,7 @@ void CmdSource(Debugger &dbg, const std::vector<Token> &args)
 		ScriptError(dbg, "Usage: source <path>");
 		return;
 	}
+	if (!NoMoreArgs(dbg, args, 1)) return;
 	if (!SourceFile(dbg, args[0].text))
 		ScriptError(dbg, "Error: cannot source '%s'", args[0].text.c_str());
 }

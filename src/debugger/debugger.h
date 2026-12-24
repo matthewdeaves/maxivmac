@@ -81,7 +81,8 @@ public:
 			Trap,
 			Text,
 			Screen,
-			PowerOff
+			PowerOff,
+			Launch // `launch`: the program named is the one running
 		};
 		Kind kind = Kind::Address;
 
@@ -103,6 +104,7 @@ public:
 		// Timeout: cycle-count deadline (0 = no timeout)
 		ScaledCycleCount timeoutAt = 0;
 		ScaledCycleCount timeoutBudget = 0; // budget the deadline was computed from
+		ScaledCycleCount seenSince = 0; // Launch: since when the program has run
 	};
 
 	struct Watchpoint
@@ -166,6 +168,8 @@ public:
 	// Script resume check: resumes a pending script when a scriptOwned BP fires.
 	// Returns true if the CPU was resumed (caller should return immediately).
 	bool tryResumeScript(const Breakpoint *firedBp);
+	// Resume the script whose step/next/finish/until has just completed
+	bool resumeAfterExecution();
 
 	// Script-mode flag: when true, auto-exit at script EOF.
 	void setScriptMode(bool on);

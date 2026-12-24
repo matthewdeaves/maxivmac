@@ -20,14 +20,10 @@ void CmdDrive(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 
-	if (args[0].text == "mount" && args.size() >= 2)
+	if (args[0].text == "mount" && args.size() >= 2 && !args[1].text.empty())
 	{
 		/* An unquoted path is split at each '/', and would mount the wrong one */
-		if (args.size() > 2 && !args[2].isEnd())
-		{
-			ScriptError(dbg, "usage: drive mount \"<path>\" (quote the path)");
-			return;
-		}
+		if (!NoMoreArgs(dbg, args, 2)) return;
 		int slot = ExtFSMountDrive(args[1].text);
 		if (slot < 0)
 			ScriptFailure(dbg, "mount failed: path invalid or no free slot: %s", args[1].text.c_str());
@@ -36,7 +32,13 @@ void CmdDrive(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else if (args[0].text == "unmount" && args.size() >= 2)
 	{
-		int slot = std::atoi(args[1].text.c_str());
+		if (!NoMoreArgs(dbg, args, 2)) return;
+		if (!args[1].isNumber() || args[1].numValue > 255)
+		{
+			ScriptError(dbg, "usage: drive unmount <slot number>");
+			return;
+		}
+		int slot = static_cast<int>(args[1].numValue);
 		if (!ExtFSUnmountDrive(slot))
 			ScriptFailure(dbg, "slot %d is not mounted", slot);
 		else
@@ -44,6 +46,7 @@ void CmdDrive(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else if (args[0].text == "list")
 	{
+		if (!NoMoreArgs(dbg, args, 1)) return;
 		auto printLine = [](void *ctx, const char *line)
 		{ static_cast<DbgIO *>(ctx)->write("%s\n", line); };
 		ExtFSDriveList(printLine, &io);

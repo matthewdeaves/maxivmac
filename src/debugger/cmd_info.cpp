@@ -71,7 +71,7 @@ static void InfoBreak(Debugger &dbg)
 	/* Cycle-count breakpoint (if set) */
 	if (dbg.cycleBreakCount() != 0)
 	{
-		io.write("%-4u cycle-break y    -           at cycle %" PRIu64 "\n",
+		io.write("%-4u cycle-break y    -           at unit %" PRIu64 "\n",
 				 dbg.cycleBreakId(), dbg.cycleBreakCount());
 	}
 
@@ -111,9 +111,12 @@ static void InfoBreak(Debugger &dbg)
 		case Kind::PowerOff:
 			io.write("%-4u breakpoint  %s    -           power-off\n", bp.id, enb);
 			break;
+		case Kind::Launch:
+			io.write("%-4u launch      %s    -           %s\n", bp.id, enb, bp.what.c_str());
+			break;
 		}
 		if (bp.temporary) io.write("     temporary\n");
-		if (bp.timeoutAt != 0) io.write("     timeout at cycle %" PRIu64 "\n", bp.timeoutAt);
+		if (bp.timeoutAt != 0) io.write("     timeout at unit %" PRIu64 "\n", bp.timeoutAt);
 		if (!bp.condition.empty()) io.write("     condition: %s\n", bp.condition.c_str());
 		if (!bp.commands.empty()) io.write("     %zu auto-command(s)\n", bp.commands.size());
 		if (bp.ignoreCount > 0) io.write("     ignore next: %u\n", bp.ignoreCount);
@@ -192,7 +195,10 @@ static void InfoGlobals(Debugger &dbg, const std::vector<Token> &args)
 		{
 			prefixStr = args[i].text;
 			prefix = prefixStr;
+			continue;
 		}
+		NoMoreArgs(dbg, args, i);
+		return;
 	}
 
 	if (!sectionFilter.empty())
@@ -493,6 +499,9 @@ static void InfoScript(Debugger &dbg)
 		case Kind::PowerOff:
 			io.write("  wait bp %u: power-off (%s)\n", bp.id, enb);
 			break;
+		case Kind::Launch:
+			io.write("  wait bp %u: %s (%s)\n", bp.id, bp.what.c_str(), enb);
+			break;
 		case Kind::Address:
 			io.write("  wait bp %u: address $%08X (%s)\n", bp.id, bp.address, enb);
 			break;
@@ -538,6 +547,17 @@ void CmdInfo(Debugger &dbg, const std::vector<Token> &args)
 	}
 
 	auto &sub = args[0].text;
+	/* How many words each sub-command has a use for (globals checks its own) */
+	const bool takesOne = sub == "traps" || sub == "symbol" || sub == "types" ||
+						  sub == "console" || sub == "text";
+	if (sub != "globals" && !NoMoreArgs(dbg, args, takesOne ? 2 : 1)) return;
+	if (args.size() > 1 && !args[1].isEnd() &&
+		((sub == "console" && !args[1].isWord("clear")) || (sub == "text" && !args[1].isNumber()) ||
+		 ((sub == "traps" || sub == "types") && !args[1].isWord())))
+	{
+		NoMoreArgs(dbg, args, 1);
+		return;
+	}
 	if (sub == "break" || sub == "b")
 		InfoBreak(dbg);
 	else if (sub == "reg" || sub == "r")
@@ -574,8 +594,9 @@ void CmdInfo(Debugger &dbg, const std::vector<Token> &args)
 					sub.c_str());
 }
 
-void CmdBacktrace(Debugger &dbg, const std::vector<Token> &)
+void CmdBacktrace(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 
 	uint32_t d[8], a[8];
 	m68k_getRegs(d, a);
@@ -626,70 +647,85 @@ void CmdBacktrace(Debugger &dbg, const std::vector<Token> &)
 	if (frame == 1) dbg.io().write("  (no return addresses found on stack)\n");
 }
 
+static constexpr const char *kLogUsage =
+	"Usage: log \"message\" | log [N] | log grep <pattern> | log file [<path>|off]";
+
+/* log file [<path>|off] */
+static void LogFile(Debugger &dbg, const std::vector<Token> &args)
+{
+	if (!NoMoreArgs(dbg, args, 2)) return;
+	if (args.size() < 2 || args[1].isEnd())
+	{
+		if (dbg.io().hasLogFile())
+			dbg.io().write("logging to %s\n", dbg.io().logFilePath().c_str());
+		else
+			dbg.io().write("no log file active\n");
+		return;
+	}
+	if (args[1].isWord("off"))
+	{
+		dbg.io().closeLogFile();
+		dbg.io().write("log file closed\n");
+		return;
+	}
+	const std::string &path = args[1].text;
+	if (dbg.io().setLogFile(path.c_str()))
+		dbg.io().write("logging to %s\n", path.c_str());
+	else
+		ScriptFailure(dbg, "cannot open '%s' for writing", path.c_str());
+}
+
+static void LogGrep(Debugger &dbg, const std::string &pattern)
+{
+	const auto &lines = extnDbgConsoleLines();
+	int count = 0;
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		if (lines[i].find(pattern) != std::string::npos)
+		{
+			dbg.io().write("[%zu] %s\n", i, lines[i].c_str());
+			++count;
+		}
+	}
+	if (count == 0) dbg.io().write("(no matching lines)\n");
+}
+
+/* log "message" writes a line into the script's output; the other forms show
+   what the guest has logged. */
 void CmdLog(Debugger &dbg, const std::vector<Token> &args)
 {
-	/* log "message" — timestamped line for script output */
-	if (!args.empty() && args[0].quoted)
+	const bool none = args.empty() || args[0].isEnd();
+	if (!none && args[0].quoted)
 	{
-		ScriptLogMessage(dbg, args);
+		if (NoMoreArgs(dbg, args, 1)) ScriptLogMessage(dbg, args);
 		return;
 	}
-
-	/* log file <path> — start logging to file */
-	if (!args.empty() && args[0].isWord("file"))
+	if (!none && args[0].isWord("file"))
 	{
-		if (args.size() < 2 || args[1].isEnd())
-		{
-			if (dbg.io().hasLogFile())
-				dbg.io().write("logging to %s\n", dbg.io().logFilePath().c_str());
-			else
-				dbg.io().write("no log file active\n");
-			return;
-		}
-		if (args[1].isWord("off"))
-		{
-			dbg.io().closeLogFile();
-			dbg.io().write("log file closed\n");
-			return;
-		}
-		std::string path(args[1].text);
-		if (dbg.io().setLogFile(path.c_str()))
-			dbg.io().write("logging to %s\n", path.c_str());
-		else
-			ScriptFailure(dbg, "cannot open '%s' for writing", path.c_str());
+		LogFile(dbg, args);
 		return;
 	}
+	if (!none && args[0].isWord("grep") && args.size() >= 2 && !args[1].isEnd())
+	{
+		if (NoMoreArgs(dbg, args, 2)) LogGrep(dbg, args[1].text);
+		return;
+	}
+	if (!none && !args[0].isNumber())
+	{
+		ScriptError(dbg, "%s", kLogUsage);
+		return;
+	}
+	if (!none && !NoMoreArgs(dbg, args, 1)) return;
 
+	/* log [N] — show last N lines (default 20) */
 	const auto &lines = extnDbgConsoleLines();
-
 	if (lines.empty())
 	{
 		dbg.io().write("(no guest log lines)\n");
 		return;
 	}
-
-	/* log grep <pattern> */
-	if (!args.empty() && args[0].isWord("grep") && args.size() >= 2 && !args[1].isEnd())
-	{
-		std::string_view pattern = args[1].text;
-		int count = 0;
-		for (size_t i = 0; i < lines.size(); ++i)
-		{
-			if (lines[i].find(pattern) != std::string::npos)
-			{
-				dbg.io().write("[%zu] %s\n", i, lines[i].c_str());
-				++count;
-			}
-		}
-		if (count == 0) dbg.io().write("(no matching lines)\n");
-		return;
-	}
-
-	/* log [N] — show last N lines (default 20) */
-	int count = 20;
-	if (!args.empty() && args[0].isNumber()) count = static_cast<int>(args[0].numValue);
-
-	size_t start = (lines.size() > static_cast<size_t>(count)) ? (lines.size() - count) : 0;
+	const size_t count = none ? 20 : static_cast<size_t>(args[0].numValue);
+	const size_t start = lines.size() > count ? lines.size() - count : 0;
 	for (size_t i = start; i < lines.size(); ++i)
 		dbg.io().write("[%zu] %s\n", i, lines[i].c_str());
 }

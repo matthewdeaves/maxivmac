@@ -13,8 +13,9 @@
 
 void CmdHelp(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (!args.empty() && args[0].isWord())
+	if (!args.empty() && !args[0].isEnd())
 	{
+		if (!NoMoreArgs(dbg, args, 1)) return;
 		/* Detailed help for a specific command */
 		auto *table = dbg.commandTable();
 		int n = dbg.commandTableSize();
@@ -69,22 +70,28 @@ void CmdHelp(Debugger &dbg, const std::vector<Token> &args)
 	dbg.io().write("Empty line repeats last command. 'help <cmd>' for details.\n");
 }
 
-void CmdQuit(Debugger &dbg, const std::vector<Token> &)
+void CmdQuit(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	dbg.io().write("Quitting.\n");
 	std::exit(0);
 }
 
+/* exit [status]: what a shell can pass on is 0 to 255. */
 void CmdExit(Debugger &dbg, const std::vector<Token> &args)
 {
 	int code = 0;
-	if (!args.empty() && args[0].isNumber())
-		code = static_cast<int>(args[0].numValue);
-	else if (!args.empty() && !args[0].isEnd())
+	if (!args.empty() && !args[0].isEnd())
 	{
-		ScriptError(dbg, "Usage: exit [status]");
-		return;
+		if (!args[0].isNumber() || args[0].numValue > 255)
+		{
+			ScriptError(dbg, "Usage: exit [status]   (0 to 255)");
+			return;
+		}
+		if (!NoMoreArgs(dbg, args, 1)) return;
+		code = static_cast<int>(args[0].numValue);
 	}
+
 	dbg.io().write("Exiting with code %d\n", code);
 	std::exit(code);
 }

@@ -72,6 +72,22 @@ std::string JoinHyphenatedName(const std::vector<Token> &args, size_t &count)
 	return name;
 }
 
+std::string JoinTokens(const std::vector<Token> &args, size_t from, size_t to)
+{
+	std::string out;
+	for (size_t i = from; i < to && i < args.size() && !args[i].isEnd(); ++i)
+	{
+		if (i > from && !args[i].glued) out += ' ';
+		out += args[i].text;
+	}
+	return out;
+}
+
+static bool IsBlank(char c)
+{
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
 std::vector<Token> Tokenize(std::string_view line)
 {
 	std::vector<Token> tokens;
@@ -81,24 +97,46 @@ std::vector<Token> Tokenize(std::string_view line)
 	while (pos < len)
 	{
 		/* Skip whitespace */
-		while (pos < len && line[pos] == ' ')
+		const int before = pos;
+		while (pos < len && IsBlank(line[pos]))
 			++pos;
 		if (pos >= len) break;
+		const bool glued = pos == before && !tokens.empty();
 
 		char c = line[pos];
+
+		/* "# ..." after a command is a comment (#100 and #-5 are not) */
+		if (c == '#' && !glued && !tokens.empty() && (pos + 1 >= len || IsBlank(line[pos + 1])))
+			break;
+		const size_t made = tokens.size();
+		struct MarkGlued /* every branch below adds at most one token */
+		{
+			std::vector<Token> &toks;
+			size_t made;
+			bool glued;
+			~MarkGlued()
+			{
+				if (toks.size() > made) toks.back().glued = glued;
+			}
+		} mark{tokens, made, glued};
 
 		/* Quoted string — everything between quotes is one Word token */
 		if (c == '"')
 		{
 			++pos; /* skip opening quote */
-			int start = pos;
-			while (pos < len && line[pos] != '"')
-				++pos;
 			Token t;
 			t.kind = Token::Kind::Word;
-			t.text = std::string(line.substr(start, pos - start));
+			/* \" and \\ stand for the second character; any other
+			   backslash is an ordinary one */
+			while (pos < len && line[pos] != '"')
+			{
+				if (line[pos] == '\\' && pos + 1 < len && (line[pos + 1] == '"' || line[pos + 1] == '\\'))
+					++pos;
+				t.text += line[pos++];
+			}
 			t.numValue = 0;
 			t.quoted = true;
+			t.unterminated = pos >= len;
 			tokens.push_back(std::move(t));
 			if (pos < len) ++pos; /* skip closing quote */
 			continue;
@@ -193,8 +231,16 @@ std::vector<Token> Tokenize(std::string_view line)
 			continue;
 		}
 
-		/* Unknown character — skip */
-		++pos;
+		/* Anything else is kept, so that the command it is given to can
+		   refuse it instead of it silently disappearing */
+		{
+			Token t;
+			t.kind = Token::Kind::Operator;
+			t.text = std::string(1, c);
+			t.numValue = 0;
+			tokens.push_back(std::move(t));
+			++pos;
+		}
 	}
 
 	/* Sentinel */

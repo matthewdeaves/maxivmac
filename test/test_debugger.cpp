@@ -988,3 +988,19 @@ TEST_CASE("debug server socket is owner-only and the umask is restored")
 	unlink(path.c_str());
 }
 #endif
+
+TEST_CASE("a quoted string may hold a quote and a backslash")
+{
+	auto tokens = Tokenize(R"(type "say \"hi\" C:\\ a\b")");
+	REQUIRE(tokens.size() == 3);
+	CHECK(tokens[1].text == R"(say "hi" C:\ a\b)");
+	CHECK_FALSE(tokens[1].unterminated);
+}
+
+TEST_CASE("tokens are joined as they were written")
+{
+	const auto t = Tokenize("(a0 + 22).w == $8300");
+	CHECK(JoinTokens(t, 0) == "(a0 + 22).w == $8300");
+	CHECK(JoinTokens(Tokenize("4E56 0000"), 0) == "4E56 0000");
+	CHECK(JoinTokens(Tokenize("a b c"), 1, 2) == "b");
+}

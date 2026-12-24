@@ -37,6 +37,8 @@ static bool RunTokens(Debugger &dbg, const std::vector<Token> &toks)
 
 /* ── if ─────────────────────────────────────────────── */
 
+// Over STYLE.md's function length limit: parsing of one command's syntax, in
+// the order its words are written.
 void CmdIf(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd())
@@ -54,7 +56,7 @@ void CmdIf(Debugger &dbg, const std::vector<Token> &args)
 		size_t used;
 		if (idx < args.size() && !args[idx].isWord("then") && !args[idx].isEnd())
 		{
-			if (!ParseDurationTokens(args, idx, hz, window, used))
+			if (!ParseScriptTime(args, idx, window, used))
 			{
 				ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
 				return;
@@ -108,6 +110,7 @@ void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (!args.empty() && args[0].isWord("list"))
 	{
+		if (!NoMoreArgs(dbg, args, 1)) return;
 		if (s_handlers.empty()) dbg.io().write("No text handlers\n");
 		for (auto &h : s_handlers)
 			dbg.io().write("  %u: on text \"%s\"%s do %s   (%s)\n", h.id, h.pattern.c_str(),
@@ -116,6 +119,7 @@ void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (!args.empty() && args[0].isWord("clear"))
 	{
+		if (!NoMoreArgs(dbg, args, 1)) return;
 		s_handlers.clear();
 		dbg.io().write("Cleared the text handlers\n");
 		return;

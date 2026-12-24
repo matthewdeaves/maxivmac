@@ -131,13 +131,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 	else
 	{
 		/* Build expression string from remaining tokens */
-		std::string exprStr;
-		for (int i = argIdx; i < static_cast<int>(args.size()); ++i)
-		{
-			if (args[i].isEnd()) break;
-			if (!exprStr.empty()) exprStr += ' ';
-			exprStr += args[i].text;
-		}
+		const std::string exprStr = JoinTokens(args, argIdx);
 		auto ctx = MakeLiveContext();
 		std::string err;
 		if (!ExprEval(exprStr, ctx, addr, err))
@@ -264,7 +258,7 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 	for (auto &tok : args)
 	{
 		if (tok.isEnd()) break;
-		if (!exprStr.empty()) exprStr += ' ';
+		if (!exprStr.empty() && !tok.glued) exprStr += ' ';
 		exprStr += tok.text;
 	}
 
@@ -323,6 +317,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 			{
 			case SettingType::Bool:
 			{
+				if (!NoMoreArgs(dbg, args, nameToks + 1)) return;
 				bool v;
 				const Token &a1 = args[nameToks];
 				if (a1.isWord("on") || a1.isWord("true") || a1.isWord("yes") ||
@@ -349,12 +344,13 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 				// (scheduler units; see ScriptUnitsPerSecond()).
 				uint64_t units;
 				size_t used;
-				if (!ParseDurationTokens(args, nameToks, ScriptUnitsPerSecond(), units, used))
+				if (!ParseScriptTime(args, nameToks, units, used))
 				{
 					ScriptError(dbg, "Expected number or duration for '%.*s'",
 								   static_cast<int>(d.name.size()), d.name.data());
 					return;
 				}
+				if (!NoMoreArgs(dbg, args, nameToks + used)) return;
 				SettingSetUInt64(name, units);
 				std::string val;
 				SettingFormat(name, val);
@@ -396,13 +392,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 	}
 
 	/* Parse value expression */
-	std::string valStr;
-	for (int i = eqIdx + 1; i < static_cast<int>(args.size()); ++i)
-	{
-		if (args[i].isEnd()) break;
-		if (!valStr.empty()) valStr += ' ';
-		valStr += args[i].text;
-	}
+	const std::string valStr = JoinTokens(args, eqIdx + 1);
 	auto ctx = MakeLiveContext();
 	uint32_t val;
 	std::string err;
@@ -415,25 +405,18 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 	/* Target is memory: *addr or *addr.w or *addr.l */
 	if (args[0].isOperator("*"))
 	{
-		/* Parse address from tokens between * and = */
-		std::string addrStr;
+		/* Address between * and =, with an optional .b/.w/.l size at the end */
+		std::string addrStr = JoinTokens(args, 1, eqIdx);
 		int sizeBytes = 1; /* default byte */
-		for (int i = 1; i < eqIdx; ++i)
+		const size_t n = addrStr.size();
+		if (n > 2 && addrStr[n - 2] == '.')
 		{
-			if (args[i].isEnd()) break;
-			/* Check for .w .l suffix */
-			if (args[i].text == ".w")
+			const char sz = addrStr[n - 1];
+			if (sz == 'b' || sz == 'w' || sz == 'l')
 			{
-				sizeBytes = 2;
-				continue;
+				sizeBytes = sz == 'b' ? 1 : (sz == 'w' ? 2 : 4);
+				addrStr.resize(n - 2);
 			}
-			if (args[i].text == ".l")
-			{
-				sizeBytes = 4;
-				continue;
-			}
-			if (!addrStr.empty()) addrStr += ' ';
-			addrStr += args[i].text;
 		}
 
 		uint32_t addr;
@@ -470,6 +453,25 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 	ScriptError(dbg, "Cannot parse target");
 }
 
+/* "4E56", "$4E56" or "0x4E56": one byte for every two hex digits.  A single
+   digit is a byte; with a prefix an odd count takes a leading zero. */
+static bool AppendHexBytes(const std::string &word, std::vector<int> &pattern)
+{
+	const bool dollar = !word.empty() && word[0] == '$';
+	const bool zeroX = word.size() > 2 && word[0] == '0' && (word[1] == 'x' || word[1] == 'X');
+	std::string hex = word.substr(dollar ? 1 : (zeroX ? 2 : 0));
+	if (hex.empty() || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+		return false;
+	if (hex.size() % 2 != 0)
+	{
+		if (hex.size() > 1 && !dollar && !zeroX) return false;
+		hex.insert(0, 1, '0');
+	}
+	for (size_t i = 0; i < hex.size(); i += 2)
+		pattern.push_back(std::stoi(hex.substr(i, 2), nullptr, 16));
+	return true;
+}
+
 void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 {
 
@@ -498,53 +500,36 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 	/* Build pattern from remaining tokens */
 	std::vector<int> pattern; /* -1 = wildcard, 0-255 = byte */
 
-	for (int i = 2; i < static_cast<int>(args.size()); ++i)
+	for (size_t i = 2; i < args.size() && !args[i].isEnd();)
 	{
-		if (args[i].isEnd()) break;
-		auto &text = args[i].text;
-
-		/* Check for quoted string */
-		if (text.size() >= 2 && text[0] == '"' && text.back() == '"')
+		/* A quoted string: its bytes */
+		if (args[i].quoted)
 		{
-			for (size_t j = 1; j + 1 < text.size(); ++j)
-				pattern.push_back(static_cast<uint8_t>(text[j]));
+			for (char c : args[i].text)
+				pattern.push_back(static_cast<uint8_t>(c));
+			++i;
 			continue;
 		}
 
-		/* ?? wildcard */
-		if (text == "??")
+		/* One word as written ("4E56" is two tokens to the tokenizer) */
+		size_t next = i + 1;
+		while (next < args.size() && !args[next].isEnd() && args[next].glued &&
+			   !args[next].quoted)
+			++next;
+		const std::string word = JoinTokens(args, i, next);
+		i = next;
+
+		if (word == "??")
 		{
-			pattern.push_back(-1);
+			pattern.push_back(-1); /* wildcard */
 			continue;
 		}
-
-		/* Hex byte pair */
-		uint32_t val;
-		if (ParseNumber(text, val))
+		if (!AppendHexBytes(word, pattern))
 		{
-			if (val <= 0xFF)
-			{
-				pattern.push_back(static_cast<int>(val));
-			}
-			else
-			{
-				/* Multi-byte number: push bytes big-endian */
-				if (val > 0xFFFF)
-				{
-					pattern.push_back(static_cast<int>((val >> 24) & 0xFF));
-					pattern.push_back(static_cast<int>((val >> 16) & 0xFF));
-				}
-				if (val > 0xFF)
-				{
-					pattern.push_back(static_cast<int>((val >> 8) & 0xFF));
-				}
-				pattern.push_back(static_cast<int>(val & 0xFF));
-			}
-			continue;
+			ScriptError(dbg, "Cannot parse pattern element '%s' (hex bytes, ?? or \"text\")",
+						word.c_str());
+			return;
 		}
-
-		ScriptError(dbg, "Cannot parse pattern element '%s'", text.c_str());
-		return;
 	}
 
 	if (pattern.empty())
@@ -593,6 +578,9 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 
+	const bool plusLen = args.size() > 2 && args[1].isOperator("+") && args[2].isNumber();
+	if (!NoMoreArgs(dbg, args, plusLen ? 3 : 2)) return;
+
 	auto ctx = MakeLiveContext();
 	std::string err;
 
@@ -606,7 +594,9 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 	uint32_t end = start + 64; /* default: 64 bytes */
 	if (args.size() >= 2 && !args[1].isEnd())
 	{
-		if (!args[1].text.empty() && args[1].text[0] == '+')
+		if (plusLen) /* the tokenizer splits "+64" */
+			end = start + static_cast<uint32_t>(args[2].numValue);
+		else if (!args[1].text.empty() && args[1].text[0] == '+')
 		{
 			/* disas $start +len */
 			uint32_t len;
@@ -647,6 +637,7 @@ void CmdShow(Debugger &dbg, const std::vector<Token> &args)
 		/* Show a specific setting */
 		size_t nameToks = 0;
 		const std::string name = JoinHyphenatedName(args, nameToks);
+		if (!NoMoreArgs(dbg, args, nameToks)) return;
 		std::string val;
 		if (SettingFormat(name, val))
 		{
@@ -659,6 +650,7 @@ void CmdShow(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	/* Show all settings */
 	auto &defs = SettingsList();
 	for (auto &d : defs)

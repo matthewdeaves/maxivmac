@@ -13,6 +13,7 @@
 #include "debugger/text_history.h"
 
 #include "core/exit_status.h"
+#include "core/extn_extfs.h"
 #include "core/machine.h"
 #include "core/ict_scheduler.h"
 #include "core/rig.h"
@@ -23,6 +24,7 @@
 #include "util/macroman.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cinttypes>
 #include <cstdarg>
 #include <cstdlib>
@@ -106,15 +108,114 @@ void ScriptFailure(Debugger &dbg, const char *fmt, ...)
 	va_end(ap);
 }
 
+bool NoMoreArgs(Debugger &dbg, const std::vector<Token> &args, size_t idx)
+{
+	if (idx >= args.size() || args[idx].isEnd()) return true;
+	const std::string rest = JoinTokens(args, idx); // the surplus as it was written
+	ScriptError(dbg, "Error: unexpected '%s' (quote text and paths that hold spaces or '/')",
+				rest.c_str());
+	return false;
+}
+
+static ScaledCycleCount ScriptUnitsPerGuestTick();
+
+bool ParseScriptTime(const std::vector<Token> &args, size_t idx, uint64_t &out, size_t &used)
+{
+	return ParseDurationTokens(args, idx, ScriptUnitsPerSecond(), out, used,
+							   ScriptUnitsPerGuestTick());
+}
+
+/* The message for a time that ParseScriptTime() would not take. */
+static void TimeError(Debugger &dbg, const std::vector<Token> &args, size_t idx, const char *what)
+{
+	std::string text;
+	if (idx < args.size() && !args[idx].isEnd()) text = args[idx].text;
+	if (idx + 1 < args.size() && args[idx + 1].glued && !args[idx + 1].isEnd())
+		text += args[idx + 1].text;
+	ScriptError(dbg,
+				"Error: cannot parse %s '%s' (use 5s, 500ms, 2t (guest ticks), 100k, 1M, off "
+				"or a number of units)",
+				what, text.c_str());
+}
+
+/* How long `launch` gives the program to appear, unless told otherwise. */
+static constexpr uint64_t kLaunchTicks = 20 * 60; // 20 s of guest time
+
+extern uint8_t get_vm_byte(uint32_t addr); // cpu/m68k.cpp
+
+static constexpr uint32_t kCurApName = 0x0910; // Str31: the running application
+/* The application's resource file.  _Launch writes CurApName before it finds
+   out whether it can start the program, and leaves -1 here when it cannot (the
+   Finder then shows "busy or damaged" until a button is pressed). */
+static constexpr uint32_t kCurApRefNum = 0x0900;
+/* How long both have to hold, so that the moment between the two is not read
+   as success. */
+static constexpr uint64_t kLaunchSettleTicks = 30;
+
+static std::string RunningApplication()
+{
+	std::string name;
+	const uint8_t len = std::min<uint8_t>(get_vm_byte(kCurApName), 31);
+	for (uint8_t i = 1; i <= len; ++i)
+		name += static_cast<char>(get_vm_byte(kCurApName + i));
+	return name;
+}
+
+static bool HasResourceFile()
+{
+	const int16_t refNum =
+		static_cast<int16_t>(get_vm_byte(kCurApRefNum) << 8 | get_vm_byte(kCurApRefNum + 1));
+	return refNum > 0;
+}
+
+static std::string PrintableName(const std::string &macRoman)
+{
+	return UTF8FromMacRoman({reinterpret_cast<const uint8_t *>(macRoman.data()), macRoman.size()});
+}
+
+/* HFS names ignore case (ASCII is what a script can be expected to write). */
+static bool SameName(const std::string &a, const std::string &b)
+{
+	return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y)
+					  { return std::tolower(x) == std::tolower(y); });
+}
+
+/* Once per tick: has a launched program appeared? */
+static void CheckLaunches(Debugger &dbg)
+{
+	if (ExtFS_GuestCmdPending()) return; // the guest has not taken it yet
+	for (auto &bp : dbg.breakpoints())
+	{
+		if (bp.kind != Debugger::Breakpoint::Kind::Launch || !bp.enabled) continue;
+		if (!SameName(RunningApplication(), bp.textPattern) || !HasResourceFile())
+		{
+			bp.seenSince = 0;
+			continue;
+		}
+		if (bp.seenSince == 0) bp.seenSince = g_ict.getCurrent();
+		if (g_ict.getCurrent() - bp.seenSince < kLaunchSettleTicks * ScriptUnitsPerGuestTick())
+			continue;
+		const bool scriptOwned = bp.scriptOwned;
+		dbg.io().write("Launched: %s\n", bp.what.c_str());
+		dbg.deleteById(bp.id);
+		if (scriptOwned) // the script (or the prompt) was waiting for this
+		{
+			dbg.stop("");
+			dbg.tryResumeScript(nullptr);
+		}
+		return;
+	}
+}
+
 static void WaitUsage(Debugger &dbg)
 {
 	ScriptError(dbg, "Usage: wait text \"pattern\" [timeout]\n"
-					 "       wait screen \"ref.png\" [timeout] [pct]\n"
+					 "       wait screen \"ref.png\" [timeout] [percent]\n"
 					 "       wait for <duration>\n"
 					 "       wait off [timeout]\n"
 					 "       wait <addr|symbol> [timeout]\n"
 					 "       wait trap <name> [timeout]\n"
-					 "  duration/timeout: 5s, 500ms, 1M, 100k, off, or raw units");
+					 "  duration/timeout: 5s, 500ms, 2t (guest ticks), 1M, 100k, off, or raw units");
 }
 
 /* Parse an optional timeout at args[idx]; advances idx past it.  Absent: the
@@ -128,9 +229,9 @@ static bool ParseWaitBudget(Debugger &dbg, const std::vector<Token> &args, size_
 	if (args[idx].isWord("recent")) return true; // no timeout given
 	uint64_t v;
 	size_t used;
-	if (!ParseDurationTokens(args, idx, ScriptUnitsPerSecond(), v, used))
+	if (!ParseScriptTime(args, idx, v, used))
 	{
-		ScriptError(dbg, "Error: cannot parse timeout (use 5s, 500ms, 1M, off or a number)");
+		TimeError(dbg, args, idx, "timeout");
 		return false;
 	}
 	idx += used;
@@ -154,16 +255,17 @@ static bool ParseDeadline(Debugger &dbg, const std::vector<Token> &args, size_t 
 static bool CheckRecentText(Debugger &dbg, const std::vector<Token> &args, size_t idx,
 							const std::string &pattern)
 {
-	if (idx >= args.size() || !args[idx].isWord("recent")) return true;
+	if (idx >= args.size() || !args[idx].isWord("recent")) return NoMoreArgs(dbg, args, idx);
 	const uint64_t hz = ScriptUnitsPerSecond();
 	uint64_t window = kDefaultRecentSeconds * hz;
-	size_t used;
+	size_t used = 0;
 	if (idx + 1 < args.size() && !args[idx + 1].isEnd() &&
-		!ParseDurationTokens(args, idx + 1, hz, window, used))
+		!ParseScriptTime(args, idx + 1, window, used))
 	{
-		ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
+		TimeError(dbg, args, idx + 1, "the window after 'recent'");
 		return false;
 	}
+	if (!NoMoreArgs(dbg, args, idx + 1 + used)) return false;
 	ScaledCycleCount now = g_ict.getCurrent();
 	uint64_t since = (window == 0 || window > now) ? 0 : now - window;
 	auto *rec = ScriptTextHistory().find(pattern, since);
@@ -177,7 +279,7 @@ static bool CheckRecentText(Debugger &dbg, const std::vector<Token> &args, size_
    nothing to arm (an error was printed, or the condition already holds). */
 static bool WaitForText(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
 {
-	if (args.size() < 2 || args[1].isEnd())
+	if (args.size() < 2 || args[1].isEnd() || args[1].text.empty())
 	{
 		WaitUsage(dbg);
 		return false;
@@ -188,6 +290,34 @@ static bool WaitForText(Debugger &dbg, const std::vector<Token> &args, Debugger:
 	size_t idx = 2;
 	if (!ParseDeadline(dbg, args, idx, bp)) return false;
 	return CheckRecentText(dbg, args, idx, bp.textPattern);
+}
+
+/* A number written after a picture, without a unit: how much of it has to
+   match, in percent ("95" or "95%"). */
+static bool IsPercent(const std::vector<Token> &args, size_t idx)
+{
+	if (!args[idx].isNumber()) return false;
+	if (idx + 1 < args.size() && args[idx + 1].isOperator("%")) return true;
+	if (idx + 1 < args.size() && args[idx + 1].isWord() &&
+		(IsDurationUnit(args[idx + 1].text) || args[idx + 1].glued))
+		return false;
+	/* 0 has always meant "no timeout"; above 100 it can only be units */
+	return args[idx].numValue >= 1 && args[idx].numValue <= 100;
+}
+
+bool ParseScreenPercent(Debugger &dbg, const std::vector<Token> &args, size_t &idx,
+						ScreenMatcher &matcher)
+{
+	if (!args[idx].isNumber() || args[idx].numValue > 100)
+	{
+		ScriptError(dbg, "Error: the match percentage after a picture is 0 to 100, not '%s'",
+					args[idx].text.c_str());
+		return false;
+	}
+	matcher.threshold = static_cast<float>(args[idx].numValue);
+	++idx;
+	if (idx < args.size() && args[idx].isOperator("%")) ++idx;
+	return true;
 }
 
 static bool WaitForScreen(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
@@ -204,11 +334,27 @@ static bool WaitForScreen(Debugger &dbg, const std::vector<Token> &args, Debugge
 		ScriptError(dbg, "Error: cannot load reference PNG '%s'", args[1].text.c_str());
 		return false;
 	}
+	/* A timeout and a percentage, each at most once, in either order */
 	size_t idx = 2;
-	if (!ParseDeadline(dbg, args, idx, bp)) return false;
-	// Optional threshold
-	if (idx < args.size() && args[idx].isNumber())
-		bp.screenMatcher.threshold = static_cast<float>(args[idx].numValue);
+	bool havePercent = false, haveTime = false;
+	ScaledCycleCount budget = ScriptDefaultTimeout();
+	while (idx < args.size() && !args[idx].isEnd())
+	{
+		if (!havePercent && (IsPercent(args, idx) || haveTime))
+		{
+			if (!ParseScreenPercent(dbg, args, idx, bp.screenMatcher)) return false;
+			havePercent = true;
+		}
+		else if (!haveTime)
+		{
+			if (!ParseWaitBudget(dbg, args, idx, budget)) return false;
+			haveTime = true;
+		}
+		else
+			return NoMoreArgs(dbg, args, idx);
+	}
+	bp.timeoutBudget = budget;
+	bp.timeoutAt = budget == 0 ? 0 : g_ict.getCurrent() + budget;
 	return true;
 }
 
@@ -218,11 +364,17 @@ static void WaitForDuration(Debugger &dbg, const std::vector<Token> &args)
 	const uint64_t hz = ScriptUnitsPerSecond();
 	uint64_t dur;
 	size_t used;
-	if (!ParseDurationTokens(args, 1, hz, dur, used))
+	if (args.size() < 2 || args[1].isEnd())
 	{
 		WaitUsage(dbg);
 		return;
 	}
+	if (!ParseScriptTime(args, 1, dur, used))
+	{
+		TimeError(dbg, args, 1, "duration");
+		return;
+	}
+	if (!NoMoreArgs(dbg, args, 1 + used)) return;
 	ScaledCycleCount target = g_ict.getCurrent() + dur;
 	uint32_t id = dbg.setCycleBreak(target, true);
 	dbg.io().write("Waiting %'" PRIu64 " units = %.3f s emulated (bp %u)...\n", dur,
@@ -249,7 +401,7 @@ static bool WaitForTrap(Debugger &dbg, const std::vector<Token> &args, Debugger:
 	bp.trapWord = trapWord;
 	bp.subtrapSelector = subtrapSel;
 	size_t idx = 2;
-	return ParseDeadline(dbg, args, idx, bp);
+	return ParseDeadline(dbg, args, idx, bp) && NoMoreArgs(dbg, args, idx);
 }
 
 static bool WaitForAddress(Debugger &dbg, const std::vector<Token> &args, Debugger::Breakpoint &bp)
@@ -286,7 +438,7 @@ static bool WaitForAddress(Debugger &dbg, const std::vector<Token> &args, Debugg
 		bp.address = addr;
 	}
 	size_t idx = 1;
-	return ParseDeadline(dbg, args, idx, bp);
+	return ParseDeadline(dbg, args, idx, bp) && NoMoreArgs(dbg, args, idx);
 }
 
 /* Add the breakpoint a wait is for and let the machine run. */
@@ -329,7 +481,7 @@ static void DoWait(Debugger &dbg, const std::vector<Token> &args, bool expect)
 	{
 		bp.kind = Debugger::Breakpoint::Kind::PowerOff;
 		size_t idx = 1;
-		arm = ParseDeadline(dbg, args, idx, bp);
+		arm = ParseDeadline(dbg, args, idx, bp) && NoMoreArgs(dbg, args, idx);
 	}
 	else if (args[0].isWord("for"))
 		WaitForDuration(dbg, args);
@@ -355,7 +507,7 @@ void CmdExpect(Debugger &dbg, const std::vector<Token> &args)
 	{
 		ScriptError(dbg,
 					"Usage: expect text \"pattern\" [timeout] [recent [window]]\n"
-					"       expect screen \"ref.png\" [timeout] [pct]");
+					"       expect screen \"ref.png\" [timeout] [percent]");
 		return;
 	}
 	DoWait(dbg, args, true);
@@ -380,6 +532,7 @@ void CmdClear(Debugger &dbg, const std::vector<Token> &args)
 		ScriptError(dbg, "Usage: clear text   (forget the text drawn so far; see wait text ... recent)");
 		return;
 	}
+	if (!NoMoreArgs(dbg, args, 1)) return;
 	ScriptTextHistory().clear();
 	dbg.io().write("Cleared the recent-text buffer\n");
 }
@@ -388,11 +541,17 @@ void CmdTimeout(Debugger &dbg, const std::vector<Token> &args)
 {
 	uint64_t units;
 	size_t used;
-	if (!ParseDurationTokens(args, 0, ScriptUnitsPerSecond(), units, used))
+	if (args.empty() || args[0].isEnd())
 	{
-		ScriptError(dbg, "Usage: timeout <duration>   (5s, 500ms, 1M, off, or raw units)");
+		ScriptError(dbg, "Usage: timeout <duration>   (5s, 500ms, 2t, 1M, off, or raw units)");
 		return;
 	}
+	if (!ParseScriptTime(args, 0, units, used))
+	{
+		TimeError(dbg, args, 0, "timeout");
+		return;
+	}
+	if (!NoMoreArgs(dbg, args, used)) return;
 	SettingSetUInt64("default-timeout", units);
 	std::string val;
 	SettingFormat("default-timeout", val);
@@ -402,7 +561,11 @@ void CmdTimeout(Debugger &dbg, const std::vector<Token> &args)
 void CmdFail(Debugger &dbg, const std::vector<Token> &args)
 {
 	std::string msg = "script failed";
-	if (!args.empty() && !args[0].isEnd()) msg = args[0].text;
+	if (!args.empty() && !args[0].isEnd())
+	{
+		if (!NoMoreArgs(dbg, args, 1)) return;
+		msg = args[0].text;
+	}
 
 	dbg.io().write("FAIL: %s\n", msg.c_str());
 	PrintFailureContext(dbg, CurrentOrigin(dbg));
@@ -418,13 +581,15 @@ void CheckScriptTimeouts()
 	auto *dbg = Debugger::instance();
 	if (!dbg) return;
 
+	CheckLaunches(*dbg);
+
 	auto &bps = dbg->breakpoints();
 	ScaledCycleCount now = g_ict.getCurrent();
 
 	for (size_t i = 0; i < bps.size(); ++i)
 	{
 		auto &bp = bps[i];
-		if (!bp.scriptOwned) continue;
+		if (!bp.scriptOwned && bp.kind != Debugger::Breakpoint::Kind::Launch) continue;
 		if (!bp.enabled) continue;
 		if (bp.timeoutAt == 0) continue;
 		if (now < bp.timeoutAt) continue;
@@ -432,33 +597,51 @@ void CheckScriptTimeouts()
 		// Timeout fired!
 		const double secs =
 			static_cast<double>(bp.timeoutBudget) / static_cast<double>(ScriptUnitsPerSecond());
-		if (bp.expect)
+		const bool launch = bp.kind == Debugger::Breakpoint::Kind::Launch;
+		if (launch && ExtFS_GuestCmdPending())
+			dbg->io().write("LAUNCH FAILED: %s: the guest never took it (is the INIT "
+							"installed?)\n",
+							bp.what.c_str());
+		else if (launch)
+			dbg->io().write("LAUNCH FAILED: %s: not running after %.3f s emulated; the running "
+							"program is \"%s\"\n",
+							bp.what.c_str(), secs, PrintableName(RunningApplication()).c_str());
+		else if (bp.expect)
 			dbg->io().write("EXPECT FAILED: %s not seen within %.3f s emulated (%" PRIu64 " units)\n",
 							bp.what.c_str(), secs, bp.timeoutBudget);
 		else
 			dbg->io().write("TIMEOUT: wait (bp %u) expired after %.3f s emulated (%" PRIu64
 							" units)\n",
 							bp.id, secs, bp.timeoutBudget);
-		if (!bp.what.empty() && !bp.expect) dbg->io().write("  waiting for: %s\n", bp.what.c_str());
+		if (!bp.what.empty() && !bp.expect && !launch) dbg->io().write("  waiting for: %s\n", bp.what.c_str());
 		PrintFailureContext(*dbg, bp.origin);
 
 		SaveScreenshot(ScriptOutputPath("timeout-screenshot.png"));
 
+		const int status = bp.expect || launch ? kExitScriptFailed : kExitTimeout;
+		const bool background = !bp.scriptOwned;
 		uint32_t bpId = bp.id;
 		dbg->deleteById(bpId);
 
+		if (launch && !dbg->scriptMode())
+		{
+			// Someone is at the prompt: give it back
+			if (!background) dbg->stop("");
+			return;
+		}
 		// In headless/scripting mode, exit with error (the status says which)
-		std::exit(bp.expect ? kExitScriptFailed : kExitTimeout);
+		std::exit(status);
 	}
 }
 
 void CmdType(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (args.empty() || args[0].isEnd())
+	if (args.empty() || args[0].isEnd() || args[0].text.empty())
 	{
 		ScriptError(dbg, "Usage: type \"text\"");
 		return;
 	}
+	if (!NoMoreArgs(dbg, args, 1)) return;
 
 	// Convert UTF-8 argument to MacRoman for key lookup
 	std::string macRoman = MacRomanFromUTF8(args[0].text);
@@ -488,7 +671,6 @@ void CmdType(Debugger &dbg, const std::vector<Token> &args)
 	dbg.io().write("type \"%s\"\n", args[0].text.c_str());
 }
 
-static ScaledCycleCount ScriptUnitsPerGuestTick();
 static bool ParseHold(Debugger &dbg, const std::vector<Token> &args, size_t idx, bool &given,
 					  ScaledCycleCount &hold);
 
@@ -509,7 +691,7 @@ void CmdKey(Debugger &dbg, const std::vector<Token> &args)
 		spec += args[i].text;
 	}
 
-	/* Without `hold` the key stays down for two of the guest's 60 Hz ticks, so
+	/* Without `hold` the key stays down for two of the guest's ticks, so
 	   that software polling the keyboard (GetKeys, KeyMap) once a tick sees it:
 	   the guest takes the press at a tick boundary, up to one tick late. */
 	bool holdGiven = false;
@@ -534,15 +716,14 @@ void CmdKey(Debugger &dbg, const std::vector<Token> &args)
 		dbg.io().write("Key: %s\n", spec.c_str());
 }
 
-void CmdClearKeys(Debugger &dbg, const std::vector<Token> &)
+void CmdClearKeys(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	EventQ_ClearFutureKeys();
 	dbg.io().write("Cleared pending key events\n");
 }
 
 /* ── Guest commands ────────────────────────────────── */
-
-#include "core/extn_extfs.h"
 
 static void QueueGuestCmd(Debugger &dbg, uint8_t cmd, const std::string &path = {})
 {
@@ -551,30 +732,68 @@ static void QueueGuestCmd(Debugger &dbg, uint8_t cmd, const std::string &path = 
 						   "shutdown (is the INIT installed?)");
 }
 
+/* launch "path" [timeout]: ask the guest, then wait until the program named is
+   the one running.  From an `on text` handler the script is already waiting
+   for something else, so the check runs beside that wait. */
 void CmdLaunch(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (args.empty() || args[0].isEnd())
+	if (args.empty() || args[0].isEnd() || args[0].text.empty())
 	{
-		ScriptError(dbg, "Usage: launch \"path\"");
+		ScriptError(dbg, "Usage: launch \"Volume:folder:program\" [timeout]");
 		return;
 	}
-	QueueGuestCmd(dbg, 1, MacRomanFromUTF8(args[0].text));
+	const std::string path = MacRomanFromUTF8(args[0].text);
+	const std::string name = path.substr(path.rfind(':') + 1);
+	if (name.empty() || name.size() > 31 || path.size() > 255)
+	{
+		ScriptError(dbg, "Error: \"%s\" is not a path to a program", args[0].text.c_str());
+		return;
+	}
+	uint64_t budget = kLaunchTicks * ScriptUnitsPerGuestTick();
+	if (args.size() > 1 && !args[1].isEnd())
+	{
+		size_t used;
+		if (!ParseScriptTime(args, 1, budget, used))
+		{
+			TimeError(dbg, args, 1, "timeout");
+			return;
+		}
+		if (!NoMoreArgs(dbg, args, 1 + used)) return;
+	}
+
+	Debugger::Breakpoint bp;
+	bp.enabled = true;
+	bp.temporary = true;
+	bp.scriptOwned = s_originOverride.empty();
+	bp.kind = Debugger::Breakpoint::Kind::Launch;
+	bp.textPattern = name;
+	bp.what = "launch \"" + args[0].text + "\"";
+	bp.origin = CurrentOrigin(dbg);
+	bp.timeoutBudget = budget;
+	bp.timeoutAt = budget == 0 ? 0 : g_ict.getCurrent() + budget;
+
+	QueueGuestCmd(dbg, 1, path);
 	dbg.io().write("Queued launch: %s\n", args[0].text.c_str());
+	const bool wait = bp.scriptOwned;
+	dbg.addBreakpoint(std::move(bp));
+	if (wait) dbg.setRunning();
 }
 
-void CmdExitToShell(Debugger &dbg, const std::vector<Token> &)
+void CmdExitToShell(Debugger &dbg, const std::vector<Token> &args)
 {
-	QueueGuestCmd(dbg, 2);
+	if (NoMoreArgs(dbg, args, 0)) QueueGuestCmd(dbg, 2);
 }
 
-void CmdShutdown(Debugger &dbg, const std::vector<Token> &)
+void CmdShutdown(Debugger &dbg, const std::vector<Token> &args)
 {
-	QueueGuestCmd(dbg, 3);
+	if (NoMoreArgs(dbg, args, 0)) QueueGuestCmd(dbg, 3);
 }
 
 /* ── Mouse ─────────────────────────────────────────── */
 
-/* Units in one 60 Hz tick: the mouse device consumes one event per tick. */
+/* Units in 1/60 s of script time, the spacing of mouse gestures.  The mouse
+   device takes one event per guest tick, which is this long only at
+   --speed=0; see ScriptUnitsPerGuestTick(). */
 static ScaledCycleCount ScriptUnitsPerTick()
 {
 	int mult = g_rig ? g_rig->config().clockMult : 1;
@@ -610,6 +829,8 @@ static void QueueMousePlan(const std::vector<MouseStep> &plan)
 static bool ParsePoint(const std::vector<Token> &args, size_t idx, int16_t &h, int16_t &v)
 {
 	if (idx + 1 >= args.size() || !args[idx].isNumber() || !args[idx + 1].isNumber()) return false;
+	/* a QuickDraw coordinate; a larger number must not wrap round to one */
+	if (args[idx].numValue > INT16_MAX || args[idx + 1].numValue > INT16_MAX) return false;
 	h = static_cast<int16_t>(args[idx].numValue);
 	v = static_cast<int16_t>(args[idx + 1].numValue);
 	return true;
@@ -623,13 +844,13 @@ static bool ParseHold(Debugger &dbg, const std::vector<Token> &args, size_t idx,
 	if (idx >= args.size() || args[idx].isEnd()) return true;
 	size_t used;
 	uint64_t v;
-	if (!args[idx].isWord("hold") ||
-		!ParseDurationTokens(args, idx + 1, ScriptUnitsPerSecond(), v, used) ||
-		(idx + 1 + used < args.size() && !args[idx + 1 + used].isEnd()))
+	if (!args[idx].isWord("hold")) return NoMoreArgs(dbg, args, idx);
+	if (!ParseScriptTime(args, idx + 1, v, used))
 	{
 		ScriptError(dbg, "Error: expected 'hold <duration>' (e.g. hold 500ms)");
 		return false;
 	}
+	if (!NoMoreArgs(dbg, args, idx + 1 + used)) return false;
 	given = true;
 	hold = v;
 	return true;
@@ -660,6 +881,7 @@ static bool ButtonPoint(Debugger &dbg, const std::vector<Token> &args, int16_t &
 		ClickUsage(dbg);
 		return false;
 	}
+	if (!NoMoreArgs(dbg, args, 2)) return false;
 	auto dlg = guest::readFrontDialog();
 	if (!dlg)
 	{
@@ -757,6 +979,7 @@ void CmdMove(Debugger &dbg, const std::vector<Token> &args)
 		ScriptError(dbg, "Usage: move <x> <y>");
 		return;
 	}
+	if (!NoMoreArgs(dbg, args, 2)) return;
 	QueueMousePlan(PlanMove(h, v));
 	dbg.io().write("move to (%d,%d)\n", h, v);
 }
@@ -771,6 +994,7 @@ void CmdMouseDown(Debugger &dbg, const std::vector<Token> &args)
 			ScriptError(dbg, "Usage: mousedown [<x> <y>]");
 			return;
 		}
+		if (!NoMoreArgs(dbg, args, 2)) return;
 		ScaledCycleCount tick = ScriptUnitsPerTick();
 		auto plan = PlanMove(h, v);
 		auto press = PlanButton(true, tick);
@@ -783,8 +1007,9 @@ void CmdMouseDown(Debugger &dbg, const std::vector<Token> &args)
 	dbg.io().write("mousedown\n");
 }
 
-void CmdMouseUp(Debugger &dbg, const std::vector<Token> &)
+void CmdMouseUp(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	QueueMousePlan(PlanButton(false, ScriptUnitsPerTick()));
 	dbg.io().write("mouseup\n");
 }
@@ -815,8 +1040,9 @@ static const char *itemTypeName(guest::DialogItemType t)
 	return "?";
 }
 
-void CmdDialog(Debugger &dbg, const std::vector<Token> &)
+void CmdDialog(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	auto dlg = guest::readFrontDialog();
 	if (!dlg)
 	{

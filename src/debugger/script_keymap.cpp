@@ -225,6 +225,8 @@ KeySpec ParseKeySpec(std::string_view spec)
 			result.modifiers |= kModOption;
 		else if (mod == "ctrl" || mod == "control")
 			result.modifiers |= kModCtrl;
+		else
+			return result; // "cm-s" is a mistake, not an "s"
 	}
 
 	result.keycode = LookupKeyName(parts.back());

@@ -29,3 +29,13 @@ void ScriptSetOriginOverride(const std::string &origin);
 // Default timeout budget for wait commands, in scheduler units
 // (setting "default-timeout"; 0 = infinite).
 ScaledCycleCount ScriptDefaultTimeout();
+
+struct Token;
+struct ScreenMatcher;
+
+/* ParseDurationTokens() with this machine's second and guest tick. */
+bool ParseScriptTime(const std::vector<Token> &args, size_t idx, uint64_t &out, size_t &used);
+
+/* The match percentage written after a picture, at args[idx] (not the end). */
+bool ParseScreenPercent(Debugger &dbg, const std::vector<Token> &args, size_t &idx,
+						ScreenMatcher &matcher);
