@@ -32,4 +32,7 @@ TEST_CASE("guest log: absurd widths are capped, not honoured")
 	/* must return promptly and never exceed the formatting buffer */
 	CHECK(fmt("%.2000000000x", 1).size() < 32);
 	CHECK(fmt("%99999999x", 1).size() < 32);
+	/* a width past INT_MAX makes snprintf fail outright: only the cap keeps
+	   this one formatting (FINDINGS F35) */
+	CHECK(fmt("%2147483648x", 1) == std::string(19, ' '));
 }

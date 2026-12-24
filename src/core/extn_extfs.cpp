@@ -9,6 +9,7 @@
 #include "core/extn_extfs.h"
 #include "classic/mac_time.h"
 #include "core/extn_clip.h"
+#include "core/extfs_limits.h"
 #include "core/extfs_log.h"
 #include "core/diag.h"
 #include "debugger/debugger.h"
@@ -1036,16 +1037,12 @@ static void RegGetVol(uint32_t regParam[], uint16_t &regResult)
 	DIAG(ExtFS, "GetVol → %u files, %u dirs, %u bytes\n", files, dirs, bytes);
 }
 
-/* Largest single read/write the host will buffer for the guest.  `count` comes straight from
-   the guest's ioReqCount (up to 4 GiB); a std::vector of that size is a host DoS. */
-static constexpr uint32_t kMaxForkTransfer = 64u * 1024 * 1024;
-
 /* Read bytes from an open fork into guest RAM. */
 static void RegRead(uint32_t regParam[], uint16_t &regResult)
 {
 	uint32_t handle = regParam[0];
 	uint32_t offset = regParam[1];
-	uint32_t count = std::min(regParam[2], kMaxForkTransfer); /* short read is reported in regParam[0] */
+	uint32_t count = forkTransferCount(regParam[2]); /* short read is reported in regParam[0] */
 	uint32_t guestBuf = regParam[3];
 
 	auto [vol, local] = volumeFromHandle(handle);
@@ -1161,7 +1158,7 @@ static void RegWrite(uint32_t regParam[], uint16_t &regResult)
 {
 	uint32_t handle = regParam[0];
 	uint32_t offset = regParam[1];
-	uint32_t count = std::min(regParam[2], kMaxForkTransfer); /* short write is reported in regParam[0] */
+	uint32_t count = forkTransferCount(regParam[2]); /* short write is reported in regParam[0] */
 	uint32_t guestBuf = regParam[3];
 
 	auto [vol, local] = volumeFromHandle(handle);

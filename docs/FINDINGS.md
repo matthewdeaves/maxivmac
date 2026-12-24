@@ -460,9 +460,8 @@ commit on `fix/static-findings`.
 - **Status:** fixed after reading the shift code (both sets are written with
   the same values, so the change only matters in the overwritten case, which
   is the bug). All six goldens verify unchanged, which says the golden runs do
-  not hit the case; there is **no test that exercises it directly** (the CPU
-  core is not linked into `tests`). Worth a CPU-level test if one is ever
-  built.
+  not hit the case. Tested by `test/scripts/xflag_lazy.dbg`, which runs a few
+  instructions in the emulator (`test/run_script_tests.sh`).
 
 ### F31. Debugger number/duration parsers wrapped or kept garbage
 
@@ -495,14 +494,15 @@ commit on `fix/static-findings`.
 - **Symptom:** the guest's 32-bit request count sized a `std::vector` (up to
   4 GiB) on the host.
 - **Status:** fixed: one call transfers at most 64 MiB; the short count is
-  returned in the reply like any short read/write. Not covered by a test (the
-  extfs glue needs a running guest).
+  returned in the reply like any short read/write. The limit is
+  `forkTransferCount` (`src/core/extfs_limits.h`), unit tested; that the glue
+  calls it is not (it needs a running guest).
 
 ### F35. `extn_clip` printf-style formatting took guest-sized widths
 
-- **Status:** fixed: a run of more than 2 digits in a flag/width/precision is
-  dropped (`%.2000000000x` took seconds). Consequence: widths above 99 are not
-  honoured. No test (the glue needs a running guest).
+- **Status:** fixed: digits past the third in a width or precision are
+  dropped (`%.2000000000x` took seconds), so no width above 999 is honoured.
+  Unit tested in `test/test_guest_log_format.cpp`.
 
 ### F36. `CpuSnapshot` reserved field was uninitialised
 

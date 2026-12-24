@@ -104,6 +104,14 @@ expect "screenshot prints the absolute path"       shot_path.dbg         0 "Scre
 run /nonexistent/script.dbg
 if [ "$RC" -eq 2 ]; then pass "missing script exits 2"; else fail "missing script exits 2" "exit $RC"; fi
 
+# The X flag after ASR/ASL, read after an instruction that leaves it alone.
+run xflag_lazy.dbg
+if [ "$RC" -eq 0 ] && echo "$OUT" | grep -A1 "X after ASR" | grep -q '0000 0001 0000 0001'; then
+    pass "X flag survives a later instruction that does not set it (ASR, ASL)"
+else
+    fail "X flag survives a later instruction that does not set it (ASR, ASL)" "exit $RC: $(echo "$OUT" | grep -A1 'X after ASR' | tr '\n' ' ')"
+fi
+
 # Headless needs a model; without one it used to crash on a null machine.
 OUT="$("$EMU" --headless --silent --rom="$ROM" 2>&1)"; RC=$?
 if [ "$RC" -eq 2 ] && echo "$OUT" | grep -q -- "--model"; then pass "headless without --model exits 2 with a message"; else fail "headless without --model exits 2 with a message" "exit $RC"; fi
