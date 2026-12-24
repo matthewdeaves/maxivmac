@@ -31,6 +31,8 @@
 #include "cpu/m68k.h"
 #include "cpu/trap_counter.h"
 #include "cpu/trap_tracer.h"
+#include "core/rig.h"
+#include "guest/guest_where.h"
 #include "debugger/debugger.h"
 
 /*
@@ -848,10 +850,16 @@ static void ReportOddAccess(uint32_t addr, const char *what)
 	uint32_t pc = m68k_getpc();
 
 	if (s_cpuConfig->use68020 || seen.size() >= kMaxReports || !seen.insert(pc).second) return;
+	/* RAM only: reading a device register would disturb the machine. */
+	const std::string where = guest::DescribeCodeAddress(pc, [](uint32_t a, uint8_t &v) {
+		if (a >= g_rig->config().ramSize()) return false;
+		v = get_vm_byte(a);
+		return true;
+	});
 	fprintf(stderr,
-			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, instruction %llu\n",
+			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, instruction %llu%s\n",
 			what, addr, pc, m68k_areg(0), m68k_areg(1), m68k_areg(5), m68k_areg(6), m68k_areg(7),
-			static_cast<unsigned long long>(g_instructionCount));
+			static_cast<unsigned long long>(g_instructionCount), where.c_str());
 	fflush(stderr);
 }
 

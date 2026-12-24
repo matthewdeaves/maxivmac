@@ -115,6 +115,7 @@ set(MINIVMAC_SOURCES
 
     # Guest memory introspection
     src/guest/guest_dialog.cpp
+    src/guest/guest_where.cpp
 
     # Devices
     src/devices/device.cpp
@@ -443,6 +444,8 @@ add_executable(tests
     test/test_host_volume.cpp
     test/test_stubs.cpp
     test/test_resource_fork.cpp
+    test/test_guest_where.cpp
+    src/guest/guest_where.cpp
     test/test_event_queue.cpp
     src/platform/common/event_queue.cpp
     src/cpu/trap_defs.cpp
