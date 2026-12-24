@@ -20,8 +20,10 @@ FC="docker run --rm --network $NET --entrypoint python3 $IMG -I /usr/local/bin/f
 
 echo "== ARP + ICMP echo from fake client (02:00:00:00:00:20 / 10.88.0.30) to 10.88.0.10"
 $FC ping 10.88.0.10
-echo "== UDP broadcast 10.88.0.255:7000 from fake client, received in container"
-$FC bcast 7000 hello-bcast
+# The hub pins a MAC to the address it first came from, so a second fake client
+# (a new container, a new source port) has to be another host.
+echo "== UDP broadcast 10.88.0.255:7000 from a second fake client (10.88.0.31), received in container"
+$FC --ip 10.88.0.31 --mac 02:00:00:00:00:21 bcast 7000 hello-bcast
 docker logs ethhub-p1 2>&1 | grep '^UDP from'
 echo "== TCP echo 10.88.0.20 -> 10.88.0.10 over the hub (two containers)"
 docker exec ethhub-p2 python3 /usr/local/bin/netecho.py tcp 10.88.0.10 7000 hello-tcp
