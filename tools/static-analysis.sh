@@ -231,7 +231,9 @@ want ruff     && step_ruff
 want lizard   && step_lizard
 
 # ------------------------------------------------------------- ratchet / report
-# Counts may only go down.  "avg_ccn_x100" etc. are plain integers.
+# Counts may only go down.  "avg_ccn_x100" etc. are plain integers.  The number of
+# functions (lizard.*.functions) is reported but not gated: it is not a finding, and
+# gating it failed the run for any new or split function.
 if [ "$UPDATE" = 1 ]; then
     sort -u "$CURRENT" >"$BASELINE"
     echo "baseline written: $BASELINE"
@@ -240,6 +242,7 @@ fi
 if [ -f "$BASELINE" ]; then
     echo "== ratchet vs $BASELINE"
     while read -r key val; do
+        case "$key" in *.functions) echo "  info  $key = $val"; continue ;; esac
         base="$(awk -v k="$key" '$1 == k { print $2 }' "$BASELINE")"
         [ -z "$base" ] && { echo "  new   $key = $val (not in baseline)"; continue; }
         if [ "$val" -gt "$base" ]; then

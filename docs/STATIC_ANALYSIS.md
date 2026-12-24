@@ -16,6 +16,7 @@ tools/static-analysis.sh --update-baseline      # after a deliberate change; nev
 Exit status: 0 fine, 1 a count went up (or cppcheck reports an `error`), 2 a
 tool is missing. Counts may only go down: the baseline is a ratchet, so after
 fixing findings run `--update-baseline` and commit the new file.
+The number of functions is printed but not gated.
 
 ## Tools and versions
 

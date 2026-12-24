@@ -20,6 +20,9 @@ invalidTestForOverflow:*/src/devices/video.cpp
 returnDanglingLifetime:*/src/storage/text_convert.cpp
 nullPointerRedundantCheck:*/src/devices/pmu.cpp
 nullPointerArithmeticRedundantCheck:*/src/devices/pmu.cpp
+# False positive (upstream code): `te` is moved from only when `replaced` is set, and
+# push_back(std::move(te)) runs only when it is not.
 accessMoved:*/src/lang/type_registry.cpp
+# Recorded with the pinned cppcheck (2.22); 2.17 reports nothing here.  Not re-checked
+# against 2.22 since, so the finding it hides has not been judged.
 containerOutOfBounds:*/src/debugger/cmd_memory.cpp
-uninitvar:*/src/devices/eth_queue.h

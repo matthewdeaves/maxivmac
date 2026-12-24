@@ -247,7 +247,7 @@ void PrintUsage(const char *progname)
 
 /* The values of the network, serial and SCSI options, checked before anything
    starts: a misspelt one must not be quietly dropped. */
-static void CheckDeviceOptions(const LaunchConfig &lc)
+static void CheckEthOptions(const LaunchConfig &lc)
 {
 	std::string err;
 	if (!lc.eth.empty())
@@ -266,6 +266,10 @@ static void CheckDeviceOptions(const LaunchConfig &lc)
 		if (!parseNetRedir(r, f))
 			BadUsage("bad --net-redir '" + r + "' (expected tcp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT)");
 	}
+}
+
+static void CheckPortOptions(const LaunchConfig &lc)
+{
 	for (const std::string *mode : {&lc.serialA, &lc.serialB})
 	{
 		if (!mode->empty() && *mode != "loopback" && *mode != "pty" && *mode != "slip" &&
@@ -338,7 +342,8 @@ static void FinishLaunchConfig(LaunchConfig &lc, const std::string &badModel)
 		fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", badModel.c_str());
 	}
 
-	CheckDeviceOptions(lc);
+	CheckEthOptions(lc);
+	CheckPortOptions(lc);
 	lc.romOnCommandLine = !lc.romPath.empty();
 	lc.deviceOnCommandLine = !lc.eth.empty() || !lc.netRedirs.empty() || !lc.serialA.empty() ||
 							 !lc.serialB.empty() ||

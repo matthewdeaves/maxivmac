@@ -42,7 +42,7 @@ TEST_CASE("eth queue: bounded at 64 frames, oldest dropped and counted")
 	for (int i = 0; i < 70; i++) e.inject(makeFrame(60, uint8_t(i)));
 	CHECK(e.queued() == kEthRxQueueFrames);
 	CHECK(e.dropped() == 6);
-	uint8_t buf[kEthMaxFrame];
+	uint8_t buf[kEthMaxFrame]{};
 	REQUIRE(e.receive(buf) == 60);
 	CHECK(buf[20] == 6); // frames 0..5 were dropped
 }

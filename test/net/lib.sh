@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by the test/net scripts (source it, do not run it).
 #
 # Every input comes from an environment variable; none of the inputs is part of

@@ -74,6 +74,31 @@ uint32_t blockLength(Memory &m, uint32_t data)
 	return physical - 8 - correction;
 }
 
+// The loaded CODE segment of the resource map at `map` that holds pc.
+Segment codeSegmentIn(Memory &m, uint32_t map, uint32_t pc)
+{
+	const uint32_t types = map + m.get(map + 24, 2);
+	const uint32_t typeCount = (m.get(types, 2) + 1) & 0xFFFF;
+	for (uint32_t t = 0; m.ok && t < typeCount && t < 256; ++t)
+	{
+		const uint32_t entry = types + 2 + t * 8;
+		if (m.get(entry, 4) != kCodeType) continue;
+		const uint32_t count = (m.get(entry + 4, 2) + 1) & 0xFFFF;
+		const uint32_t refs = types + m.get(entry + 6, 2);
+		for (uint32_t r = 0; m.ok && r < count && r < 1024; ++r)
+		{
+			const uint32_t ref = refs + r * 12;
+			const uint32_t handle = m.pointer(ref + 8);
+			if (!m.ok || handle == 0) continue; // not loaded
+			const uint32_t data = m.pointer(handle);
+			const uint32_t length = data ? blockLength(m, data) : 0;
+			if (m.ok && pc >= data && pc - data < length)
+				return {int16_t(m.get(ref, 2)), data, length};
+		}
+	}
+	return {};
+}
+
 Segment findSegment(uint32_t pc, const ByteReader &read)
 {
 	Memory m{read};
@@ -83,31 +108,8 @@ Segment findSegment(uint32_t pc, const ByteReader &read)
 	{
 		const uint32_t map = m.pointer(mapHandle);
 		if (!m.ok || map == 0) break;
-		if (m.get(map + 20, 2) != appFile)
-		{
-			mapHandle = m.pointer(map + 16);
-			continue;
-		}
-		const uint32_t types = map + m.get(map + 24, 2);
-		const uint32_t typeCount = (m.get(types, 2) + 1) & 0xFFFF;
-		for (uint32_t t = 0; m.ok && t < typeCount && t < 256; ++t)
-		{
-			const uint32_t entry = types + 2 + t * 8;
-			if (m.get(entry, 4) != kCodeType) continue;
-			const uint32_t count = (m.get(entry + 4, 2) + 1) & 0xFFFF;
-			const uint32_t refs = types + m.get(entry + 6, 2);
-			for (uint32_t r = 0; m.ok && r < count && r < 1024; ++r)
-			{
-				const uint32_t ref = refs + r * 12;
-				const uint32_t handle = m.pointer(ref + 8);
-				if (!m.ok || handle == 0) continue; // not loaded
-				const uint32_t data = m.pointer(handle);
-				const uint32_t length = data ? blockLength(m, data) : 0;
-				if (m.ok && pc >= data && pc - data < length)
-					return {int16_t(m.get(ref, 2)), data, length};
-			}
-		}
-		break;
+		if (m.get(map + 20, 2) == appFile) return codeSegmentIn(m, map, pc);
+		mapHandle = m.pointer(map + 16);
 	}
 	return {};
 }
@@ -118,25 +120,29 @@ bool isNameChar(uint32_t c)
 		   c == '.' || c == ':';
 }
 
+// A name in MacsBug's variable-length form, `first` being its first byte.
+std::string variableName(Memory &m, uint32_t at, uint32_t end, uint32_t first)
+{
+	std::string name;
+	uint32_t len = first & 0x1F, p = at + 1;
+	if (len == 0) len = m.get(p++, 1);
+	if (len == 0 || p + len > end) return {};
+	for (uint32_t i = 0; i < len; ++i)
+	{
+		const uint32_t c = m.get(p + i, 1);
+		if (!m.ok || !isNameChar(c)) return {};
+		name += char(c);
+	}
+	return name;
+}
+
 // The MacsBug symbol at `at`, in either the variable or the fixed 8/16 form.
 std::string macsBugName(Memory &m, uint32_t at, uint32_t end)
 {
 	std::string name;
 	const uint32_t first = m.get(at, 1);
 	if (!m.ok || first < 0x80) return {};
-	if (first < 0xA0)
-	{
-		uint32_t len = first & 0x1F, p = at + 1;
-		if (len == 0) len = m.get(p++, 1);
-		if (len == 0 || p + len > end) return {};
-		for (uint32_t i = 0; i < len; ++i)
-		{
-			const uint32_t c = m.get(p + i, 1);
-			if (!m.ok || !isNameChar(c)) return {};
-			name += char(c);
-		}
-		return name;
-	}
+	if (first < 0xA0) return variableName(m, at, end, first);
 	const uint32_t len = (m.get(at + 1, 1) & 0x80) ? 16 : 8;
 	if (at + len > end) return {};
 	for (uint32_t i = 0; i < len; ++i)
