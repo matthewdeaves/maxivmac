@@ -37,10 +37,14 @@ uint64_t ScriptUnitsPerSecond()
 	return 7'833'600ull * static_cast<uint64_t>(mult) * kCycleScale;
 }
 
+static ScaledCycleCount ScriptUnitsPerGuestTick();
+
 ScaledCycleCount ScriptDefaultTimeout()
 {
-	uint64_t v = kDefaultScriptTimeoutUnits;
+	uint64_t v = kDefaultScriptTimeoutUnset;
 	SettingGetUInt64("default-timeout", v);
+	if (v == kDefaultScriptTimeoutUnset)
+		return kDefaultScriptTimeoutTicks * ScriptUnitsPerGuestTick();
 	return v;
 }
 
@@ -112,12 +116,10 @@ bool NoMoreArgs(Debugger &dbg, const std::vector<Token> &args, size_t idx)
 {
 	if (idx >= args.size() || args[idx].isEnd()) return true;
 	const std::string rest = JoinTokens(args, idx); // the surplus as it was written
-	ScriptError(dbg, "Error: unexpected '%s' (quote text and paths that hold spaces or '/')",
+	ScriptError(dbg, "Error: unexpected '%s' (quote text and paths that hold spaces, '-' or '/')",
 				rest.c_str());
 	return false;
 }
-
-static ScaledCycleCount ScriptUnitsPerGuestTick();
 
 bool ParseScriptTime(const std::vector<Token> &args, size_t idx, uint64_t &out, size_t &used)
 {
@@ -409,6 +411,13 @@ static bool WaitForAddress(Debugger &dbg, const std::vector<Token> &args, Debugg
 	uint32_t addr = 0;
 	uint16_t trapWord = 0;
 	uint16_t subtrapSel = 0;
+	if (args[0].isNumber() && args.size() > 1 && args[1].glued && args[1].isWord())
+	{
+		// "wait 5s": a number and its unit, not an address and a timeout
+		ScriptError(dbg, "Error: '%s%s' is not an address; to wait for a time: wait for 5s",
+					args[0].text.c_str(), args[1].text.c_str());
+		return false;
+	}
 	if (args[0].isNumber())
 	{
 		addr = args[0].numValue;
@@ -576,6 +585,35 @@ void CmdFail(Debugger &dbg, const std::vector<Token> &args)
 	std::exit(kExitScriptFailed);
 }
 
+/* Says which wait, expect or launch ran out of time */
+static void ReportTimeout(Debugger &dbg, const Debugger::Breakpoint &bp)
+{
+	const double secs =
+		static_cast<double>(bp.timeoutBudget) / static_cast<double>(ScriptUnitsPerSecond());
+	const bool launch = bp.kind == Debugger::Breakpoint::Kind::Launch;
+	if (launch && ExtFS_GuestCmdPending())
+		dbg.io().write("LAUNCH FAILED: %s: the guest never took it (is the INIT "
+						"installed?)\n",
+						bp.what.c_str());
+	else if (launch && SameName(RunningApplication(), bp.textPattern) && !HasResourceFile())
+		/* _Launch names the program before it finds it cannot start it */
+		dbg.io().write("LAUNCH FAILED: %s: the guest could not start it in %.3f s emulated "
+						"(not an application, damaged, or too little memory?)\n",
+						bp.what.c_str(), secs);
+	else if (launch)
+		dbg.io().write("LAUNCH FAILED: %s: not running after %.3f s emulated; the running "
+						"program is \"%s\"\n",
+						bp.what.c_str(), secs, PrintableName(RunningApplication()).c_str());
+	else if (bp.expect)
+		dbg.io().write("EXPECT FAILED: %s not seen within %.3f s emulated (%" PRIu64 " units)\n",
+						bp.what.c_str(), secs, bp.timeoutBudget);
+	else
+		dbg.io().write("TIMEOUT: wait (bp %u) expired after %.3f s emulated (%" PRIu64
+						" units)\n",
+						bp.id, secs, bp.timeoutBudget);
+	if (!bp.what.empty() && !bp.expect && !launch) dbg.io().write("  waiting for: %s\n", bp.what.c_str());
+}
+
 void CheckScriptTimeouts()
 {
 	auto *dbg = Debugger::instance();
@@ -595,29 +633,12 @@ void CheckScriptTimeouts()
 		if (now < bp.timeoutAt) continue;
 
 		// Timeout fired!
-		const double secs =
-			static_cast<double>(bp.timeoutBudget) / static_cast<double>(ScriptUnitsPerSecond());
-		const bool launch = bp.kind == Debugger::Breakpoint::Kind::Launch;
-		if (launch && ExtFS_GuestCmdPending())
-			dbg->io().write("LAUNCH FAILED: %s: the guest never took it (is the INIT "
-							"installed?)\n",
-							bp.what.c_str());
-		else if (launch)
-			dbg->io().write("LAUNCH FAILED: %s: not running after %.3f s emulated; the running "
-							"program is \"%s\"\n",
-							bp.what.c_str(), secs, PrintableName(RunningApplication()).c_str());
-		else if (bp.expect)
-			dbg->io().write("EXPECT FAILED: %s not seen within %.3f s emulated (%" PRIu64 " units)\n",
-							bp.what.c_str(), secs, bp.timeoutBudget);
-		else
-			dbg->io().write("TIMEOUT: wait (bp %u) expired after %.3f s emulated (%" PRIu64
-							" units)\n",
-							bp.id, secs, bp.timeoutBudget);
-		if (!bp.what.empty() && !bp.expect && !launch) dbg->io().write("  waiting for: %s\n", bp.what.c_str());
+		ReportTimeout(*dbg, bp);
 		PrintFailureContext(*dbg, bp.origin);
 
 		SaveScreenshot(ScriptOutputPath("timeout-screenshot.png"));
 
+		const bool launch = bp.kind == Debugger::Breakpoint::Kind::Launch;
 		const int status = bp.expect || launch ? kExitScriptFailed : kExitTimeout;
 		const bool background = !bp.scriptOwned;
 		uint32_t bpId = bp.id;
@@ -885,13 +906,13 @@ static bool ButtonPoint(Debugger &dbg, const std::vector<Token> &args, int16_t &
 	auto dlg = guest::readFrontDialog();
 	if (!dlg)
 	{
-		ScriptError(dbg, "Error: front window is not a dialog");
+		ScriptFailure(dbg, "Error: front window is not a dialog");
 		return false;
 	}
 	auto *btn = guest::findButton(*dlg, args[1].text);
 	if (!btn)
 	{
-		ScriptError(dbg, "Error: no button matching \"%s\"", args[1].text.c_str());
+		ScriptFailure(dbg, "Error: no button matching \"%s\"", args[1].text.c_str());
 		return false;
 	}
 	auto pt = guest::itemCenter(*dlg, *btn);

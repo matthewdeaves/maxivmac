@@ -692,9 +692,8 @@ TEST_CASE("settings init and get uint64")
 	SettingsInit();
 	uint64_t v = 0;
 	CHECK(SettingGetUInt64("default-timeout", v));
-	CHECK(v == kDefaultScriptTimeoutUnits);
-	/* 60 s of emulated time at the Plus clock (7,833,600 Hz, 64 units/cycle) */
-	CHECK(v == 60ull * 7'833'600ull * 64);
+	CHECK(v == kDefaultScriptTimeoutUnset);
+	CHECK(kDefaultScriptTimeoutTicks == 60 * 60); // 60 s of guest time
 }
 
 TEST_CASE("settings set and get uint64")
@@ -722,7 +721,10 @@ TEST_CASE("settings format uint64")
 	SettingsInit();
 	std::string out;
 	CHECK(SettingFormat("default-timeout", out));
-	CHECK(out == std::to_string(kDefaultScriptTimeoutUnits));
+	CHECK(out == "60s of guest time");
+	SettingSetUInt64("default-timeout", 0);
+	CHECK(SettingFormat("default-timeout", out));
+	CHECK(out == "0");
 }
 
 TEST_CASE("settings unknown name returns false")

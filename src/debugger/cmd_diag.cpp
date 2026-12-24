@@ -20,6 +20,18 @@ static bool ParseOnOff(Debugger &dbg, const std::vector<Token> &args, bool &on)
 	return NoMoreArgs(dbg, args, 2);
 }
 
+static void ReportUnknownSubsystem(Debugger &dbg, const std::vector<Token> &args)
+{
+	std::string known;
+	for (size_t i = 0; i < DiagConfig::count(); ++i)
+		known += std::string(" ") + DiagConfig::tag(static_cast<DiagSubsystem>(i));
+	// the tokenizer splits at '-': name what was written, not its first part
+	std::string written = args[0].text;
+	for (size_t i = 1; i < args.size() && args[i].glued && !args[i].isEnd(); ++i)
+		written += args[i].text;
+	ScriptError(dbg, "Unknown subsystem '%s'. Known:%s", written.c_str(), known.c_str());
+}
+
 void CmdDiag(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -52,10 +64,7 @@ void CmdDiag(Debugger &dbg, const std::vector<Token> &args)
 	DiagSubsystem s;
 	if (!DiagConfig::fromName(target.c_str(), s))
 	{
-		std::string known;
-		for (size_t i = 0; i < DiagConfig::count(); ++i)
-			known += std::string(" ") + DiagConfig::tag(static_cast<DiagSubsystem>(i));
-		ScriptError(dbg, "Unknown subsystem '%s'. Known:%s", target.c_str(), known.c_str());
+		ReportUnknownSubsystem(dbg, args);
 		return;
 	}
 

@@ -387,7 +387,8 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (eqIdx < 1)
 	{
-		ScriptError(dbg, "Expected '=' in set command");
+		ScriptError(dbg, "Expected '=' in set command (the settings, which need none: "
+						 "default-timeout, confirm)");
 		return;
 	}
 

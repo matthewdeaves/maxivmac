@@ -26,7 +26,7 @@ void SettingsInit()
 {
 	/* 60 s of emulated time on a 1x-clock machine (Plus/SE/Classic):
 	   7,833,600 Hz * 64 units per cycle * 60. */
-	s_values["default-timeout"] = uint64_t{kDefaultScriptTimeoutUnits};
+	s_values["default-timeout"] = uint64_t{kDefaultScriptTimeoutUnset};
 	s_values["confirm"] = false;
 }
 
@@ -99,8 +99,14 @@ bool SettingFormat(std::string_view name, std::string &out)
 		return true;
 	case SettingType::UInt64:
 	{
+		const uint64_t v = std::get<uint64_t>(it->second);
+		if (name == "default-timeout" && v == kDefaultScriptTimeoutUnset)
+		{
+			out = "60s of guest time";
+			return true;
+		}
 		char buf[64];
-		std::snprintf(buf, sizeof(buf), "%" PRIu64, std::get<uint64_t>(it->second));
+		std::snprintf(buf, sizeof(buf), "%" PRIu64, v);
 		out = buf;
 		return true;
 	}

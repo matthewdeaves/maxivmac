@@ -305,7 +305,9 @@ number, `20s` or `20 s`) make durations readable:
 Prefer `s`/`ms`; the `M`/`k` forms are small amounts of emulated time
 (1M = 2 ms on a Plus).
 
-The default timeout is 60 s emulated (`set default-timeout`).  Timeouts
+The default timeout is 60 s of **guest** time (3600 ticks), whatever
+`--speed`: about 60 s of script time at `--speed=0`, 958 s at the default speed
+(`set default-timeout`).  Timeouts
 are checked once per guest tick: about 266 ms of script time at the default
 speed, about 17 ms at `--speed=0`.  A suffix not in the table is an error.
 
@@ -469,7 +471,7 @@ set default-timeout <duration>
 
 Set the default timeout for `wait` commands that don't specify their own.
 Takes `5s`, `500ms`, `1M`, `off` or a raw unit count (see
-[Time units](#time-units)).  Default: 60 s emulated.  Old scripts may
+[Time units](#time-units)).  Default: 60 s of guest time.  Old scripts may
 say `timeout <duration>`, which means the same.
 
 ### type

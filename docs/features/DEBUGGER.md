@@ -175,7 +175,7 @@ Watchpoint 4 hit: CurApRefNum ($0900)
 |---------|-------------|
 | `info reg` | Print all registers (D0–D7, A0–A7, PC, SR, USP, ISP) |
 | `print <expr>` | Print expression value |
-| `set <reg> = <val>` | Modify a register |
+| `set *<addr>[.b/.w/.l] = <val>` | Write memory (registers cannot be written yet) |
 
 `<expr>` can reference registers by name (`d0`–`d7`, `a0`–`a7`, `pc`,
 `sr`, `sp`) and low-memory globals by name.  Basic arithmetic is
@@ -444,7 +444,7 @@ Settings are managed with `set <name> <value>` and `show [<name>]`:
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `default-timeout` | duration | 60s | Default timeout for `wait` (0/`off` = infinite) |
+| `default-timeout` | duration | 60s of guest time (whatever `--speed`) | Default timeout for `wait` (0/`off` = infinite) |
 | `confirm` | bool | off | Require y/n for destructive commands (e.g. `delete` all) |
 
 ```
@@ -794,26 +794,31 @@ text the guest is rendering.
 
 ### Example: Automated Build Script
 
+A script runs the Mac itself, with `wait` and `launch`: it has no `run`
+line (which would run on until a breakpoint that is never set).
+
 ```bash
-# build.dbg — compile a THINK C project automatically
-run
-wait text "Shared Drive"
-set default-timeout 20s
-launch "Shared:Apps:THINK C 5:THINK Project Manager"
+# build.dbg: compile a THINK C project kept in ./shared, run with
+#   maxivmac --headless --model=MacPlus --shared=shared --dbg-script=build.dbg disk.hfs
+# disk.hfs needs the SharedDrive INIT and THINK C (see SHAREDRIVE.md); the
+# volume takes the folder's name, "shared".
+set default-timeout 60s
+wait text "shared"
+launch "shared:Apps:THINK C 5:THINK Project Manager"
 wait text "THINK Project"
 key cmd-o
 wait text "Open"
 type "MyProject.π"
 key Return
-wait for 1M
+wait for 2s
 key cmd-k
 wait text "Done"
 # handle "Save?" dialog
 wait text "Save"
 dialog
 click button "Yes"
-wait for 5M
-shutdown
+wait for 5s
+exit 0
 ```
 
 ---
@@ -825,8 +830,6 @@ shutdown
   text protocol suited to the single-threaded emulator.
 - **GUI** — command-line only; a future ImGui panel may wrap this.
 - **Multi-threading** — the 68K is single-core; no thread awareness.
-- **Script files** — supported via `--dbg-script=FILE`,
-  the interactive `source` command, and `maxivmac debug --script=FILE`.
 
 ---
 

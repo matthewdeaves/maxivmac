@@ -25,9 +25,11 @@ struct SettingDef
 	std::string_view help;
 };
 
-// Default for "default-timeout": 60 s of emulated time on a 1x-clock machine
-// (7,833,600 Hz * 64 scheduler units per cycle * 60).
-inline constexpr uint64_t kDefaultScriptTimeoutUnits = 7'833'600ull * 64 * 60;
+// "default-timeout" until a script sets one: 60 s of guest time.  How many
+// units that is depends on the model and --speed, so it is worked out when a
+// wait starts (ScriptDefaultTimeout()).
+inline constexpr uint64_t kDefaultScriptTimeoutUnset = UINT64_MAX;
+inline constexpr uint64_t kDefaultScriptTimeoutTicks = 60 * 60; // guest ticks
 
 // Initialize settings with default values.
 void SettingsInit();
