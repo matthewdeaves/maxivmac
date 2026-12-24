@@ -156,7 +156,7 @@ refused 1 'log file "/no/such/directory/x.log"'
 : > "$WORK/plain-file"
 refused 1 "screenshot \"$WORK/plain-file/x.png\""
 
-printf 'launch "a:b"\nexittoshell\n' > "$WORK/guestcmd.dbg"
+printf 'shutdown\nexittoshell\n' > "$WORK/guestcmd.dbg"
 expect "a second guest command before the first is taken fails" "$WORK/guestcmd.dbg" 1 "guest has not yet taken"
 printf 'shutdown\n' > "$WORK/guestcmd.dbg"
 expect "a guest command nobody took fails"  "$WORK/guestcmd.dbg" 1 "script did not finish"
@@ -167,6 +167,37 @@ printf 'set showtext maybe\nbreak NoSuchSymbol\n' | cat - "$WORK/typed.in" > "$W
 OUT="$(cd "$WORK" && "$EMU" --headless --silent --debugger --model=MacPlus --rom="$ROM" < "$WORK/typed2.in" 2>&1)"; RC=$?
 if [ "$RC" -eq 7 ] && echo "$OUT" | grep -q "Cannot resolve"; then pass "the prompt forgives what a script may not"; else fail "the prompt forgives what a script may not" "exit $RC"; fi
 
+# `source`: a file that sources itself ends at a limit, naming file and line.
+printf '# line 1\nsource "%s"\n' "$WORK/self.dbg" > "$WORK/self.dbg"
+expect "a file that sources itself is refused" "$WORK/self.dbg" 2 "self.dbg:2: files nested more than 16 deep"
+printf 'source "%s"\n' "$WORK" > "$WORK/srcdir.dbg"
+expect "sourcing a directory is refused" "$WORK/srcdir.dbg" 2 "cannot open"
+# A line longer than any buffer stays one line (split, it would exit 2).
+{ printf 'fail "'; head -c 5000 /dev/zero | tr '\0' x; printf '"\n'; } > "$WORK/long.dbg"
+expect "a very long script line is one line" "$WORK/long.dbg" 1 "FAIL: xxxx"
+
+# `step` and its like in a script: the lines after them run.
+printf 'wait for 1s\nstepi\nstepi 2\nnext\nnext 3\nexit 7\n' > "$WORK/step.dbg"
+expect "a script goes on after step, stepi and next" "$WORK/step.dbg" 7 "Exiting with code 7"
+printf 'wait for 1s\nstepi\n' > "$WORK/step_last.dbg"
+expect "a step on the last line ends the script" "$WORK/step_last.dbg" 0 "script completed"
+
+# The memory commands as the debugger's guide writes them.
+printf 'find $400000 $420000 4E56\nfind $400000 $420000 4E 56 0000\nprint (pc + 2).w\nset *CurApRefNum.w = $0005\nset *$900.w = 5\nprint CurApRefNum\nexit 0\n' > "$WORK/mem.dbg"
+expect "find takes hex bytes, and .w works on a name and on ( )" "$WORK/mem.dbg" 0 "64 matches"
+printf 'find 0 100 4E5\n' > "$WORK/mem.dbg"
+expect "find refuses an odd number of hex digits" "$WORK/mem.dbg" 2 "Cannot parse pattern element '4E5'"
+
+# With --debugserver there is no one connected while the script runs.
+printf 'exit 0 1\n' > "$WORK/served.dbg"
+OUT="$(cd "$WORK" && "$EMU" --headless --silent --model=MacPlus --rom="$ROM" \
+    --debugserver="$WORK/dbg.sock" --dbg-script="$WORK/served.dbg" 2>&1)"; RC=$?
+if [ "$RC" -eq 2 ] && echo "$OUT" | grep -q "unexpected '1'"; then
+    pass "a script's error under --debugserver is printed"
+else
+    fail "a script's error under --debugserver is printed" "exit $RC"
+fi
+
 # ── Needs a bootable disk ──────────────────────────────
 expect "boot to Finder"                    boot_wait.dbg         0 "text match" disk
 expect "a timed out wait exits 4"          must_timeout.dbg      4 "TIMEOUT" disk
@@ -175,6 +206,17 @@ expect "a timed out wait exits 4"          must_timeout.dbg      4 "TIMEOUT" dis
 ROM_II="${MAXIVMAC_TEST_ROM_II:-$DIR/data/roms/MacII.ROM}"
 if [ -f "$ROM_II" ]; then
     RUN_MODEL=MacII RUN_ROM="$ROM_II"
+    # Without the forgetting of mounts in SonyDevice::reset() this ends at the "?".
+    # At 1x: at the default speed the ROM does not come back from this jump.
+    name="a reset with the disk still in boots from it again"
+    if [ -f "$DISK" ]; then
+        cp "$DISK" "$WORK/reset.hfs"
+        OUT="$(cd "$WORK" && "$EMU" --headless --silent --speed=0 --model=MacII --rom="$ROM_II" \
+            --dbg-script="$SCRIPTS/reset_inserted_disk.dbg" "$WORK/reset.hfs" 2>&1)"; RC=$?
+        if [ "$RC" -eq 0 ]; then pass "$name"; else fail "$name" "exit $RC"; echo "$OUT" | tail -5; fi
+    else
+        skip "$name" "disk $DISK not found (set MAXIVMAC_TEST_DISK)"
+    fi
     expect "a Mac that switches off before the script ends fails" shutdown_unfinished.dbg 1 "did not finish" disk
     RUN_MODEL=MacPlus RUN_ROM="$ROM"
 else
@@ -201,8 +243,8 @@ fi
 expect "key and type edit a new folder name" type_verify.dbg 0 "script completed" disk
 expect "pick Apple menu item" menu_pick.dbg 0 "script completed" disk
 expect "Restart boots from the same disk again" restart_keeps_disk.dbg 0 "script completed" disk
-# The SE (and later) reset the devices on RESET but keep the images inserted;
-# the mount state has to be forgotten too, else the ROM shows the "?" (F41).
+# The same from the SE, whose RESET does not go through the host's eject and
+# re-insert (the Mac II test below covers that path with a disk still in).
 if [ -f "$ROM_SE" ]; then
     RUN_MODEL=MacSE; RUN_ROM="$ROM_SE"
     expect "Mac SE: Restart boots from the same disk again" restart_keeps_disk.dbg 0 "script completed" disk
@@ -311,8 +353,10 @@ echo "exit 0" > "$WORK/noop.dbg"
 # boot <name> <rc> <grep-pattern> [options]...  -> a headless run of noop.dbg
 boot() {
     name="$1"; want="$2"; pat="$3"; shift 3
-    OUT="$(cd "$WORK" && "$EMU" --headless --silent --model=$RUN_MODEL --rom="$RUN_ROM" \
-        --dbg-script="$WORK/noop.dbg" "$@" 2>&1)"
+    # an option may be given only once, so a test's own --model or --rom replaces ours
+    case " $* " in *" --model="*) ;; *) set -- --model="$RUN_MODEL" "$@" ;; esac
+    case " $* " in *" --rom="*) ;; *) set -- --rom="$RUN_ROM" "$@" ;; esac
+    OUT="$(cd "$WORK" && "$EMU" --headless --silent --dbg-script="$WORK/noop.dbg" "$@" 2>&1)"
     RC=$?
     if [ "$RC" -ne "$want" ]; then
         fail "$name" "exit $RC, wanted $want"
@@ -336,7 +380,7 @@ boot "misspelt hub key names it"           2 "option 'kye'" --scsi3=daynaport --
 boot "unknown --eth kind"                  2 "kind 'slrip'" --scsi3=daynaport --eth=slrip
 boot "bad --eth-mac"                       2 "bad --eth-mac" --scsi3=daynaport --eth-mac=nonsense
 boot "bad --eth-latency"                   2 "bad --eth-latency" --scsi3=daynaport --eth-latency=fast
-boot "unknown SCSI device"                 2 "unknown --scsi3" --scsi3=daynaprot
+boot "unknown SCSI device"                 2 "--scsi3: unknown SCSI target" --scsi3=daynaprot
 boot "bad --net-redir"                     2 "bad --net-redir" --net-redir=tcp:nonsense
 boot "unknown serial mode"                 2 "unknown serial mode" --serial-a=lopback
 boot "--eth and --scsiN take a separate value" 0 "DaynaPORT" --scsi3 daynaport --eth none --eth-latency 1ms
@@ -345,6 +389,172 @@ boot "--eth with no value"                2 "needs a value" --eth
 boot "bare --eth=hub joins 127.0.0.1:5555" 0 "backend hub" --scsi3=daynaport --eth=hub
 boot "missing hub key file"                3 "start-up failed" --scsi3=daynaport \
     --eth=hub:127.0.0.1:5555,key=/nonexistent/key
+
+# ── Every option, given no value, an empty one, a wrong one or two ──
+LIMIT=""
+command -v timeout >/dev/null && LIMIT="timeout 60"
+# usage <options>...  -> status 2 and an "Error:" line, before anything is booted
+usage() {
+    # a mistake that is let through would run for ever, so there is a limit
+    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent "$@" 2>&1)"; RC=$?
+    if [ "$RC" -eq 2 ] && echo "$OUT" | grep -q "Error"; then
+        pass "usage error: $*"
+    else
+        fail "usage error: $*" "exit $RC: $(echo "$OUT" | tail -2)"
+    fi
+}
+
+# name | a good value | a wrong value ("-": any text is accepted here)
+while IFS='|' read -r opt good bad; do
+    usage "$opt"
+    usage "$opt="
+    [ "$bad" = - ] || usage --model=MacSE "$opt=$bad"
+    case "$opt" in
+        --dbg-script | --shared | --net-redir | --slip-redir) ;; # may be repeated
+        *) usage "$opt=$good" "$opt=$good" ;;
+    esac
+done <<'OPTIONS'
+--model|MacSE|MacPluss
+--ram|4M|banana
+--speed|1|fast
+--screen|512x342|wide
+--scale|2|0
+--log-start|1|x
+--log-count|1|x
+--snapshot-interval|1|x
+--max-instructions|1|x
+--rom|x.rom|-
+--romdir|x|-
+--title|x|-
+--diag|scsi|-
+--serial-a|pty|lopback
+--serial-b|pty|lopback
+--trace|x|-
+--trace-cpu|x|-
+--record|x|-
+--verify|x|-
+--dbg-script|x.dbg|-
+--shared|.|-
+--eth|none|slrip
+--eth-mac|02:00:00:aa:bb:cc|nonsense
+--eth-latency|1ms|fast
+--net-redir|tcp:8080:10.0.2.15:80|tcp:nonsense
+--slip-redir|tcp:8080:10.0.2.15:80|tcp:nonsense
+--scsi0|none|disk
+--scsi6|none|daynaport,bogus
+OPTIONS
+
+usage --debugserver=
+usage --headless=1
+usage --silent=yes
+usage --report-odd-access=1
+usage --no-such-option
+usage ""
+usage a.mac b.mac
+usage --debugger --debugserver
+usage --model=MacSE --eth=slirp
+usage --model=MacSE --eth-mac=02:00:00:aa:bb:cc
+usage --model=MacSE --eth-latency=1ms
+usage --model=MacII --report-odd-access
+usage --model=MacSE --record=a --verify=b
+usage --model=MacSE --verify=b --speed=1
+usage --model=MacSE --log-start=1
+usage --model=MacSE --snapshot-interval=1
+usage --model=MacSE --max-instructions=1
+
+# ── Every script command, given a wrong, empty or surplus argument ──
+while IFS= read -r line; do
+    refused 2 "$line"
+done <<'COMMANDS'
+run now
+continue now
+step zero
+step 0
+step 1 2
+stepi x
+next x
+finish now
+until
+until 1000 2000
+break
+break 1000 whenever
+tbreak
+delete 1 2
+disable x
+enable x
+watch
+rwatch
+awatch
+commands x
+ignore 1
+x
+print
+print 1 2
+set
+set default-timeout 1s 2s
+set showtext on off
+show default-timeout extra
+find
+disas 1000 +x
+trace maybe
+diag no-such-subsystem
+info nothing
+info break extra
+log nonsense
+backtrace now
+help run extra
+source
+source a b
+quit now
+exit 256
+exit -1
+exit x
+exit 0 1
+drive sideways
+drive mount ""
+showtext on off
+screenshot
+screenshot ""
+screenshot "a.png" extra
+wait
+wait 5x
+wait 1s extra
+wait text ""
+wait text "a" 5x
+wait text "a" 1s extra
+expect text
+expect screen
+if
+if text "a"
+on
+on text "" log "x"
+clear now
+timeout
+timeout 1s 2s
+fail "a" "b"
+type
+type ""
+type "a" "b"
+key
+key nosuchkey
+key nosuch+a
+clearkeys now
+launch ""
+launch "a" 1s extra
+exittoshell now
+shutdown now
+click
+click 1
+click 1 2 3
+drag 1 2
+move 1
+move 1 2 3
+move 99999 1
+mousedown 1
+mouseup 1 2
+dialog extra
+debugger now
+COMMANDS
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL  SKIP: $SKIP"
