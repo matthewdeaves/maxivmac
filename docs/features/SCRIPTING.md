@@ -185,7 +185,7 @@ without power-off hardware, this breakpoint will never fire.
 
 ## Time units
 
-Every duration in a script (`wait` timeouts, `wait for`, `timeout`,
+Every duration in a script (`wait` timeouts, `wait for`,
 `set default-timeout`) is measured in **scheduler units** of emulated time,
 not wall-clock time.  One unit is 1/64 of a 68000 clock cycle
 (`kCycleScale` = 64), which is about 1/1000 of an instruction.  A Mac
@@ -241,8 +241,7 @@ breakpoint target:
 
 **Timeout:** Each `wait` carries a deadline (in emulated time, see
 [Time units](#time-units)).  Whichever fires first (condition or timeout)
-wins.  The timeout defaults to the value set by `timeout` /
-`set default-timeout`; `wait ... off` waits forever.
+wins.  The timeout defaults to the value set by `set default-timeout`; `wait ... off` waits forever.
 
 **On timeout failure:**
 - Print `TIMEOUT: wait (bp N) expired after ...` to the debugger output,
@@ -363,16 +362,16 @@ on text "Application has unexpectedly quit" do fail "guest crashed"
 > status 2 in unattended mode).  `on` and `if` are the script-file
 > replacements for the breakpoint-reactive uses (`ontext`).
 
-### timeout
+### set default-timeout
 
 ```
-timeout <duration>
 set default-timeout <duration>
 ```
 
 Set the default timeout for `wait` commands that don't specify their own.
 Takes `5s`, `500ms`, `1M`, `off` or a raw unit count (see
-[Time units](#time-units)).  Default: 60 s emulated.
+[Time units](#time-units)).  Default: 60 s emulated.  Old scripts may
+say `timeout <duration>`, which means the same.
 
 ### type
 
@@ -439,7 +438,6 @@ click 52 9 hold 1s              # press, hold 1 s, release
 click button "OK"               # centre of a dialog button
 drag 22 9 30 40                 # press at (22,9), glide to (30,40), release
 drag 22 9 30 40 hold 1s         # ... dwell 1 s on the target before releasing
-click 22 9 30 40                # same as drag
 move 200 100                    # just move the pointer
 mousedown 52 9                  # press (optionally after moving)
 mouseup
@@ -661,7 +659,7 @@ falls out for free.
 # Boot disk: thinkc-build.hfs (THINK C as startup app)
 # SharedDrive: shared/ (contains project + source)
 
-timeout 5s
+set default-timeout 5s
 
 # Dismiss unexpected "Replace?" dialogs automatically
 break text "Replace existing"

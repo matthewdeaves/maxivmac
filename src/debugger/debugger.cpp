@@ -250,10 +250,10 @@ static CmdEntry s_commands[] = {
 	 "clear text\n  Empty the buffer of recently drawn text, so 'wait text ... recent' only sees\n"
 	 "  text drawn from now on.\n",
 	 "Scripting"},
-	{"timeout", "", CmdTimeout, "Set default wait timeout",
+	{"timeout", "", CmdTimeout, "Old spelling of 'set default-timeout'",
 	 "timeout <duration>\n  Same as 'set default-timeout'. Accepts 5s, 500ms, 1M, 100k, off, or raw\n"
 	 "  scheduler units (1/64 CPU cycle; 501,350,400 per emulated second on a Plus).\n",
-	 "Scripting"},
+	 "Old spelling" /* not a heading of `help`, so not listed there */},
 	{"fail", "", CmdFail, "Abort with error",
 	 "fail [\"message\"]\n  Print error, save screenshot, exit with code 1.\n",
 	 "Scripting"},
@@ -279,7 +279,7 @@ static CmdEntry s_commands[] = {
 	 "click button \"title\"\n  Click a dialog button by title.\n"
 	 "click <x> <y>\n  Quick click at screen coordinates (button held ~4 ticks).\n"
 	 "click <x> <y> hold <duration>\n  Press, hold for <duration> (min 5 ticks), release.\n"
-	 "click <x1> <y1> <x2> <y2> [hold <duration>]\n  Same as drag.\n"
+	 "To press, move and release, use drag.\n"
 	 "  Gestures are queued; use 'wait for' to let them play out.\n",
 	 "Guest"},
 	{"drag", "", CmdDrag, "Press, glide, release",

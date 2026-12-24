@@ -604,8 +604,7 @@ static void ClickUsage(Debugger &dbg)
 {
 	ScriptError(dbg,
 				"Usage: click button \"title\"\n"
-				"       click <x> <y> [hold <duration>]\n"
-				"       click <x1> <y1> <x2> <y2> [hold <duration>]   (same as drag)");
+				"       click <x> <y> [hold <duration>]");
 }
 
 static void DoDrag(Debugger &dbg, int16_t h1, int16_t v1, int16_t h2, int16_t v2, bool holdGiven,
