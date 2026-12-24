@@ -1,5 +1,6 @@
 #!/bin/sh
 # Integration tests for the scripting system (headless .dbg scripts).
+# ctest runs this as script_tests.
 #
 #   ./test/run_script_tests.sh [path/to/maxivmac]
 #
@@ -14,7 +15,7 @@
 #
 # Tests that need the disk are SKIPped when it is absent; the disk is
 # copied before use because the emulator writes to it.  Exit status is 1 if
-# any test FAILs, 0 otherwise.
+# any test FAILs, 77 (skipped, to ctest) without the Mac Plus ROM, 0 otherwise.
 set -u
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,7 +29,7 @@ DISK="${MAXIVMAC_TEST_DISK:-$DIR/extras/disks/608.hfs}"
 SCRIPTS="$DIR/test/scripts"
 
 [ -x "$EMU" ] || { echo "ERROR: emulator not found at $EMU"; exit 1; }
-[ -f "$ROM" ] || { echo "SKIP all: ROM not found at $ROM"; exit 0; }
+[ -f "$ROM" ] || { echo "SKIP all: ROM not found at $ROM"; exit 77; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/maxivmac-script-tests.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -39,10 +40,13 @@ mkdir -p "$MAXIVMAC_OUT_DIR"
 PASS=0
 FAIL=0
 SKIP=0
+SKIPPED=""
 
 pass() { echo "PASS  $1"; PASS=$((PASS + 1)); }
 fail() { echo "FAIL  $1: $2"; FAIL=$((FAIL + 1)); }
-skip() { echo "SKIP  $1: $2"; SKIP=$((SKIP + 1)); }
+skip() { echo "SKIP  $1: $2"; SKIP=$((SKIP + 1))
+    SKIPPED="$SKIPPED
+  $1 ($2)"; }
 
 # run <script> [with-disk]  -> sets $RC and $OUT (combined output)
 run() {
@@ -148,7 +152,9 @@ refused 1 'delete 99'
 refused 2 'drive mount /no/such/directory'
 refused 1 'drive mount "/no/such/directory"'
 refused 1 'log file "/no/such/directory/x.log"'
-refused 1 'screenshot "/no/such/directory/x.png"'
+# Under a plain file: missing directories are made, and root may make any.
+: > "$WORK/plain-file"
+refused 1 "screenshot \"$WORK/plain-file/x.png\""
 
 printf 'launch "a:b"\nexittoshell\n' > "$WORK/guestcmd.dbg"
 expect "a second guest command before the first is taken fails" "$WORK/guestcmd.dbg" 1 "guest has not yet taken"
@@ -342,4 +348,5 @@ boot "missing hub key file"                3 "start-up failed" --scsi3=daynaport
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL  SKIP: $SKIP"
+[ -z "$SKIPPED" ] || echo "Not run:$SKIPPED"
 [ "$FAIL" -eq 0 ]

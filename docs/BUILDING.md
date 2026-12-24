@@ -34,6 +34,21 @@ cmake --build --preset macos
 
 The binary is at `bld/macos/maxivmac`. To clean, remove the `bld/` directory.
 
+## Running the tests
+
+```bash
+cmake --preset linux            # or macos
+cmake --build --preset linux
+ctest --test-dir bld/linux --output-on-failure
+```
+
+This runs the unit tests, the ethhub tests and the scripting tests
+(`test/run_script_tests.sh`, which needs the ROMs in `data/roms` and
+`extras/disks/608.hfs`).  CTest ends with "The following tests did not
+run", naming what was left out: the slirp suite without libslirp 4.9 or
+later, the ethhub suite without python3, the network tests without their
+inputs.
+
 ## Running
 
 The emulator requires a ROM file and at least one disk image:

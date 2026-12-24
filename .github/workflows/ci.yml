@@ -35,7 +35,17 @@ jobs:
           libgl-dev libgles-dev libegl-dev \
           libwayland-dev libxkbcommon-dev wayland-protocols \
           libasound2-dev libpulse-dev libpipewire-0.3-dev \
-          libdbus-1-dev libdecor-0-dev
+          libdbus-1-dev libdecor-0-dev \
+          meson libglib2.0-dev
+
+    # ubuntu-24.04 ships libslirp 4.7; networking and its tests need 4.9.
+    - name: Build libslirp from source
+      run: |
+        git clone --depth 1 --branch v4.9.1 https://gitlab.freedesktop.org/slirp/libslirp.git /tmp/libslirp
+        meson setup /tmp/libslirp/build /tmp/libslirp --prefix=/usr/local --libdir=lib
+        meson compile -C /tmp/libslirp/build
+        sudo meson install -C /tmp/libslirp/build
+        sudo ldconfig
 
     - name: Build SDL3 from source
       run: |
@@ -52,7 +62,7 @@ jobs:
     - name: Build
       run: cmake --build --preset linux -- -k 0
 
-    - name: Unit tests
+    - name: Unit and script tests
       run: ctest --test-dir bld/linux --output-on-failure
 
     - name: Golden tests
@@ -68,7 +78,7 @@ jobs:
         fetch-depth: 0
 
     - name: Install dependencies
-      run: brew install ninja sdl3
+      run: brew install ninja sdl3 pkgconf libslirp
 
     - name: Configure
       run: cmake --preset macos

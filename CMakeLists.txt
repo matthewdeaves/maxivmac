@@ -435,6 +435,20 @@ endif()
 # Unit tests
 # ---------------------------------------------------------------------------
 enable_testing()
+
+# An optional suite that is not built still appears in every test run, under
+# "The following tests did not run", so that nothing is left out in silence.
+function(maxivmac_suite_left_out name why)
+    add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}" -E echo "not built: ${why}")
+    set_tests_properties(${name} PROPERTIES DISABLED TRUE)
+    message(STATUS "Tests left out: ${name} (${why})")
+endfunction()
+if(NOT SLIRP_FOUND)
+    maxivmac_suite_left_out(slirp_tests_need_libslirp_4_9 "libslirp >= 4.9 not found")
+endif()
+if(NOT (MAXIVMAC_ETHHUB AND UNIX AND Python3_Interpreter_FOUND))
+    maxivmac_suite_left_out(ethhub_tests_need_unix_and_python3 "needs a POSIX host, python3 and MAXIVMAC_ETHHUB")
+endif()
 add_executable(tests
     test/test_main.cpp
     test/test_slip.cpp
@@ -542,6 +556,12 @@ add_test(NAME tests COMMAND tests WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 # environment variables; without it the test is SKIPPED (exit code 77).
 find_program(BASH_PROGRAM bash)
 if(BASH_PROGRAM AND UNIX)
+    # Headless scripting tests (test/scripts). They use the ROMs in data/roms and
+    # extras/disks/608.hfs, as test/verify.sh does; skipped without the ROM.
+    add_test(NAME script_tests
+        COMMAND "${BASH_PROGRAM}" "${CMAKE_SOURCE_DIR}/test/run_script_tests.sh" "$<TARGET_FILE:maxivmac>"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(script_tests PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "script")
     add_test(NAME net_ping
         COMMAND "${BASH_PROGRAM}" "${CMAKE_SOURCE_DIR}/test/net/run-ping.sh" "$<TARGET_FILE:maxivmac>"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
