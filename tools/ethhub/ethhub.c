@@ -204,8 +204,24 @@ static FILE *g_pcap;
 static Stats g_st;
 static volatile sig_atomic_t g_quit, g_dump;
 
+/* For the tests of ageing, which would otherwise sleep against the limits they
+   test and fail on a busy host: with ETHHUB_TEST_CLOCK=FILE the time in whole
+   seconds is whatever number the file holds. */
+static const char *g_test_clock;
+
 static time_t now_s(void)
 {
+    static long long last;
+    if (g_test_clock) {
+        FILE *f = fopen(g_test_clock, "r");
+        if (f) {
+            long long v;
+            if (fscanf(f, "%lld", &v) == 1)
+                last = v;
+            fclose(f);
+        }
+        return (time_t)last;
+    }
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec;
@@ -592,8 +608,8 @@ static void lru_touch(Link *l, Lru *h, int i)
 }
 
 /* A port that carries a whole LAN rather than one host: the TAP, the uplink, and
- * any client listed with --trunk.  It is not rate limited, holds any number of
- * MACs, may take a MAC from a guest that moved, and its MACs count as live. */
+ * any client listed with --trunk.  It is not rate limited, holds up to
+ * --max-macs-per-trunk MACs (512 unless set), may take a MAC from a guest that moved, and its MACs count as live. */
 static bool is_trunk(const Client *c)
 {
     return c->pinned || c->trunk;
@@ -1763,14 +1779,25 @@ static void announce(const struct sockaddr_in *la, const Opts *o)
                 ip, g_key_len ? "and knows the key joins" : "joins", g_nallow ? "" : "  Use --allow CIDR.");
 }
 
-static void serve(const struct pollfd *pf, int npf, uint8_t *buf)
+/* False when a port has failed and the hub cannot go on. */
+static bool serve(const struct pollfd *pf, int npf, uint8_t *buf)
 {
     time_t last_age = now_s(), last_hello = last_age - 100;
     struct pollfd p[2];
     memcpy(p, pf, (size_t)npf * sizeof p[0]);
     while (!g_quit) {
         int r = poll(p, (nfds_t)npf, 500);
+        if (r < 0 && errno != EINTR) {
+            perror("ethhub: poll");
+            return false;
+        }
         if (r > 0) {
+            /* poll() reports these at once and for ever after: without this
+               a TAP device taken away leaves the hub spinning */
+            if (npf == 2 && (p[1].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+                fprintf(stderr, "ethhub: the TAP device has failed (was it removed?); stopping\n");
+                return false;
+            }
             if (p[0].revents & POLLIN)
                 for (int k = 0; k < 64; k++) { /* drain a burst per wakeup */
                     struct pollfd p1 = {g_sock, POLLIN, 0};
@@ -1801,6 +1828,7 @@ static void serve(const struct pollfd *pf, int npf, uint8_t *buf)
             print_stats(stderr);
         }
     }
+    return true;
 }
 
 static int open_tap_port(const char *tap_name)
@@ -1863,6 +1891,7 @@ int main(int argc, char **argv)
     Opts o;
     memset(&o, 0, sizeof o);
     parse_args(argc, argv, &o);
+    g_test_clock = getenv("ETHHUB_TEST_CLOCK");
 
     struct sockaddr_in la;
     memset(&la, 0, sizeof la);
@@ -1909,7 +1938,7 @@ int main(int argc, char **argv)
         pf[1].events = POLLIN;
         npf = 2;
     }
-    serve(pf, npf, g_buf);
+    bool ok = serve(pf, npf, g_buf);
     print_stats(stderr);
     secure_zero(&g_hkey, sizeof g_hkey);
     secure_zero(&g_upkey, sizeof g_upkey);
@@ -1917,5 +1946,5 @@ int main(int argc, char **argv)
         fclose(g_pcap);
     tables_free();
     close(g_sock);
-    return 0;
+    return ok ? 0 : 1;
 }

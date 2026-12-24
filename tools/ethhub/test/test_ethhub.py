@@ -33,18 +33,35 @@ def frame(dst, src, payload=b"x" * 46, etype=b"\x08\x00"):
 
 
 class Hub:
-    def __init__(self, *args, listen="127.0.0.1:0"):
+    def __init__(self, *args, listen="127.0.0.1:0", clock=False):
         self.dir = tempfile.TemporaryDirectory()
+        env = dict(os.environ)
+        self.now = 1000
+        if clock:  # time passes only when advance() says so
+            env["ETHHUB_TEST_CLOCK"] = os.path.join(self.dir.name, "clock")
+            self.clockpath = env["ETHHUB_TEST_CLOCK"]
+            self._write_clock()
         self.errpath = os.path.join(self.dir.name, "stderr")
         self.err = open(self.errpath, "w+")
         self.p = subprocess.Popen([HUB, "--listen", listen, *args],
-                                  stdout=subprocess.PIPE, stderr=self.err, text=True)
+                                  stdout=subprocess.PIPE, stderr=self.err, text=True, env=env)
         line = self.p.stdout.readline()
         m = re.match(r"ethhub listening on (\d+)", line)
         if not m:
             raise RuntimeError("hub did not start: %r" % line)
         self.addr = ("127.0.0.1", int(m.group(1)))
         self.socks = []
+
+    def _write_clock(self):
+        with open(self.clockpath + ".new", "w") as f:
+            f.write(str(self.now))
+        os.replace(self.clockpath + ".new", self.clockpath)
+
+    def advance(self, seconds):
+        """Move the hub's clock on; everything sent before counts as earlier."""
+        settle()
+        self.now += seconds
+        self._write_clock()
 
     def client(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -128,8 +145,11 @@ class HubBase(unittest.TestCase):
 
     hub = None
 
-    def three(self, *args):
-        h = self.start(*args)
+    def three_clocked(self, *args):
+        return self.three(*args, clock=True)
+
+    def three(self, *args, **kw):
+        h = self.start(*args, **kw)
         a, b, c = h.client(), h.client(), h.client()
         for s in (a, b, c):
             h.send(s, b"")
@@ -223,11 +243,11 @@ class HubTest(HubBase):
         self.assertEqual(st["dropped_long"], 2)
 
     def test_client_ageing(self):
-        h, a, b, c = self.three("--client-timeout", "2")
-        t0 = time.time()
-        while time.time() - t0 < 3.6:  # keep a alive, let b and c expire
+        h, a, b, c = self.three_clocked("--client-timeout", "2")
+        for _ in range(4):  # keep a alive, let b and c expire
+            h.advance(1)
             h.send(a, b"")
-            time.sleep(0.4)
+        settle()
         st = h.stats()
         self.assertEqual(st["clients"], 1)
         self.assertEqual(st["clients_expired"], 2)
@@ -239,14 +259,15 @@ class HubTest(HubBase):
         self.assertIsNone(recv(b, 0.3))
 
     def test_mac_ageing(self):
-        h, a, b, c = self.three("--mac-timeout", "2")
+        h, a, b, c = self.three_clocked("--mac-timeout", "2")
         h.send(b, frame(BCAST, mac(2)))
         recv(a), recv(c)
         f = frame(mac(2), mac(1))
         h.send(a, f)
         self.assertEqual(recv(b), f)
         self.assertIsNone(recv(c, 0.3))
-        time.sleep(3.5)
+        h.advance(4)
+        h.stats()  # the hub has been round its loop since the clock moved
         h.send(a, f)  # mac2 forgotten: floods
         self.assertEqual(recv(b), f)
         self.assertEqual(recv(c), f)
@@ -523,10 +544,10 @@ class HardeningTest(HubBase):
         self.assertEqual(h.stats()["dropped_macmove"], 1)
 
     def test_mac_move_allowed_after_owner_goes_quiet(self):
-        h, a, b, c = self.three("--live-window", "1")
+        h, a, b, c = self.three_clocked("--live-window", "1")
         h.send(b, frame(BCAST, mac(2)))
         recv(a), recv(c)
-        time.sleep(2.2)  # b silent: not live any more
+        h.advance(3)  # b silent: not live any more
         h.send(c, b"")
         h.send(c, frame(BCAST, mac(2)))
         recv(a), recv(b)
@@ -537,13 +558,13 @@ class HardeningTest(HubBase):
         self.assertEqual(h.stats()["dropped_macmove"], 0)
 
     def test_mac_stays_pinned_while_owner_sends_keepalives(self):
-        h, a, b, c = self.three("--live-window", "2")
+        h, a, b, c = self.three_clocked("--live-window", "2")
         h.send(b, frame(BCAST, mac(2)))
         recv(a), recv(c)
-        t0 = time.time()
-        while time.time() - t0 < 3.2:  # b only says hello
+        for _ in range(4):  # b only says hello
+            h.advance(1)
             h.send(b, b"")
-            time.sleep(0.4)
+        settle()
         h.send(c, frame(BCAST, mac(2)))
         settle()
         self.assertEqual(h.stats()["dropped_macmove"], 1)
@@ -1189,6 +1210,26 @@ class HardeningTest(HubBase):
                      ["--rate"]):
             r = subprocess.run([HUB, *args], capture_output=True, timeout=10, check=False)
             self.assertEqual(r.returncode, 2, args)
+
+
+
+@unittest.skipUnless(os.path.exists("/dev/net/tun") and hasattr(os, "geteuid") and os.geteuid() == 0,
+                     "needs root and /dev/net/tun")
+class TapTest(unittest.TestCase):
+    def test_hub_stops_when_the_tap_is_removed(self):
+        name = "ethhubtest0"
+        try:
+            h = Hub("--tap", name)
+        except RuntimeError as e:
+            self.skipTest("cannot open a TAP device: %s" % e)
+        try:
+            subprocess.run(["ip", "link", "delete", name], check=True)
+            self.assertEqual(h.p.wait(timeout=10), 1, h.errtext())
+            self.assertIn("TAP device has failed", h.errtext())
+        finally:
+            if h.p.poll() is None:
+                h.p.kill()
+                h.p.wait()
 
 
 if __name__ == "__main__":
