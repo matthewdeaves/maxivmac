@@ -73,6 +73,18 @@ struct LaunchConfig
 
 	// Direct .mac file launch (positional arg ending in .mac)
 	std::string macFilePath;
+
+	// What the command line itself named, as opposed to a .mac file or a default:
+	// if it cannot be had, even an interactive session stops.
+	bool romOnCommandLine = false;
+	bool deviceOnCommandLine = false; // --eth, --net-redir, --serial-a/b, --scsiN
+
+	// Nobody is at the keyboard (headless or scripted, and no debugger front end):
+	// anything asked for and not got is then a start-up failure.
+	bool unattended() const
+	{
+		return !explicitDebugger && debugServerPath.empty() && (headless || !dbgScripts.empty());
+	}
 };
 
 // Parse command-line arguments into a LaunchConfig.

@@ -60,4 +60,8 @@ struct EthSpec
 
 // Returns false and sets `err` on a malformed spec.  An empty string is an
 // error; callers decide what "no --eth" means.
+// Refuse what the backend would silently ignore: an unknown key, or an address
+// given to a kind that takes none.  Unknown kinds are left to CreateEthBackend.
+bool checkEthSpec(const EthSpec &spec, std::string &err);
+
 bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err);

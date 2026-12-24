@@ -745,7 +745,13 @@ bool ProgramMain()
 	/* Apply --diag= subsystem flags (may re-apply; idempotent) */
 	ApplyDiagFlags(s_launchConfig.diagSubsystems);
 
-	/* Execute startup debug scripts (after registries so trap names resolve) */
+	return true;
+}
+
+/* Execute the startup debug scripts.  Called once the whole machine is put
+   together (and the registries loaded, so trap names resolve). */
+void RunStartupScripts()
+{
 	if (auto *dbg = Debugger::instance())
 	{
 		if (!s_launchConfig.dbgScripts.empty() && !s_launchConfig.explicitDebugger)
@@ -760,6 +766,4 @@ bool ProgramMain()
 			std::exit(kExitBadUsage);
 		}
 	}
-
-	return true;
 }

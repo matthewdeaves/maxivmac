@@ -6,6 +6,7 @@
 #if HAVE_SLIRP
 
 #include "devices/slirp_stack.h"
+#include "core/exit_status.h"
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
@@ -151,7 +152,8 @@ SlirpStack::SlirpStack(const Config &c, OutputFn out) : cfg_(c), out_(std::move(
 	slirp_ = slirp_new(&cfg, &callbacks, this);
 	if (!slirp_)
 	{
-		NET_LOG("FATAL: slirp_new() failed");
+		fprintf(stderr, "[NET] slirp_new() failed: no user-mode network\n");
+		g_startupFailed = true;
 		return;
 	}
 

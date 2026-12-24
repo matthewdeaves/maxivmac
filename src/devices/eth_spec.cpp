@@ -167,6 +167,30 @@ bool parseEthLatency(std::string_view s, uint64_t unitsPerSecond, uint64_t &out,
 	return true;
 }
 
+bool checkEthSpec(const EthSpec &spec, std::string &err)
+{
+	if (spec.kind != "slirp" && spec.kind != "hub" && spec.kind != "none")
+	{
+		err = "unknown --eth kind '" + spec.kind + "' (slirp, hub, none)";
+		return false;
+	}
+	if (spec.kind != "hub" && !spec.arg.empty())
+	{
+		err = "--eth=" + spec.kind + " takes no address ('" + spec.arg + "')";
+		return false;
+	}
+	for (const auto &[key, value] : spec.options)
+	{
+		// hostfwd on a hub is warned about by the hub backend itself.
+		if ((spec.kind == "slirp" && key == "hostfwd") || (spec.kind == "hub" && (key == "key" || key == "hostfwd")))
+			continue;
+		err = "unknown --eth=" + spec.kind + " option '" + key + "'" +
+			  (spec.kind == "hub" ? " (known: key)" : spec.kind == "slirp" ? " (known: hostfwd)" : " (none takes none)");
+		return false;
+	}
+	return true;
+}
+
 bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 {
 	EthSpec r;
@@ -182,7 +206,7 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 	if (colon != std::string_view::npos) r.arg = std::string(head.substr(colon + 1));
 	if (r.kind.empty())
 	{
-		err = "--eth needs a kind (slirp, none)";
+		err = "--eth needs a kind (slirp, hub, none)";
 		return false;
 	}
 	while (comma != std::string_view::npos)

@@ -3,6 +3,7 @@
 */
 
 #include "devices/eth_factory.h"
+#include "core/exit_status.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -23,16 +24,28 @@ namespace
 {
 using Creator = std::function<std::unique_ptr<EthernetBackend>(const EthSpec &, const std::vector<HostFwdSpec> &)>;
 
+// The network asked for cannot be had: carry on unplugged, and let the shell
+// decide whether that ends the run.
+std::unique_ptr<EthernetBackend> noNetwork(const std::string &why)
+{
+	g_startupFailed = true;
+	fprintf(stderr, "[ETH] %s; using no network\n", why.c_str());
+	return std::make_unique<EthNull>();
+}
+
 #if HAVE_SLIRP
 std::unique_ptr<EthernetBackend> makeSlirp(const EthSpec &spec, const std::vector<HostFwdSpec> &extra)
 {
 	auto e = std::make_unique<EthSlirp>();
 	auto fwd = [&](const HostFwdSpec &f) {
 		if (!e->addHostFwd(f.udp, f.hostIp.c_str(), f.hostPort, f.guestIp.c_str(), f.guestPort))
+		{
+			g_startupFailed = true;
 			fprintf(stderr, "[ETH] host forward %s:%s:%u -> %s:%u failed (port already in use, e.g. by "
 							"another DaynaPORT or emulator with the same forward?)\n", f.udp ? "udp" : "tcp",
 					f.hostIp.empty() ? "127.0.0.1" : f.hostIp.c_str(), f.hostPort,
 					f.guestIp.empty() ? "guest" : f.guestIp.c_str(), f.guestPort);
+		}
 	};
 	for (const auto &f : spec.hostfwds) fwd(f);
 	for (const auto &f : extra) fwd(f);
@@ -54,15 +67,10 @@ std::unique_ptr<EthernetBackend> makeHub(const EthSpec &spec, const std::vector<
 		if (const char *env = std::getenv("MAXIVMAC_HUB_KEY_FILE")) keyPath = env;
 	if (!keyPath.empty() && !loadHubKey(keyPath, opt.key, err))
 	{
-		fprintf(stderr, "[ETH] %s; using no network\n", err.c_str());
-		return std::make_unique<EthNull>();
+		return noNetwork(err);
 	}
 	auto h = EthHub::create(spec.arg, err, std::move(opt));
-	if (!h)
-	{
-		fprintf(stderr, "[ETH] %s; using no network\n", err.c_str());
-		return std::make_unique<EthNull>();
-	}
+	if (!h) return noNetwork(err);
 	return h;
 }
 #endif
@@ -95,17 +103,9 @@ std::unique_ptr<EthernetBackend> CreateEthBackend(const std::string &spec,
 #endif
 	EthSpec es;
 	std::string err;
-	if (!parseEthSpec(s, es, err))
-	{
-		fprintf(stderr, "[ETH] %s; using no network\n", err.c_str());
-		return std::make_unique<EthNull>();
-	}
+	if (!parseEthSpec(s, es, err) || !checkEthSpec(es, err)) return noNetwork(err);
 	auto it = registry().find(es.kind);
-	if (it == registry().end())
-	{
-		fprintf(stderr, "[ETH] unknown or unavailable --eth kind '%s'; using no network\n", es.kind.c_str());
-		return std::make_unique<EthNull>();
-	}
+	if (it == registry().end()) return noNetwork("--eth=" + es.kind + " is not in this build");
 	std::vector<HostFwdSpec> extra;
 	for (const auto &r : redirs)
 	{

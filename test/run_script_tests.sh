@@ -290,6 +290,43 @@ else
     skip "several --dbg-script files run in order" "disk $DISK not found"
 fi
 
+# ── Start-up: what was asked for is there, or the script never runs ──
+echo "exit 0" > "$WORK/noop.dbg"
+
+# boot <name> <rc> <grep-pattern> [options]...  -> a headless run of noop.dbg
+boot() {
+    name="$1"; want="$2"; pat="$3"; shift 3
+    OUT="$(cd "$WORK" && "$EMU" --headless --silent --model=$RUN_MODEL --rom="$RUN_ROM" \
+        --dbg-script="$WORK/noop.dbg" "$@" 2>&1)"
+    RC=$?
+    if [ "$RC" -ne "$want" ]; then
+        fail "$name" "exit $RC, wanted $want"
+        echo "$OUT" | tail -5
+    elif ! echo "$OUT" | grep -q -e "$pat"; then
+        fail "$name" "output lacks '$pat'"
+        echo "$OUT" | tail -5
+    else
+        pass "$name"
+    fi
+}
+
+boot "a good start runs the script"        0 "Exiting with code 0"
+boot "missing --rom names the path"        3 "cannot load ROM '/nonexistent/x.rom'" --rom=/nonexistent/x.rom
+echo short > "$WORK/short.rom"
+boot "truncated ROM is refused"            3 "cannot load ROM" --rom="$WORK/short.rom"
+boot "missing disk names the path"         3 "disk image '/nonexistent/d.hfs'" /nonexistent/d.hfs
+boot "missing shared folder"               3 "/nonexistent/dir" --shared=/nonexistent/dir
+boot "unknown model"                       2 "unknown model 'MacPluss'" --model=MacPluss
+boot "misspelt hub key names it"           2 "option 'kye'" --scsi3=daynaport --eth=hub:127.0.0.1:5555,kye=x
+boot "unknown --eth kind"                  2 "kind 'slrip'" --scsi3=daynaport --eth=slrip
+boot "bad --eth-mac"                       2 "bad --eth-mac" --scsi3=daynaport --eth-mac=nonsense
+boot "bad --eth-latency"                   2 "bad --eth-latency" --scsi3=daynaport --eth-latency=fast
+boot "unknown SCSI device"                 2 "unknown --scsi3" --scsi3=daynaprot
+boot "bad --net-redir"                     2 "bad --net-redir" --net-redir=tcp:nonsense
+boot "unknown serial mode"                 2 "unknown serial mode" --serial-a=lopback
+boot "missing hub key file"                3 "start-up failed" --scsi3=daynaport \
+    --eth=hub:127.0.0.1:5555,key=/nonexistent/key
+
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL  SKIP: $SKIP"
 [ "$FAIL" -eq 0 ]

@@ -37,6 +37,7 @@
 #endif
 
 #include <sys/stat.h>
+#include "core/exit_status.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -58,9 +59,14 @@ static void ApplyNetRedirs(SerialBackend *backend, const std::vector<std::string
 		if (!parseNetRedir(spec, f))
 		{
 			fprintf(stderr, "[NET] bad --net-redir spec: %s\n", spec.c_str());
+			g_startupFailed = true;
 			continue;
 		}
-		slirp->addHostFwd(f.udp, f.hostIp.c_str(), f.hostPort, f.guestIp.c_str(), f.guestPort);
+		if (!slirp->addHostFwd(f.udp, f.hostIp.c_str(), f.hostPort, f.guestIp.c_str(), f.guestPort))
+		{
+			fprintf(stderr, "[NET] host forward '%s' failed (port already in use?)\n", spec.c_str());
+			g_startupFailed = true;
+		}
 	}
 #else
 	(void)backend;
@@ -254,7 +260,7 @@ bool EmulatorShell::initMachine()
 
 	if (!allocMyMemory()) return false;
 	if (!scanCommandLine()) return false;
-	if (!LoadMacRom(romPath_, d_arg_, appParent_, pref_dir_)) return false;
+	if (!loadRom()) return false;
 	if (!loadInitialImages()) return false;
 	if (!InitLocationDat()) return false;
 	if (!backend_->audioInit()) return false;
@@ -263,7 +269,11 @@ bool EmulatorShell::initMachine()
 	/* Insert disk images from command line */
 	for (const auto &diskPath : lc.diskPaths)
 	{
-		(void)Sony_Insert1(const_cast<char *>(diskPath.c_str()), false);
+		if (!Sony_Insert1(const_cast<char *>(diskPath.c_str()), false))
+		{
+			fprintf(stderr, "Error: cannot insert disk image '%s'\n", diskPath.c_str());
+			if (lc.unattended()) g_startupFailed = true;
+		}
 	}
 	Sony_RememberStartupDisks();
 
@@ -276,6 +286,7 @@ bool EmulatorShell::initMachine()
 	for (const auto &dp : lc.sharedDirs)
 	{
 		int slot = ExtFSMountDrive(dp);
+		if (slot < 0 && lc.unattended()) g_startupFailed = true; // already reported
 		if (slot < 0)
 			DIAG(ExtFS, "failed to mount drive: %s\n", path_str(dp).c_str());
 		else
@@ -304,16 +315,17 @@ bool EmulatorShell::initMachine()
 		const LaunchConfig &slc = GetLaunchConfig();
 		if (auto *scc = g_rig->findDevice<SCCDevice>())
 		{
-			if (auto b = CreateSerialBackend(slc.serialA, 0))
+			for (int chan = 0; chan < 2; ++chan)
 			{
+				const std::string &mode = chan == 0 ? slc.serialA : slc.serialB;
+				auto b = CreateSerialBackend(mode, chan);
+				if (!b)
+				{
+					if (!mode.empty()) g_startupFailed = true; // already reported
+					continue;
+				}
 				auto *raw = b.get();
-				scc->setBackend(0, std::move(b));
-				ApplyNetRedirs(raw, slc.netRedirs);
-			}
-			if (auto b = CreateSerialBackend(slc.serialB, 1))
-			{
-				auto *raw = b.get();
-				scc->setBackend(1, std::move(b));
+				scc->setBackend(chan, std::move(b));
 				ApplyNetRedirs(raw, slc.netRedirs);
 			}
 		}
@@ -344,13 +356,33 @@ bool EmulatorShell::initMachine()
 							"[SCSI] ID %d: --scsi%d=%s is not supported on the Mac II family "
 							"(no pseudo-DMA /DACK decode); not attached\n",
 							id, id, slc.scsiTargets[id].c_str());
+					g_startupFailed = true;
 					continue;
 				}
 				if (auto t = CreateScsiTarget(slc.scsiTargets[id], id, opt))
 					scsi->attachTarget(id, std::move(t));
+				else
+					g_startupFailed = true; // already reported
+			}
+		}
+		else
+		{
+			for (const auto &t : slc.scsiTargets)
+			{
+				if (t.empty() || t == "none") continue;
+				fprintf(stderr, "[SCSI] this Mac model has no SCSI port: %s not attached\n", t.c_str());
+				g_startupFailed = true;
 			}
 		}
 	}
+
+	/* A script must not start on a machine other than the one asked for. */
+	if (g_startupFailed && (lc.unattended() || lc.deviceOnCommandLine))
+	{
+		fprintf(stderr, "Error: start-up failed\n");
+		return false;
+	}
+	RunStartupScripts();
 
 	return true;
 }
@@ -1075,6 +1107,29 @@ void EmulatorShell::uninitWhereAmI()
 {
 	backend_->freePath(pref_dir_);
 	pref_dir_ = nullptr;
+}
+
+/* --- ROM --- */
+
+bool EmulatorShell::loadRom()
+{
+	const LaunchConfig &lc = GetLaunchConfig();
+
+	/* A ROM that was named is that file or nothing: the usual search would
+	   quietly boot another one. */
+	if (!lc.romPath.empty())
+	{
+		if (tMacErr::noErr == LoadMacRomFrom(romPath_)) return true;
+		fprintf(stderr, "Error: cannot load ROM '%s'\n", romPath_);
+		if (lc.romOnCommandLine || lc.unattended()) return false;
+	}
+	if (!LoadMacRom(romPath_, d_arg_, appParent_, pref_dir_)) return false;
+	if (!romLoaded_ && lc.unattended())
+	{
+		fprintf(stderr, "Error: no ROM found (looked for %s; give --rom=PATH)\n", g_rig->config().romFileName);
+		return false;
+	}
+	return true;
 }
 
 /* --- Load initial images --- */

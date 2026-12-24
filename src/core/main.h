@@ -17,6 +17,7 @@ extern void EmulationFreeAlloc();
 
 // Initialize emulation subsystems. Returns false on failure.
 extern bool ProgramMain();
+extern void RunStartupScripts();
 
 extern void ProgramCleanup();
 

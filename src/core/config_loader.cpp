@@ -6,6 +6,8 @@
 
 #include "core/config_loader.h"
 #include "core/exit_status.h"
+#include "devices/eth_spec.h"
+#include <array>
 #include "core/model_defs.h"
 #include "core/diag.h"
 #include "util/data_path.h"
@@ -237,6 +239,47 @@ void PrintUsage(const char *progname)
 			progname, diagList.c_str(), progname, progname);
 }
 
+[[noreturn]] static void BadUsage(const std::string &what)
+{
+	std::fprintf(stderr, "Error: %s\n", what.c_str());
+	std::exit(kExitBadUsage);
+}
+
+/* The values of the network, serial and SCSI options, checked before anything
+   starts: a misspelt one must not be quietly dropped. */
+static void CheckDeviceOptions(const LaunchConfig &lc)
+{
+	std::string err;
+	if (!lc.eth.empty())
+	{
+		EthSpec spec;
+		if (!parseEthSpec(lc.eth, spec, err) || !checkEthSpec(spec, err)) BadUsage("--eth=" + lc.eth + ": " + err);
+	}
+	std::array<uint8_t, 6> mac;
+	if (!lc.ethMac.empty() && !parseMac(lc.ethMac, mac))
+		BadUsage("bad --eth-mac '" + lc.ethMac + "' (need a unicast xx:xx:xx:xx:xx:xx)");
+	uint64_t units = 0;
+	if (!lc.ethLatency.empty() && !parseEthLatency(lc.ethLatency, 1'000'000, units, err)) BadUsage(err);
+	for (const auto &r : lc.netRedirs)
+	{
+		HostFwdSpec f;
+		if (!parseNetRedir(r, f))
+			BadUsage("bad --net-redir '" + r + "' (expected tcp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT)");
+	}
+	for (const std::string *mode : {&lc.serialA, &lc.serialB})
+	{
+		if (!mode->empty() && *mode != "loopback" && *mode != "pty" && *mode != "slip" &&
+			mode->compare(0, 5, "file:") != 0)
+			BadUsage("unknown serial mode '" + *mode + "' (loopback, file:tx=PATH,rx=PATH, pty, slip)");
+	}
+	for (size_t id = 0; id < lc.scsiTargets.size(); ++id)
+	{
+		const std::string &t = lc.scsiTargets[id];
+		if (!t.empty() && t != "none" && t != "daynaport" && t != "daynaport,multiframe")
+			BadUsage("unknown --scsi" + std::to_string(id) + " '" + t + "' (daynaport[,multiframe] or none)");
+	}
+}
+
 /*
 	Parse all command-line arguments into a LaunchConfig.
 	Unrecognised arguments are treated as disk image paths.
@@ -244,6 +287,7 @@ void PrintUsage(const char *progname)
 LaunchConfig ParseCommandLine(int argc, char *argv[])
 {
 	LaunchConfig lc;
+	std::string badModel; // --model value nothing matches
 
 	for (int i = 1; i < argc; ++i)
 	{
@@ -322,7 +366,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 			}
 			else
 			{
-				fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", arg + 8);
+				badModel = arg + 8;
 			}
 			continue;
 		}
@@ -473,7 +517,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 			}
 			else
 			{
-				fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", argv[i]);
+				badModel = argv[i];
 			}
 			continue;
 		}
@@ -573,6 +617,19 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 
 	/* --dbg-script implies --debugger (unless --debugserver is active) */
 	if (!lc.dbgScripts.empty() && !lc.debugger && lc.debugServerPath.empty()) lc.debugger = true;
+
+	if (!badModel.empty())
+	{
+		if (lc.unattended()) BadUsage("unknown model '" + badModel + "'");
+		fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", badModel.c_str());
+	}
+
+	CheckDeviceOptions(lc);
+	lc.romOnCommandLine = !lc.romPath.empty();
+	lc.deviceOnCommandLine = !lc.eth.empty() || !lc.netRedirs.empty() || !lc.serialA.empty() ||
+							 !lc.serialB.empty() ||
+							 std::any_of(lc.scsiTargets.begin(), lc.scsiTargets.end(),
+										 [](const std::string &t) { return !t.empty(); });
 
 	return lc;
 }
