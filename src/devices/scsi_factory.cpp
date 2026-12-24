@@ -4,11 +4,10 @@
 
 #include "devices/scsi_factory.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <random>
-#include <vector>
 
+#include "core/option_parse.h"
 #include "devices/eth_factory.h"
 #include "devices/eth_latency.h"
 #include "devices/eth_spec.h"
@@ -19,24 +18,17 @@
 std::unique_ptr<scsi::ScsiTarget> CreateScsiTarget(const std::string &typeSpec, int id,
 													const ScsiTargetOptions &opt)
 {
-	// "type[,option]..."
-	std::vector<std::string> parts;
-	for (size_t i = 0; i <= typeSpec.size();)
+	ScsiSpec spec;
+	std::string specErr;
+	if (!ParseScsiSpec(typeSpec, spec, specErr))
 	{
-		const size_t j = std::min(typeSpec.find(',', i), typeSpec.size());
-		parts.push_back(typeSpec.substr(i, j - i));
-		i = j + 1;
+		fprintf(stderr, "[SCSI] ID %d: %s\n", id, specErr.c_str());
+		return nullptr;
 	}
-	const std::string &type = parts[0];
-	if (type.empty() || type == "none") return nullptr;
-	if (type == "daynaport")
+	if (spec.type == "daynaport")
 	{
 		DaynaPortTarget::Options topt;
-		for (size_t i = 1; i < parts.size(); i++)
-		{
-			if (parts[i] == "multiframe") topt.multiFrame = true;
-			else fprintf(stderr, "[SCSI] ID %d: unknown daynaport option '%s' (known: multiframe)\n", id, parts[i].c_str());
-		}
+		topt.multiFrame = spec.multiFrame;
 		DaynaPortTarget::Mac mac = DaynaPortTarget::kDefaultMac;
 		if (!opt.ethMac.empty() && !parseMac(opt.ethMac, mac))
 		{
@@ -84,6 +76,5 @@ std::unique_ptr<scsi::ScsiTarget> CreateScsiTarget(const std::string &typeSpec, 
 				mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], eth->name());
 		return std::make_unique<DaynaPortTarget>(std::move(eth), mac, topt);
 	}
-	fprintf(stderr, "[SCSI] ID %d: unknown target type '%s' (known: daynaport, none)\n", id, type.c_str());
 	return nullptr;
 }

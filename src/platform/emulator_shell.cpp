@@ -1129,7 +1129,11 @@ bool EmulatorShell::loadRom()
 	if (!LoadMacRom(romPath_, d_arg_, appParent_, pref_dir_)) return false;
 	if (!romLoaded_ && lc.unattended())
 	{
-		fprintf(stderr, "Error: no ROM found (looked for %s; give --rom=PATH)\n", g_rig->config().romFileName);
+		fprintf(stderr,
+				"Error: no ROM found: looked for %s in the current directory, --romdir, data/roms/ "
+				"(under the current directory, MAXIVMAC_ROOT or beside the program) and roms/; "
+				"give --rom=PATH\n",
+				g_rig->config().romFileName);
 		return false;
 	}
 	return true;

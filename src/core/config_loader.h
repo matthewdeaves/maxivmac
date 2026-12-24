@@ -90,6 +90,14 @@ struct LaunchConfig
 // Parse command-line arguments into a LaunchConfig.
 LaunchConfig ParseCommandLine(int argc, char *argv[]);
 
+// Why what was asked for cannot all be done, or "" (also for one option
+// needing another).  Call it on the command line and a .mac file merged.
+std::string CheckLaunchConfig(const LaunchConfig &lc);
+
+// What a .mac file (or the launcher) chose, under the command line: whatever
+// the command line names wins, and its disks and shared folders are added.
+LaunchConfig MergeLaunchConfig(const LaunchConfig &commandLine, const LaunchConfig &entry);
+
 // Convert LaunchConfig → MachineConfig (applies overrides on top of model defaults).
 MachineConfig BuildMachineConfig(const LaunchConfig &launch);
 

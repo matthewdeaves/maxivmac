@@ -191,13 +191,25 @@ uint16_t freePort()
 	close(s);
 	return ntohs(a.sin_port);
 }
+
+// Forwards a free loopback port to the guest and returns it, or 0.  Another
+// process can take the port between freePort() and the bind, so it tries again.
+uint16_t forwardFreePort(EthSlirp &e)
+{
+	for (int attempt = 0; attempt < 10; ++attempt)
+	{
+		const uint16_t port = freePort();
+		if (e.addHostFwd(false, port, "", 80)) return port;
+	}
+	return 0;
+}
 } // namespace
 
 TEST_CASE("eth slirp: a host forward listens on loopback by default, not on every interface")
 {
 	EthSlirp e;
-	const uint16_t port = freePort();
-	REQUIRE(e.addHostFwd(false, port, "", 80));
+	const uint16_t port = forwardFreePort(e);
+	REQUIRE(port != 0);
 	CHECK(portInUse(port, INADDR_LOOPBACK));
 	// A wildcard listener would also hold this machine's other addresses.
 	const uint32_t other = nonLoopbackAddress();
@@ -215,8 +227,8 @@ TEST_CASE("eth slirp: a second stack asking for the same host port is refused")
 	// cleanly on the second one (the factory reports it) instead of silently
 	// sharing or stealing the port.
 	EthSlirp first, second;
-	const uint16_t port = freePort();
-	REQUIRE(first.addHostFwd(false, port, "", 80));
+	const uint16_t port = forwardFreePort(first);
+	REQUIRE(port != 0);
 	CHECK_FALSE(second.addHostFwd(false, port, "", 80));
 }
 

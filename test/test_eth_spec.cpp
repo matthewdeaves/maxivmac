@@ -200,21 +200,49 @@ TEST_CASE("config: --speed accepts upstream's 255 and max")
 	CHECK(parseArgs({"--speed=255"}).speed == 255);
 	CHECK(parseArgs({"--speed", "255"}).speed == 255);
 	CHECK(parseArgs({"--speed=max"}).speed == 255);
-	CHECK(parseArgs({"--speed=6"}).speed == -1);
-	CHECK(parseArgs({"--speed=254"}).speed == -1);
 }
 
-TEST_CASE("config: --speed and --scale accept only in-range whole numbers")
+/* A value these cannot read ends the program with status 2, so the refusals are
+   in test/run_script_tests.sh. */
+TEST_CASE("config: --speed and --scale take whole numbers in range")
 {
 	CHECK(parseArgs({"--speed=3"}).speed == 3);
 	CHECK(parseArgs({"--speed", "5"}).speed == 5);
-	CHECK(parseArgs({"--speed=9"}).speed == -1);
-	CHECK(parseArgs({"--speed=-1"}).speed == -1);
-	CHECK(parseArgs({"--speed=fast"}).speed == -1);
-	CHECK(parseArgs({"--speed", "2x"}).speed == -1);
+	CHECK(parseArgs({"--speed", "4x"}).speed == 2);
 	CHECK(parseArgs({"--scale=4"}).scale == 4);
 	CHECK(parseArgs({"--scale", "8"}).scale == 8);
-	CHECK(parseArgs({"--scale=0"}).scale == 0);
-	CHECK(parseArgs({"--scale=999999999999"}).scale == 0);
-	CHECK(parseArgs({"--scale", "big"}).scale == 0);
+}
+
+TEST_CASE("config: the command line is merged over a .mac file, and wins")
+{
+	LaunchConfig file;
+	file.speed = 2;
+	file.ramMB = 4;
+	file.eth = "none";
+	file.diskPaths = {"a.hfs"};
+	LaunchConfig cmd = parseArgs({"--speed=0", "--report-odd-access", "b.hfs"});
+	LaunchConfig m = MergeLaunchConfig(cmd, file);
+	CHECK(m.speed == 0);
+	CHECK(m.ramMB == 4);
+	CHECK(m.eth == "none");
+	CHECK(m.reportOddAccess);
+	CHECK(m.diskPaths == std::vector<std::string>{"a.hfs", "b.hfs"});
+}
+
+TEST_CASE("config: a .mac file and the command line pass one validator")
+{
+	LaunchConfig lc;
+	lc.model = MacModel::SE;
+	CHECK(CheckLaunchConfig(lc).empty());
+	for (auto spoil : {+[](LaunchConfig &c) { c.scsiTargets[4] = "bogus"; },
+					   +[](LaunchConfig &c) { c.ethMac = "zz"; },
+					   +[](LaunchConfig &c) { c.ethLatency = "bogus"; },
+					   +[](LaunchConfig &c) { c.netRedirs = {"bogus"}; },
+					   +[](LaunchConfig &c) { c.eth = "carrier-pigeon"; },
+					   +[](LaunchConfig &c) { c.eth = "hub"; }})
+	{
+		LaunchConfig bad = lc;
+		spoil(bad);
+		CHECK_FALSE(CheckLaunchConfig(bad).empty());
+	}
 }

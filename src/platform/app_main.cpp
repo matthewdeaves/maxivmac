@@ -52,7 +52,7 @@ int main(int argc, char **argv)
 			}
 			std::string dataDir = ResolveDataDir("");
 			ValidateMacEntry(entry, dataDir);
-			if (!entry.romAvailable)
+			if (!entry.romAvailable && lc.romPath.empty())
 			{
 				fprintf(stderr, "%s: %s\n", lc.macFilePath.c_str(), entry.validationError.c_str());
 				ProgramCleanup();
@@ -92,7 +92,7 @@ int main(int argc, char **argv)
 		}
 		std::string dataDir = ResolveDataDir("");
 		ValidateMacEntry(entry, dataDir);
-		if (!entry.romAvailable)
+		if (!entry.romAvailable && lc.romPath.empty())
 		{
 			fprintf(stderr, "%s: %s\n", lc.macFilePath.c_str(), entry.validationError.c_str());
 			ProgramCleanup();

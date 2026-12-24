@@ -498,29 +498,17 @@ const LaunchConfig &GetLaunchConfig()
 // copy/past/update several places.
 void SetLaunchConfig(const LaunchConfig &lc)
 {
-	/* Merge selector choices onto the CLI-parsed config.
-	   The selector sets model-specific fields and .mac file fields.
-	   CLI flags like --silent, --romdir, --title, --fullscreen,
-	   --scale must survive — only overwrite fields the caller set. */
-	s_launchConfig.model = lc.model;
-	s_launchConfig.modelExplicit = lc.modelExplicit;
-	s_launchConfig.romPath = lc.romPath;
-	s_launchConfig.ramMB = lc.ramMB;
-	s_launchConfig.speed = lc.speed;
-	s_launchConfig.diskPaths = lc.diskPaths;
-	s_launchConfig.sharedDirs = lc.sharedDirs;
-	if (lc.screenW) s_launchConfig.screenW = lc.screenW;
-	if (lc.screenH) s_launchConfig.screenH = lc.screenH;
-	if (lc.screenDepth != LaunchConfig::kScreenDepthDefault)
-		s_launchConfig.screenDepth = lc.screenDepth;
-	if (!lc.serialA.empty()) s_launchConfig.serialA = lc.serialA;
-	if (!lc.serialB.empty()) s_launchConfig.serialB = lc.serialB;
-	if (!lc.netRedirs.empty()) s_launchConfig.netRedirs = lc.netRedirs;
-	for (size_t i = 0; i < lc.scsiTargets.size(); i++)
-		if (!lc.scsiTargets[i].empty()) s_launchConfig.scsiTargets[i] = lc.scsiTargets[i];
-	if (!lc.eth.empty()) s_launchConfig.eth = lc.eth;
-	if (!lc.ethMac.empty()) s_launchConfig.ethMac = lc.ethMac;
-	if (!lc.ethLatency.empty()) s_launchConfig.ethLatency = lc.ethLatency;
+	/* Onto the command line as typed, not onto an earlier choice */
+	static const LaunchConfig commandLine = s_launchConfig;
+	s_launchConfig = MergeLaunchConfig(commandLine, lc);
+
+	const std::string err = CheckLaunchConfig(s_launchConfig);
+	if (!err.empty())
+	{
+		const bool stop = s_launchConfig.headless || s_launchConfig.unattended();
+		fprintf(stderr, "%s: %s\n", stop ? "Error" : "Warning", err.c_str());
+		if (stop) std::exit(kExitBadUsage);
+	}
 
 	s_machineConfig = BuildMachineConfig(s_launchConfig);
 	s_emulatorConfig = BuildEmulatorConfig(s_launchConfig);

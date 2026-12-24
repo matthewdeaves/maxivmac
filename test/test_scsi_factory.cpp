@@ -30,9 +30,7 @@ TEST_CASE("scsi factory: daynaport packs one frame per READ unless 'multiframe' 
 	auto b = CreateScsiTarget("daynaport,multiframe", 4, o);
 	REQUIRE(asDayna(b));
 	CHECK(asDayna(b)->options().multiFrame);
-	auto c = CreateScsiTarget("daynaport,bogus", 4, o); // warns, still created
-	REQUIRE(asDayna(c));
-	CHECK_FALSE(asDayna(c)->options().multiFrame);
+	CHECK(CreateScsiTarget("daynaport,bogus", 4, o) == nullptr); // nothing asked for is dropped
 }
 
 TEST_CASE("scsi factory: an unattended run without --eth gets no network, an explicit --eth wins")

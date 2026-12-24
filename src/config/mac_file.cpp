@@ -5,6 +5,7 @@
 */
 
 #include "config/mac_file.h"
+#include "core/option_parse.h"
 #include "core/config_loader.h"
 #include "core/model_defs.h"
 #include "core/md5.h"
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -33,124 +35,6 @@ static std::string_view trim(std::string_view s)
 	while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
 		s.remove_suffix(1);
 	return s;
-}
-
-// Parse RAM size: "4M", "8M" etc. Returns MB or 0 on error.
-static uint32_t parseRamSpec(std::string_view val, std::string &errorOut)
-{
-	if (val.empty())
-	{
-		errorOut = "empty RAM value";
-		return 0;
-	}
-
-	// Strip trailing whitespace
-	val = trim(val);
-
-	char suffix = val.back();
-	bool hasMB = (suffix == 'M' || suffix == 'm');
-	bool hasKB = (suffix == 'K' || suffix == 'k');
-
-	if (!hasMB && !hasKB)
-	{
-		errorOut = "RAM size must end with M or K";
-		return 0;
-	}
-
-	std::string_view digits = val.substr(0, val.size() - 1);
-	if (digits.empty())
-	{
-		errorOut = "RAM size has no numeric value";
-		return 0;
-	}
-
-	unsigned long n = 0;
-	for (char c : digits)
-	{
-		if (!std::isdigit(static_cast<unsigned char>(c)))
-		{
-			errorOut = "RAM size contains non-digit";
-			return 0;
-		}
-		n = n * 10 + (c - '0');
-	}
-
-	if (hasMB) return static_cast<uint32_t>(n);
-
-	// KB: v1.0 only supports MB granularity
-	if (n % 1024 != 0)
-	{
-		errorOut = "sub-MB RAM sizes not supported (use whole MB)";
-		return 0;
-	}
-	return static_cast<uint32_t>(n / 1024);
-}
-
-// Parse screen spec: "640x480x8" → W, H, depth (log2 bpp)
-static bool parseScreenSpec(std::string_view val, uint16_t &w, uint16_t &h, uint8_t &depth,
-							std::string &errorOut)
-{
-	unsigned int tw = 0, th = 0, td = 0;
-	// manual parse since string_view doesn't work with sscanf easily
-	std::string s(val);
-	if (sscanf(s.c_str(), "%ux%ux%u", &tw, &th, &td) == 3)
-	{
-		if (td == 0 || (td & (td - 1)) != 0 || td > 32)
-		{
-			errorOut = "invalid bit depth: must be 1, 2, 4, 8, 16, or 32";
-			return false;
-		}
-		w = static_cast<uint16_t>(tw);
-		h = static_cast<uint16_t>(th);
-		uint8_t d = 0;
-		unsigned int bits = td;
-		while (bits > 1)
-		{
-			bits >>= 1;
-			d++;
-		}
-		depth = d;
-		return true;
-	}
-	errorOut = "invalid screen spec (expected WxHxD)";
-	return false;
-}
-
-// Parse speed spec: "1x", "2x", "4x", "8x", "16x", "32x", "max", or raw 0-5.
-// Returns the g_speedValue shift count, or -1 on error.
-static int parseSpeedSpec(std::string_view val, std::string &errorOut)
-{
-	struct
-	{
-		const char *label;
-		int value;
-	} presets[] = {
-		{"1x", 0}, {"2x", 1}, {"4x", 2}, {"8x", 3}, {"16x", 4}, {"32x", 5}, {"max", -2},
-	};
-	std::string lower;
-	for (char c : val)
-		lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	for (const auto &p : presets)
-		if (lower == p.label) return (p.value == -2) ? 255 : p.value;
-
-	// Try raw integer
-	if (!val.empty() && std::isdigit(static_cast<unsigned char>(val[0])))
-	{
-		int n = 0;
-		for (char c : val)
-		{
-			if (!std::isdigit(static_cast<unsigned char>(c)))
-			{
-				n = -1;
-				break;
-			}
-			n = n * 10 + (c - '0');
-		}
-		if (n >= 0 && n <= 5) return n;
-	}
-
-	errorOut = "invalid speed (expected 1x, 2x, 4x, 8x, 16x, 32x, or max)";
-	return -1;
 }
 
 // Parse booleans: true/false, yes/no, on/off, or 1/0.
@@ -189,6 +73,7 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 	int lineNum = 0;
 	bool hasName = false;
 	bool hasModel = false;
+	std::set<std::string> keys;
 
 	while (std::getline(stream, line))
 	{
@@ -211,6 +96,17 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 
 		auto key = trim(trimmed.substr(0, eqPos));
 		auto val = trim(trimmed.substr(eqPos + 1));
+
+		/* A key without a value, or given a second time, would be dropped
+		   without a word (disk, shared and net-redir are lists) */
+		const bool isList = key == "disk" || key == "shared" || key == "net-redir";
+		const bool doubled = !isList && !keys.insert(std::string(key)).second;
+		if (doubled || (val.empty() && key != "description"))
+		{
+			errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " +
+					   std::string(key) + (doubled ? " is given twice" : " has no value");
+			return false;
+		}
 
 		if (key == "name")
 		{
@@ -283,8 +179,7 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 		}
 		else if (key == "ram")
 		{
-			out.ramOverrideMB = parseRamSpec(val, errorOut);
-			if (!errorOut.empty())
+			if (!ParseRamMB(val, false, out.ramOverrideMB, errorOut))
 			{
 				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
 				return false;
@@ -292,7 +187,7 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 		}
 		else if (key == "screen")
 		{
-			if (!parseScreenSpec(val, out.screenW, out.screenH, out.screenDepth, errorOut))
+			if (!ParseScreen(val, out.screenW, out.screenH, out.screenDepth, errorOut))
 			{
 				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
 				return false;
@@ -304,8 +199,7 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 		}
 		else if (key == "speed")
 		{
-			out.speed = parseSpeedSpec(val, errorOut);
-			if (!errorOut.empty())
+			if (!ParseSpeed(val, out.speed, errorOut))
 			{
 				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
 				return false;
@@ -415,7 +309,10 @@ void ValidateMacEntry(MacFileEntry &entry, std::string_view dataDir)
 	std::string romPath = std::string(dataDir) + "/roms/" + std::string(def->rom.filename);
 	if (!fs::exists(romPath))
 	{
-		entry.validationError = "ROM missing: " + std::string(def->rom.filename);
+		entry.validationError = "ROM missing: " + std::string(def->rom.filename) +
+								" (a .mac file takes it from " +
+								(dataDir.empty() ? std::string("data") : std::string(dataDir)) +
+								"/roms/)";
 		return;
 	}
 	entry.romPath = romPath;
