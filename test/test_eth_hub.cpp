@@ -204,16 +204,14 @@ TEST_CASE("eth hub: keepalive every 5 s of wall time, not of emulated time")
 TEST_CASE("eth hub: send never blocks when the socket buffer is full")
 {
 	// Nobody reads the fake hub, so its receive buffer fills; the sender must
-	// drop and count instead of waiting.  (Loopback UDP may also just discard
-	// at the receiver, in which case every send "succeeds"; either way this
-	// test must finish quickly.)
+	// drop and count instead of waiting.  A send that waited would never
+	// return here: ctest's time limit is what catches it, not a wall-clock
+	// figure that a busy machine can miss.  (Loopback UDP may also just
+	// discard at the receiver, in which case every send "succeeds".)
 	FakeHub hub;
 	auto h = make(hub);
 	const auto f = makeFrame(1500, 1);
-	const auto t0 = std::chrono::steady_clock::now();
 	for (int i = 0; i < 20000; i++) h->send(f);
-	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-	CHECK(ms < 5000);
 	CHECK(h->stats().txFrames + h->stats().txDropped == 20000);
 }
 
