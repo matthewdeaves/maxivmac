@@ -464,9 +464,11 @@ TEST_CASE("eth hub: the keyed hello thread stops with the backend")
 		awaitHellos(hub, 3);
 	} // destructor joins the thread
 	std::vector<uint8_t> d;
-	while (::recv(hub.fd, nullptr, 0, 0) >= 0)
+	// what was already on its way; with no room to read into, BSD answers 0 for ever
+	char byte = 0;
+	while (::recv(hub.fd, &byte, 1, 0) >= 0)
 	{
-	}						  // what was already on its way
+	}
 	CHECK_FALSE(hub.recv(d)); // and nothing after it
 }
 

@@ -417,11 +417,12 @@ if(MAXIVMAC_ETHHUB AND UNIX)
     if(Python3_Interpreter_FOUND)
         add_test(NAME ethhub_asan_build
             COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ethhub-asan --config $<CONFIG>)
-        set_tests_properties(ethhub_asan_build PROPERTIES FIXTURES_SETUP ethhub_asan RESOURCE_LOCK ethhub_asan_build)
+        set_tests_properties(ethhub_asan_build PROPERTIES FIXTURES_SETUP ethhub_asan RESOURCE_LOCK ethhub_asan_build
+            TIMEOUT 600)
         add_test(NAME ethhub
             COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tools/ethhub/test/test_ethhub.py"
                     "$<TARGET_FILE:ethhub-asan>")
-        set_tests_properties(ethhub PROPERTIES FIXTURES_REQUIRED ethhub_asan)
+        set_tests_properties(ethhub PROPERTIES FIXTURES_REQUIRED ethhub_asan TIMEOUT 600)
     endif()
     # EthHub backend against the real hub: three backends, unicast + broadcast.
     if(Python3_Interpreter_FOUND)
@@ -432,6 +433,7 @@ if(MAXIVMAC_ETHHUB AND UNIX)
         add_test(NAME eth_hub_ethhub
             COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/test/eth_hub_it.py"
                     "$<TARGET_FILE:ethhub>" "$<TARGET_FILE:eth-hub-it>")
+        set_tests_properties(eth_hub_ethhub PROPERTIES TIMEOUT 120)
     endif()
 endif()
 
@@ -557,7 +559,9 @@ else()
     target_compile_definitions(tests PRIVATE "HAVE_ETH_HUB=0")
 endif()
 target_compile_definitions(tests PRIVATE "MAXIVMAC_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+# Every test has a time limit: without one a hang holds the run until something else stops it.
 add_test(NAME tests COMMAND tests WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(tests PROPERTIES TIMEOUT 300)
 
 # End-to-end MacTCP ping over the emulated DaynaPORT (test/net, docs/features/
 # NETWORKING_TESTING.md).  Needs software that is not in the repository, named by
