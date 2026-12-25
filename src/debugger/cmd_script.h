@@ -25,6 +25,13 @@ void ScriptLogMessage(class Debugger &dbg, const std::vector<Token> &args);
 // Failure messages name the failing command; a text handler running outside
 // any script line sets this (empty = use the script line being executed).
 void ScriptSetOriginOverride(const std::string &origin);
+// "file:line: command" of a script line.
+struct ScriptLine;
+std::string ScriptLineOrigin(const ScriptLine &line);
+// "  at origin" and the text the guest drew last: where a failing script stood.
+void ScriptPrintFailureContext(class Debugger &dbg, const std::string &origin);
+// Where the last launch, exittoshell or shutdown was written.
+const std::string &ScriptGuestCmdOrigin();
 
 // Default timeout budget for wait commands, in scheduler units
 // (setting "default-timeout"; 0 = infinite).

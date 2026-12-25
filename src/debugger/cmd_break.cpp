@@ -86,7 +86,7 @@ static bool ParseValCond(Debugger &dbg, const std::vector<Token> &args, int star
 /* break text "pattern" — text breakpoint */
 static bool AddTextBreak(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (args.size() < 2 || args[1].isEnd())
+	if (args.size() < 2 || args[1].isEnd() || args[1].text.empty())
 	{
 		ScriptError(dbg, "Usage: break text \"pattern\"");
 		return false;

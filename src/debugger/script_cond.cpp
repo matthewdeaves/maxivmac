@@ -20,17 +20,20 @@ static constexpr const char *kOnUsage =
 	"       on list\n"
 	"       on clear";
 
+/* The entry of a command a script names; nullptr after saying there is none */
+static auto *ScriptCommandEntry(Debugger &dbg, const std::string &command)
+{
+	auto *entry = DispatchCommand(command, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
+	if (!entry) ScriptError(dbg, "Error: cannot run script command: %s", command.c_str());
+	return entry;
+}
+
 /* Run a command given as tokens (first token = command name). */
 static bool RunTokens(Debugger &dbg, const std::vector<Token> &toks)
 {
 	if (toks.empty() || toks[0].isEnd()) return true;
-	auto *entry =
-		DispatchCommand(toks[0].text, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
-	if (!entry)
-	{
-		ScriptError(dbg, "Error: cannot run script command: %s", toks[0].text.c_str());
-		return false;
-	}
+	auto *entry = ScriptCommandEntry(dbg, toks[0].text);
+	if (!entry) return false;
 	std::vector<Token> args(toks.begin() + 1, toks.end());
 	entry->handler(dbg, args);
 	return true;
@@ -63,7 +66,7 @@ struct IfParts
 /* The words of an `if`; false after reporting what is wrong with them */
 bool ParseIf(Debugger &dbg, const std::vector<Token> &args, IfParts &parts)
 {
-	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd())
+	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd() || args[1].text.empty())
 	{
 		ScriptError(dbg, "%s", kIfUsage);
 		return false;
@@ -91,14 +94,6 @@ bool ParseIf(Debugger &dbg, const std::vector<Token> &args, IfParts &parts)
 }
 
 bool CheckHandlerCommand(Debugger &dbg, const std::string &command);
-
-/* The entry of a command a script names; nullptr after saying there is none */
-auto *ScriptCommandEntry(Debugger &dbg, const std::string &command)
-{
-	auto *entry = DispatchCommand(command, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
-	if (!entry) ScriptError(dbg, "Error: cannot run script command: %s", command.c_str());
-	return entry;
-}
 
 /* The command of a branch of `if` is looked up when the line is read, not on
    the day the branch is taken.  False after saying what is wrong. */
@@ -173,18 +168,24 @@ bool CheckHandlerCommand(Debugger &dbg, const std::string &command)
 {
 	auto *entry = ScriptCommandEntry(dbg, command);
 	if (!entry) return false;
-	if (!ReactiveCommandAllowed(entry->name))
+	if (!entry->inHandler)
 	{
-		ScriptError(dbg,
-					"Error: '%.*s' cannot run from a handler (it would resume the guest); "
-					"use key, type, click, drag, move, mousedown, mouseup, screenshot, log, "
-					"fail, exit, ...",
-					static_cast<int>(entry->name.size()), entry->name.data());
+		ScriptError(dbg, "Error: '%.*s' cannot run from a handler; use one of %s",
+					static_cast<int>(entry->name.size()), entry->name.data(),
+					HandlerCommandNames(dbg.commandTable(), dbg.commandTableSize()).c_str());
 		return false;
 	}
 	return true;
 }
 } // namespace
+
+/* Where the line now run stands, for messages about a handler */
+static std::string LineOrigin(Debugger &dbg)
+{
+	const ScriptLine *l = dbg.currentScriptLine();
+	if (!l || l->file.empty()) return "typed";
+	return l->file + ":" + std::to_string(l->line);
+}
 
 // Over STYLE.md's function length limit: parsing of one command's syntax, in
 // the order its words are written.
@@ -192,7 +193,7 @@ void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (!args.empty() && args[0].isWord("list")) return ListHandlers(dbg, args);
 	if (!args.empty() && args[0].isWord("clear")) return ClearHandlers(dbg, args);
-	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd())
+	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd() || args[1].text.empty())
 	{
 		ScriptError(dbg, "%s", kOnUsage);
 		return;
@@ -218,10 +219,7 @@ void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (!CheckHandlerCommand(dbg, h.command[0].text)) return;
 	h.id = s_nextHandlerId++;
-	if (const ScriptLine *l = dbg.currentScriptLine())
-		h.origin = l->file.empty() ? "typed" : l->file + ":" + std::to_string(l->line);
-	else
-		h.origin = "typed";
+	h.origin = LineOrigin(dbg);
 	dbg.io().write("Handler %u: on text \"%s\"%s do %s\n", h.id, h.pattern.c_str(),
 				   h.once ? " once" : "", h.command[0].text.c_str());
 	s_handlers.push_back(std::move(h));

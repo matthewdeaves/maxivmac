@@ -489,6 +489,62 @@ const LaunchConfig &GetLaunchConfig()
 	return s_launchConfig;
 }
 
+/* Starts the recorder if --record, --verify, --trace or --trace-cpu asks */
+static void SetUpRecorder()
+{
+	StateRecorder::Config rc;
+
+	if (!s_launchConfig.recordPath.empty())
+	{
+		rc.mode = RecorderMode::Record;
+		rc.goldenPath = s_launchConfig.recordPath;
+	}
+	else if (!s_launchConfig.verifyPath.empty())
+	{
+		rc.mode = RecorderMode::Verify;
+		rc.goldenPath = s_launchConfig.verifyPath;
+	}
+
+	if (!s_launchConfig.tracePath.empty())
+	{
+		rc.textLog = TextLog::CpuAndIo;
+		rc.textPath = s_launchConfig.tracePath;
+	}
+	else if (!s_launchConfig.traceCpuPath.empty())
+	{
+		rc.textLog = TextLog::CpuOnly;
+		rc.textPath = s_launchConfig.traceCpuPath;
+	}
+
+	if (s_launchConfig.snapshotInterval > 0)
+		rc.snapshotInterval = s_launchConfig.snapshotInterval;
+	if (s_launchConfig.maxInstructions > 0) rc.maxInstructions = s_launchConfig.maxInstructions;
+
+	rc.modelId = static_cast<uint32_t>(s_launchConfig.model);
+	rc.speedValue = static_cast<uint8_t>(s_emulatorConfig.speed);
+	rc.ramSize = s_machineConfig.ramSize();
+	rc.screenWidth = s_machineConfig.screenWidth;
+	rc.screenHeight = s_machineConfig.screenHeight;
+	rc.screenDepth = s_machineConfig.screenDepth;
+
+	// Hash ROM file
+	std::string resolvedRom =
+		ResolveRomPath(s_launchConfig.romPath, s_launchConfig.model, s_launchConfig.romDir);
+	if (!resolvedRom.empty()) md5_file(resolvedRom.c_str(), rc.romHash);
+	// Hash first disk
+	if (!s_launchConfig.diskPaths.empty())
+		md5_file(s_launchConfig.diskPaths[0].c_str(), rc.diskHash);
+
+	if (rc.mode != RecorderMode::Off || rc.textLog != TextLog::None)
+	{
+		if (!g_recorder.init(rc))
+		{
+			std::fprintf(stderr, "StateRecorder init failed, aborting.\n");
+			std::exit(kExitStartupFailed);
+		}
+	}
+}
+
 /*
 	The machine for the settings as they now stand: from the command line, or
 	from SetLaunchConfig() with a .mac file or a choice in the selector.  The
@@ -534,59 +590,7 @@ static void CreateMachine()
 		s_machineConfig.screenDepth = goldenHdr.screenDepth;
 	}
 
-	{
-		StateRecorder::Config rc;
-
-		if (!s_launchConfig.recordPath.empty())
-		{
-			rc.mode = RecorderMode::Record;
-			rc.goldenPath = s_launchConfig.recordPath;
-		}
-		else if (!s_launchConfig.verifyPath.empty())
-		{
-			rc.mode = RecorderMode::Verify;
-			rc.goldenPath = s_launchConfig.verifyPath;
-		}
-
-		if (!s_launchConfig.tracePath.empty())
-		{
-			rc.textLog = TextLog::CpuAndIo;
-			rc.textPath = s_launchConfig.tracePath;
-		}
-		else if (!s_launchConfig.traceCpuPath.empty())
-		{
-			rc.textLog = TextLog::CpuOnly;
-			rc.textPath = s_launchConfig.traceCpuPath;
-		}
-
-		if (s_launchConfig.snapshotInterval > 0)
-			rc.snapshotInterval = s_launchConfig.snapshotInterval;
-		if (s_launchConfig.maxInstructions > 0) rc.maxInstructions = s_launchConfig.maxInstructions;
-
-		rc.modelId = static_cast<uint32_t>(s_launchConfig.model);
-		rc.speedValue = static_cast<uint8_t>(s_emulatorConfig.speed);
-		rc.ramSize = s_machineConfig.ramSize();
-		rc.screenWidth = s_machineConfig.screenWidth;
-		rc.screenHeight = s_machineConfig.screenHeight;
-		rc.screenDepth = s_machineConfig.screenDepth;
-
-		// Hash ROM file
-		std::string resolvedRom =
-			ResolveRomPath(s_launchConfig.romPath, s_launchConfig.model, s_launchConfig.romDir);
-		if (!resolvedRom.empty()) md5_file(resolvedRom.c_str(), rc.romHash);
-		// Hash first disk
-		if (!s_launchConfig.diskPaths.empty())
-			md5_file(s_launchConfig.diskPaths[0].c_str(), rc.diskHash);
-
-		if (rc.mode != RecorderMode::Off || rc.textLog != TextLog::None)
-		{
-			if (!g_recorder.init(rc))
-			{
-				std::fprintf(stderr, "StateRecorder init failed, aborting.\n");
-				std::exit(kExitStartupFailed);
-			}
-		}
-	}
+	SetUpRecorder();
 
 	s_rig = std::make_unique<Rig>(s_machineConfig);
 	s_rig->init();
@@ -651,7 +655,7 @@ void ProgramEarlyInit(int argc, char *argv[])
 
 	if (s_launchConfig.help)
 	{
-		PrintUsage(argv[0]);
+		PrintUsage(argv[0], stdout); // asked for, so it can be piped
 		// Help flag will be checked by caller to exit early
 	}
 

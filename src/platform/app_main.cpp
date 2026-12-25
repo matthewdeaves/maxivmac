@@ -38,6 +38,14 @@ static int LoadMacLaunch(const LaunchConfig &lc)
 	return kExitOk;
 }
 
+static bool ReportUnfinishedScript()
+{
+	Debugger *dbg = Debugger::instance();
+	if (!dbg || !dbg->scriptUnfinished()) return false;
+	dbg->printUnfinished("the emulated Mac stopped first");
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	ProgramEarlyInit(argc, argv);
@@ -145,15 +153,11 @@ int main(int argc, char **argv)
 	backend.runLoop();
 
 	/* The machine stopped by itself (the guest shut down) under a script */
-	const Debugger *dbg = Debugger::instance();
-	const bool unfinished = dbg && dbg->scriptUnfinished();
+	const bool unfinished = ReportUnfinishedScript();
 
 	shell.shutdown();
 	ProgramCleanup();
 	if (unfinished)
-	{
-		fprintf(stderr, "FAIL: script did not finish: the emulated Mac stopped first\n");
 		return kExitScriptFailed;
-	}
 	return kExitOk;
 }

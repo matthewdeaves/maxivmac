@@ -292,3 +292,11 @@ FmtSpec ParseFmtSpec(const std::string &spec)
 
 	return f;
 }
+
+std::string HandlerCommandNames(const CmdEntry *table, int tableSize)
+{
+	std::string out;
+	for (int i = 0; i < tableSize; ++i)
+		if (table[i].inHandler) out += (out.empty() ? "" : ", ") + std::string(table[i].name);
+	return out;
+}

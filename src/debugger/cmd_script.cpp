@@ -1,4 +1,5 @@
 // Script commands — wait, fail for automated scripting.
+#include "debugger/cmd_script.h"
 #include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
@@ -66,16 +67,20 @@ static std::string CurrentOrigin(const Debugger &dbg)
 {
 	if (!s_originOverride.empty()) return s_originOverride;
 	const ScriptLine *l = dbg.currentScriptLine();
-	if (!l) return "(typed at the prompt)";
-	size_t b = l->text.find_first_not_of(" \t");
-	std::string cmd = b == std::string::npos ? std::string() : l->text.substr(b);
-	if (l->file.empty()) return cmd;
-	return l->file + ":" + std::to_string(l->line) + ": " + cmd;
+	return l ? ScriptLineOrigin(*l) : "(typed at the prompt)";
+}
+
+std::string ScriptLineOrigin(const ScriptLine &l)
+{
+	size_t b = l.text.find_first_not_of(" \t");
+	std::string cmd = b == std::string::npos ? std::string() : l.text.substr(b);
+	if (l.file.empty()) return cmd;
+	return l.file + ":" + std::to_string(l.line) + ": " + cmd;
 }
 
 /* What a failing script prints after its message: where the failing command
    is, and the text the guest drew last (what it was actually doing). */
-static void PrintFailureContext(Debugger &dbg, const std::string &origin)
+void ScriptPrintFailureContext(Debugger &dbg, const std::string &origin)
 {
 	dbg.io().write("  at %s\n", origin.c_str());
 	auto s = FormatTextHistory(ScriptTextHistory(), 10, ScriptUnitsPerSecond());
@@ -583,7 +588,7 @@ void CmdFail(Debugger &dbg, const std::vector<Token> &args)
 	}
 
 	dbg.io().write("FAIL: %s\n", msg.c_str());
-	PrintFailureContext(dbg, CurrentOrigin(dbg));
+	ScriptPrintFailureContext(dbg, CurrentOrigin(dbg));
 
 	// Save a failure screenshot
 	SaveScreenshot(ScriptOutputPath("fail-screenshot.png"));
@@ -641,7 +646,7 @@ void CheckScriptTimeouts()
 
 		// Timeout fired!
 		ReportTimeout(*dbg, bp);
-		PrintFailureContext(*dbg, bp.origin);
+		ScriptPrintFailureContext(*dbg, bp.origin);
 
 		SaveScreenshot(ScriptOutputPath("timeout-screenshot.png"));
 
@@ -754,11 +759,19 @@ void CmdClearKeys(Debugger &dbg, const std::vector<Token> &args)
 
 /* ── Guest commands ────────────────────────────────── */
 
+static std::string s_guestCmdOrigin;
+
+const std::string &ScriptGuestCmdOrigin()
+{
+	return s_guestCmdOrigin;
+}
+
 static void QueueGuestCmd(Debugger &dbg, uint8_t cmd, const std::string &path = {})
 {
 	if (!ExtFS_QueueGuestCmd(cmd, path))
 		ScriptFailure(dbg, "Error: the guest has not yet taken the previous launch, exittoshell or "
 						   "shutdown (is the INIT installed?)");
+	s_guestCmdOrigin = CurrentOrigin(dbg);
 }
 
 /* launch "path" [timeout]: ask the guest, then wait until the program named is
@@ -906,7 +919,7 @@ static void DoDrag(Debugger &dbg, int16_t h1, int16_t v1, int16_t h2, int16_t v2
 /* `click button "name"`: the centre of that button in the front dialog. */
 static bool ButtonPoint(Debugger &dbg, const std::vector<Token> &args, int16_t &h, int16_t &v)
 {
-	if (args.size() < 2 || args[1].isEnd())
+	if (args.size() < 2 || args[1].isEnd() || args[1].text.empty())
 	{
 		ClickUsage(dbg);
 		return false;

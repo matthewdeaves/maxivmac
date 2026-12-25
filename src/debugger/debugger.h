@@ -184,6 +184,9 @@ public:
 	// Unattended script mode, or a script left at `debugger`, with lines left to
 	// run or a wait outstanding
 	bool scriptUnfinished() const;
+	std::string unfinishedAt() const;
+	// "FAIL: script did not finish: why", and the command it was owed by
+	void printUnfinished(const char *why);
 	[[noreturn]] void failUnfinishedScript(const char *why);
 
 	// Pending script state (for info script display)

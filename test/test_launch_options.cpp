@@ -267,6 +267,58 @@ TEST_CASE("options: --help lists the sizes and the diagnostic names")
 	// every text starts in the same column, a long name one blank after it
 	CHECK(has(help, "\n  --rom=PATH       Path to ROM file"));
 	CHECK(has(help, "\n  --report-odd-access Report word"));
+	// each option that has a default or a list of values shows it
+	for (const char *part :
+		 {"(default: 10ms)", "(default: 10000)", "(default: 30000000)", "MacPlus, MacSE",
+		  "loopback, file:tx=PATH[,rx=PATH], pty, slip", "hub[:HOST[:PORT]][,key=FILE]"})
+	{
+		CAPTURE(part);
+		CHECK(has(help, part));
+	}
+	CHECK(has(help, "(default: " + std::to_string(EmulatorConfig{}.speed) + ")"));
+}
+
+TEST_CASE("options: an unknown option is shown with the list of the known ones")
+{
+	const Outcome o = inChild([] { parse({"--nope"}); });
+	CHECK(o.status == kExitBadUsage);
+	CHECK(has(o.err, "Error: unknown option '--nope'\n\nUsage: maxivmac"));
+}
+
+/* These hold in a build without SLIRP too. */
+TEST_CASE("options: forwards and adapter settings need what they act through")
+{
+	CHECK(parse({"--slip-redir=tcp:1:10.0.2.15:2", "--serial-a=pty", "--scsi4=daynaport"})
+			  .netRedirs.size() == 1); // the upstream spelling
+	LaunchConfig lc;
+	lc.netRedirs = {"tcp:1:10.0.2.15:2"};
+	CHECK(has(CheckLaunchConfig(lc), "--net-redir needs"));
+	lc.scsiTargets[4] = "daynaport";
+	CHECK(CheckLaunchConfig(lc).empty()); // at the keyboard slirp is the default
+	lc.headless = true;
+	CHECK(has(CheckLaunchConfig(lc), "--net-redir needs"));
+	lc.headless = false;
+	lc.eth = "none";
+	CHECK(has(CheckLaunchConfig(lc), "--net-redir needs"));
+#ifndef _WIN32
+	lc.eth = "hub";
+	CHECK(has(CheckLaunchConfig(lc), "--net-redir needs"));
+#endif
+
+	LaunchConfig bare;
+	bare.eth = "none";
+	CHECK(CheckLaunchConfig(bare).empty());
+	bare.ethMac = "02:00:00:00:00:01";
+	CHECK(has(CheckLaunchConfig(bare), "need a network adapter"));
+	bare.ethMac.clear();
+	bare.ethLatency = "1ms";
+	CHECK(has(CheckLaunchConfig(bare), "need a network adapter"));
+
+	// a bad value is what gets reported, not what would follow from it
+	LaunchConfig bad;
+	bad.scsiTargets[4] = "daynaport";
+	bad.eth = "bogus";
+	CHECK(has(CheckLaunchConfig(bad), "unknown --eth kind 'bogus' (slirp, hub, none)"));
 }
 
 TEST_CASE("options: a .mac file cannot override the command line")

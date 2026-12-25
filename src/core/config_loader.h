@@ -10,6 +10,7 @@
 #include "core/machine_config.h"
 #include "core/emulator_config.h"
 #include <array>
+#include <cstdio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -132,7 +133,7 @@ MachineConfig BuildMachineConfig(const LaunchConfig &launch);
 EmulatorConfig BuildEmulatorConfig(const LaunchConfig &launch);
 
 // Print usage/help to stderr.
-void PrintUsage(const char *progname);
+void PrintUsage(const char *progname, FILE *out = stderr);
 
 // Parse a model name string (case-insensitive) to MacModel enum.
 // Returns true on success.

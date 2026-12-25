@@ -202,8 +202,8 @@ using enum OptionKind;
 // clang-format off
 constexpr LaunchOption kLaunchOptions[] = {
 	{"--model", "model", Once, SetModel, "--model=MODEL",
-	 "Mac model (= ROM base name; default: MacII; --headless has no\n"
-	 "default and needs --model or a .mac file), one of:"},
+	 "Mac model (= ROM base name).  Without it a window opens the launcher;\n"
+	 "--headless needs it or a .mac file.  One of:"},
 	{"--rom", nullptr, Once, SetText<&LaunchConfig::romPath>, "--rom=PATH",
 	 "Path to ROM file (auto-detected from model if omitted)"},
 	{"--romdir", nullptr, Once, SetText<&LaunchConfig::romDir>, "--romdir=DIR",
@@ -384,10 +384,10 @@ static std::string OptionHelp()
 	return out;
 }
 
-void PrintUsage(const char *progname)
+void PrintUsage(const char *progname, FILE *out)
 {
 	fprintf(
-		stderr,
+		out,
 		"Usage: %s [options] [disk1.img] [disk2.img] ...\n"
 		"\n"
 		"Options (a value may also follow as the next argument):\n"
@@ -407,9 +407,21 @@ void PrintUsage(const char *progname)
 		progname, OptionHelp().c_str(), progname, progname);
 }
 
-[[noreturn]] static void BadUsage(const std::string &what)
+/* Why a command line is refused; no text: it is not. */
+struct Refusal
 {
-	std::fprintf(stderr, "Error: %s\n", what.c_str());
+	std::string what;
+	bool withUsage = false; // an unknown option: the list of the known ones helps
+};
+
+[[noreturn]] static void BadUsage(const Refusal &r, const char *progname)
+{
+	std::fprintf(stderr, "Error: %s\n", r.what.c_str());
+	if (r.withUsage)
+	{
+		std::fprintf(stderr, "\n");
+		PrintUsage(progname);
+	}
 	std::exit(kExitBadUsage);
 }
 
@@ -454,12 +466,13 @@ static std::string CheckPortValues(const LaunchConfig &lc)
 			!ParseSerialFileSpec(std::string_view(*mode).substr(def->name.size()), tx, rx, err))
 			return err;
 	}
-	for (size_t id = 0; id < lc.scsiTargets.size(); ++id)
+	size_t id = 0;
+	for (const std::string &target : lc.scsiTargets)
 	{
 		ScsiSpec spec;
 		std::string err;
-		if (!ParseScsiSpec(lc.scsiTargets[id], spec, err))
-			return "--scsi" + std::to_string(id) + ": " + err;
+		if (!ParseScsiSpec(target, spec, err)) return "--scsi" + std::to_string(id) + ": " + err;
+		++id;
 	}
 	return {};
 }
@@ -515,114 +528,127 @@ std::string CheckLaunchConfig(const LaunchConfig &lc)
 }
 
 /* A .mac file names the model, and takes its ROM from data/roms. */
-static void CheckMacFileCombination(const LaunchConfig &lc)
+static std::string CheckMacFileCombination(const LaunchConfig &lc)
 {
-	if (lc.macFilePath.empty()) return;
+	if (lc.macFilePath.empty()) return {};
 	if (lc.modelExplicit)
-		BadUsage("--model cannot be used with a .mac file (the file names the model)");
-	if (!lc.romDir.empty()) BadUsage("--romdir cannot be used with a .mac file (give --rom=PATH)");
+		return "--model cannot be used with a .mac file (the file names the model)";
+	if (!lc.romDir.empty()) return "--romdir cannot be used with a .mac file (give --rom=PATH)";
+	return {};
 }
 
 // The checks and notes that need the whole command line.
-static void FinishLaunchConfig(LaunchConfig &lc)
+static std::string FinishLaunchConfig(LaunchConfig &lc)
 {
-	CheckMacFileCombination(lc);
-
 	/* What one option needs from another can only be judged once a .mac file
 	   has had its say: see SetLaunchConfig() */
-	std::string err = CheckEthValues(lc);
+	std::string err = CheckMacFileCombination(lc);
+	if (err.empty()) err = CheckEthValues(lc);
 	if (err.empty()) err = CheckPortValues(lc);
 	if (err.empty() && lc.modelExplicit)
 		err = CheckDependencies(lc); // never set beside a .mac file
-	if (!err.empty()) BadUsage(err);
 	lc.romOnCommandLine = !lc.romPath.empty();
 	lc.deviceOnCommandLine = !lc.eth.empty() || !lc.netRedirs.empty() || !lc.serialA.empty() ||
 							 !lc.serialB.empty() ||
 							 std::any_of(lc.scsiTargets.begin(), lc.scsiTargets.end(),
 										 [](const std::string &t) { return !t.empty(); });
+	return err;
 }
 
 /* One "--name", "--name=value" or "--name value" argument. */
-static void ParseOption(LaunchConfig &lc, int argc, char *argv[], int &i,
-						std::set<std::string> &seen)
+static Refusal ParseOption(LaunchConfig &lc, int argc, char *argv[], int &i,
+						   std::set<std::string> &seen)
 {
 	const std::string_view text = argv[i];
 	const size_t eq = text.find('=');
 	const std::string name = text == "-h" ? "--help" : std::string(text.substr(0, eq));
 	const LaunchOption *opt = FindLaunchOption(name);
-	if (!opt)
-	{
-		fprintf(stderr, "Error: unknown option '%s'\n\n", argv[i]);
-		PrintUsage(argv[0]);
-		std::exit(kExitBadUsage);
-	}
+	if (!opt) return {"unknown option '" + std::string(text) + "'", true};
 
 	std::string value;
 	if (eq != std::string_view::npos)
 	{
-		if (opt->kind == OptionKind::Flag) BadUsage(name + " takes no value");
+		if (opt->kind == OptionKind::Flag) return {name + " takes no value"};
 		value = text.substr(eq + 1);
-		if (value.empty()) BadUsage(name + " needs a value");
+		if (value.empty()) return {name + " needs a value"};
 	}
 	else if (opt->kind == OptionKind::Once || opt->kind == OptionKind::Repeated)
 	{
 		if (i + 1 < argc && argv[i + 1][0] != '-') value = argv[++i];
-		if (value.empty()) BadUsage(name + " needs a value");
+		if (value.empty()) return {name + " needs a value"};
 	}
 
 	const bool once = opt->kind == OptionKind::Once || opt->kind == OptionKind::OptionalValue;
-	if (once && !seen.insert(name).second) BadUsage(name + " is given twice");
+	if (once && !seen.insert(name).second) return {name + " is given twice"};
 	std::string err;
-	if (!opt->set(lc, value, err)) BadUsage(name + ": " + err);
+	if (!opt->set(lc, value, err)) return {name + ": " + err};
+	return {};
 }
 
-/*
-	Parse all command-line arguments into a LaunchConfig.
-	Arguments that are not options are disk images, or one .mac file.
-*/
-LaunchConfig ParseCommandLine(int argc, char *argv[])
+static std::string CheckTraceOptions(const LaunchConfig &lc)
 {
-	LaunchConfig lc;
+	if (!lc.tracePath.empty() && !lc.traceCpuPath.empty())
+		return "--trace and --trace-cpu cannot be used together";
+	if (lc.recordPath.empty() && lc.verifyPath.empty() && lc.tracePath.empty() &&
+		lc.traceCpuPath.empty() && (lc.snapshotInterval || lc.maxInstructions))
+		return "--snapshot-interval and --max-instructions need --record, --verify or --trace";
+	return {};
+}
+
+// Options that are each fine alone and not together.
+static std::string CheckOptionsAgree(const LaunchConfig &lc)
+{
+	if (lc.debugger && !lc.debugServerPath.empty())
+		return "--debugger and --debugserver are mutually exclusive";
+	if (!lc.recordPath.empty() && !lc.verifyPath.empty())
+		return "--record and --verify cannot be used together";
+	if (!lc.verifyPath.empty() && lc.speed >= 0)
+		return "--speed cannot be used with --verify (the golden file gives it)";
+	if ((lc.logStart != 0) && lc.logCount == 0) return "--log-start needs --log-count";
+	return CheckTraceOptions(lc);
+}
+
+/* Arguments that are not options are disk images, or one .mac file. */
+static Refusal ReadArguments(LaunchConfig &lc, int argc, char *argv[])
+{
 	std::set<std::string> seen; // options that may be given only once
 
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string_view arg = argv[i];
 		if (arg.starts_with("-"))
-			ParseOption(lc, argc, argv, i, seen);
+		{
+			const Refusal r = ParseOption(lc, argc, argv, i, seen);
+			if (!r.what.empty()) return r;
+		}
 		else if (arg.ends_with(".mac")) // direct launch
 		{
-			if (!lc.macFilePath.empty()) BadUsage("only one .mac file can be given");
+			if (!lc.macFilePath.empty()) return {"only one .mac file can be given"};
 			lc.macFilePath = arg;
 		}
 		else if (arg.empty())
-			BadUsage("an empty argument is not a disk image");
+			return {"an empty argument is not a disk image"};
 		else
 			lc.diskPaths.emplace_back(arg);
 	}
 
-	if (lc.debugger && !lc.debugServerPath.empty())
-	{
-		std::fprintf(stderr, "Error: --debugger and --debugserver are mutually exclusive\n");
-		std::exit(kExitBadUsage);
-	}
+	std::string err = CheckOptionsAgree(lc);
+	if (!err.empty()) return {err};
 
 	/* --dbg-script implies --debugger (unless --debugserver is active) */
 	if (!lc.dbgScripts.empty() && !lc.debugger && lc.debugServerPath.empty()) lc.debugger = true;
 
-	if (!lc.recordPath.empty() && !lc.verifyPath.empty())
-		BadUsage("--record and --verify cannot be used together");
-	if (!lc.tracePath.empty() && !lc.traceCpuPath.empty())
-		BadUsage("--trace and --trace-cpu cannot be used together");
-	if (!lc.verifyPath.empty() && lc.speed >= 0)
-		BadUsage("--speed cannot be used with --verify (the golden file gives it)");
-	if ((lc.logStart != 0) && lc.logCount == 0) BadUsage("--log-start needs --log-count");
-	if (lc.recordPath.empty() && lc.verifyPath.empty() && lc.tracePath.empty() &&
-		lc.traceCpuPath.empty() && (lc.snapshotInterval || lc.maxInstructions))
-		BadUsage("--snapshot-interval and --max-instructions need --record, --verify or --trace");
+	return {FinishLaunchConfig(lc)};
+}
 
-	FinishLaunchConfig(lc);
-
+/* Parse all command-line arguments into a LaunchConfig; a refused line ends the
+   program with exit status 2. */
+LaunchConfig ParseCommandLine(int argc, char *argv[])
+{
+	LaunchConfig lc;
+	const Refusal r = ReadArguments(lc, argc, argv);
+	// Mutant let through: without a [[noreturn]] call the compiler has no code to lose
+	if (!r.what.empty()) BadUsage(r, argv[0]); // mull-ignore: cxx_remove_void_call
 	return lc;
 }
 

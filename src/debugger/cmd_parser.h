@@ -68,7 +68,12 @@ struct CmdEntry
 	std::string_view helpBrief;
 	std::string_view helpFull;
 	std::string_view category; // "Execution", "Breakpoints", etc.
+	bool inHandler = false;	   // an `on` handler may run it: it queues input or
+							   // prints, and does not resume the CPU or wait
 };
+
+/* The commands an `on` handler may run, as "key, type, ..." */
+std::string HandlerCommandNames(const CmdEntry *table, int tableSize);
 
 class DbgIO; // forward
 

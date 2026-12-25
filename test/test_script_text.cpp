@@ -115,18 +115,6 @@ TEST_CASE("if/on: splitting a command line at unquoted then/else")
 	CHECK(FindKeyword(b, 0, "then") == std::string::npos);
 }
 
-TEST_CASE("on: only commands that do not resume the guest may run in a handler")
-{
-	CHECK(ReactiveCommandAllowed("key"));
-	CHECK(ReactiveCommandAllowed("click"));
-	CHECK(ReactiveCommandAllowed("log"));
-	CHECK_FALSE(ReactiveCommandAllowed("wait"));
-	CHECK_FALSE(ReactiveCommandAllowed("continue"));
-	CHECK_FALSE(ReactiveCommandAllowed("expect"));
-	CHECK_FALSE(ReactiveCommandAllowed("source"));
-	CHECK_FALSE(ReactiveCommandAllowed("if"));
-}
-
 TEST_CASE("text history: control characters are escaped so each string is one line")
 {
 	TextHistory h;

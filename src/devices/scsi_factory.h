@@ -30,8 +30,6 @@ struct ScsiTargetOptions
 	bool unattended = false;
 };
 
-// Minimum delay on received frames when --eth-latency is not given.
-
 // `type` is "daynaport[,multiframe]"; "" and "none" give nullptr.  An unknown
 // type or option, or a bad MAC or latency, is reported on stderr and gives
 // nullptr.

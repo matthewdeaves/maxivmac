@@ -24,9 +24,5 @@ size_t FindKeyword(const std::vector<Token> &toks, size_t from, std::string_view
 // like a tokenized command line (first token = command name).
 std::vector<Token> SliceTokens(const std::vector<Token> &toks, size_t from, size_t to);
 
-// Commands a reactive handler may run: they only queue input or print, and do
-// not resume the CPU or wait.
-bool ReactiveCommandAllowed(std::string_view commandName);
-
 // Fire the handlers registered with `on` for freshly drawn text.
 void ScriptRunTextHandlers(std::string_view utf8Text);

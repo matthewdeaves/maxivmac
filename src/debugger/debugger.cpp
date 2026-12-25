@@ -8,6 +8,7 @@
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
+#include "debugger/cmd_script.h"
 #include "debugger/symbols.h"
 #include "debugger/expr.h"
 #include "debugger/script_suspend.h"
@@ -220,7 +221,7 @@ static CmdEntry s_commands[] = {
 	 "log file <path>\n  Mirror all debugger output to <path> (append mode).\n"
 	 "log file off\n  Stop logging to file.\n"
 	 "log file\n  Show current log file status.\n",
-	 "Information"},
+	 "Information", true},
 	{"backtrace", "bt", CmdBacktrace, "Heuristic stack backtrace",
 	 "backtrace\n  Scan stack for return addresses (heuristic, best-effort).\n",
 	 "Information"},
@@ -235,7 +236,7 @@ static CmdEntry s_commands[] = {
 	 "Other"},
 	{"exit", "", CmdExit, "Exit with optional code",
 	 "exit [code]\n  Exit the emulator with the given exit code (default 0).\n",
-	 "Scripting"},
+	 "Scripting", true},
 	{"drive", "dr", CmdDrive, "Mount/unmount shared drives",
 	 "drive mount <path>\n  Mount a host directory as a new shared drive.\n"
 	 "drive unmount <slot>\n  Unmount and release shared drive by slot number.\n"
@@ -243,10 +244,10 @@ static CmdEntry s_commands[] = {
 	 "Guest"},
 	{"showtext", "", CmdShowtext, "Toggle text capture display",
 	 "showtext [on|off]\n  Show/hide text captured from guest DrawString/ParamText calls.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"screenshot", "", CmdScreenshot, "Save framebuffer to PNG",
 	 "screenshot <filename>\n  Save the current framebuffer to a PNG file.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"wait", "", CmdWait, "Wait for condition",
 	 kWaitHelp.c_str(),
 	 "Scripting"},
@@ -260,16 +261,12 @@ static CmdEntry s_commands[] = {
 	 kIfHelp.c_str(),
 	 "Scripting"},
 	{"on", "", CmdOn, "Run a command whenever text is drawn",
-	 "on text \"pattern\" [once] do <command>\n"
-	 "  Whenever the guest draws text containing the pattern run <command> (key, type,\n"
-	 "  click, drag, move, mousedown, mouseup, screenshot, log, fail, exit; nothing that\n"
-	 "  waits).  'once' removes the handler after it first fires.\n"
-	 "on list\n  Show the handlers.\non clear\n  Remove them all.\n",
+	 "", // made from this table, below
 	 "Scripting"},
 	{"clear", "", CmdClear, "Forget recently drawn text",
 	 "clear text\n  Empty the buffer of recently drawn text, so 'wait text ... recent' only sees\n"
 	 "  text drawn from now on.\n",
-	 "Scripting"},
+	 "Scripting", true},
 	{"timeout", "", CmdTimeout, "Old spelling of 'set default-timeout'",
 	 "timeout <duration>\n"
 	 "  Same as 'set default-timeout'. Accepts 5s, 500ms, 1M, 100k, off, or raw\n"
@@ -277,48 +274,48 @@ static CmdEntry s_commands[] = {
 	 "Old spelling" /* not a heading of `help`, so not listed there */},
 	{"fail", "", CmdFail, "Abort with error",
 	 "fail [\"message\"]\n  Print error, save screenshot, exit with code 1.\n",
-	 "Scripting"},
+	 "Scripting", true},
 	{"type", "", CmdType, "Inject text as keystrokes",
 	 "type \"text\"\n  Convert text to Mac key events and inject into event queue.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"key", "", CmdKey, "Inject a key press",
 	 "key <keyspec> [hold <duration>]\n"
 	 "  Press one key (e.g. cmd-S, return, cmd-shift-N).  Without hold it\n"
 	 "  stays down for two of the guest's ticks.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"clearkeys", "", CmdClearKeys, "Clear pending key events",
 	 "clearkeys\n  Remove all pending future key events from the queue.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"launch", "", CmdLaunch, "Launch app via INIT",
 	 kLaunchHelp.c_str(),
-	 "Guest"},
+	 "Guest", true},
 	{"exittoshell", "", CmdExitToShell, "Quit current app via INIT",
 	 "exittoshell\n  Queue an ExitToShell command for the maxivmac INIT.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"shutdown", "", CmdShutdown, "Shut down guest via INIT",
 	 "shutdown\n  Queue a shutdown command for the maxivmac INIT.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"click", "", CmdClick, "Click at coords or dialog button",
 	 "click button \"title\"\n  Click a dialog button by title.\n"
-	 "click <x> <y>\n  Quick click at screen coordinates (button held ~4 ticks).\n"
-	 "click <x> <y> hold <duration>\n  Press, hold for <duration> (min 5 ticks), release.\n"
+	 "click <x> <y>\n  Quick click at screen coordinates (button held about 4 guest ticks).\n"
+	 "click <x> <y> hold <duration>\n  Press, hold for <duration> (at least 83ms), release.\n"
 	 "To press, move and release, use drag.\n"
 	 "  Gestures are queued; use 'wait for' to let them play out.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"drag", "", CmdDrag, "Press, glide, release",
 	 "drag <x1> <y1> <x2> <y2> [hold <duration>]\n"
 	 "  Press at (x1,y1), glide to (x2,y2) in 10 steps\n"
 	 "  (1 s total), dwell <duration> (default 300ms), release. For pull-down menus.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"move", "", CmdMove, "Move the pointer",
 	 "move <x> <y>\n  Move the emulated pointer.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"mousedown", "", CmdMouseDown, "Press the mouse button",
 	 "mousedown [<x> <y>]\n  Press the button, optionally after moving to (x,y).\n",
-	 "Guest"},
+	 "Guest", true},
 	{"mouseup", "", CmdMouseUp, "Release the mouse button",
 	 "mouseup\n  Release the button. Queued after earlier mouse gestures.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"dialog", "", CmdDialog, "Dump front dialog structure",
 	 "dialog\n  Show all items in the front dialog window.\n",
 	 "Guest"},
@@ -330,6 +327,19 @@ static CmdEntry s_commands[] = {
 };
 
 static constexpr int kNumCommands = sizeof(s_commands) / sizeof(s_commands[0]);
+
+static const std::string kOnHelp =
+	"on text \"pattern\" [once] do <command>\n"
+	"  Whenever the guest draws text containing the pattern run <command>, one of\n  " +
+	HandlerCommandNames(s_commands, kNumCommands) +
+	"\n  (nothing that waits).  'once' removes the handler after it first fires.\n"
+	"on list\n  Show the handlers.\non clear\n  Remove them all.\n";
+[[maybe_unused]] static const bool s_onHelpSet = []
+{
+	for (auto &entry : s_commands)
+		if (entry.name == "on") entry.helpFull = kOnHelp;
+	return true;
+}();
 
 /* ── SIGINT handling ────────────────────────────────── */
 
@@ -986,16 +996,19 @@ void Debugger::completeScript()
 	std::exit(kExitOk);
 }
 
+/* Neither blank nor a comment */
+static bool IsCommandLine(const std::string &text)
+{
+	const auto p = text.find_first_not_of(" \t\r");
+	return p != std::string::npos && text[p] != '#';
+}
+
 bool Debugger::scriptUnfinished() const
 {
 	if (!impl_->scriptMode && !impl_->brokeFromScript) return false;
 	const auto &ps = impl_->pendingScript;
 	for (size_t i = static_cast<size_t>(ps.nextLine); i < ps.lines.size(); ++i)
-	{
-		const std::string &text = ps.lines[i].text;
-		const auto p = text.find_first_not_of(" \t\r");
-		if (p != std::string::npos && text[p] != '#') return true;
-	}
+		if (IsCommandLine(ps.lines[i].text)) return true;
 	/* A wait for something still outstanding.  `wait for` is not in this
 	   list: a guest that shuts down during a final pause is no failure. */
 	for (const auto &bp : impl_->breakpoints)
@@ -1003,9 +1016,31 @@ bool Debugger::scriptUnfinished() const
 	return ExtFS_GuestCmdPending();
 }
 
-void Debugger::failUnfinishedScript(const char *why)
+/* The wait it stood in, else the first line not run, else the guest command
+   nobody took up. */
+std::string Debugger::unfinishedAt() const
+{
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.scriptOwned) return bp.origin;
+	const auto &ps = impl_->pendingScript;
+	for (size_t i = static_cast<size_t>(ps.nextLine); i < ps.lines.size(); ++i)
+		if (IsCommandLine(ps.lines[i].text)) return ScriptLineOrigin(ps.lines[i]);
+	if (ExtFS_GuestCmdPending()) return ScriptGuestCmdOrigin();
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.kind == Breakpoint::Kind::Launch) return bp.origin;
+	return {};
+}
+
+void Debugger::printUnfinished(const char *why)
 {
 	impl_->io->write("FAIL: script did not finish: %s\n", why);
+	const std::string at = unfinishedAt();
+	if (!at.empty()) ScriptPrintFailureContext(*this, at);
+}
+
+void Debugger::failUnfinishedScript(const char *why)
+{
+	printUnfinished(why);
 	std::exit(kExitScriptFailed);
 }
 

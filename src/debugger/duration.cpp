@@ -18,6 +18,23 @@ static bool MulFits(uint64_t a, uint64_t b, uint64_t &out)
 	return true;
 }
 
+/* The units written after a number (a bare number and "c" are cycles, "t" is
+   guest ticks): cycles = number * mul / div, without wrapping. */
+struct Scale
+{
+	uint64_t mul, div;
+};
+
+static std::optional<Scale> UnitScale(std::string_view unit, uint64_t clockHz)
+{
+	if (unit == "c") return Scale{1, 1};
+	if (unit == "s") return Scale{clockHz, 1};
+	if (unit == "ms") return Scale{clockHz, 1000};
+	if (unit == "M") return Scale{1'000'000, 1};
+	if (unit == "k" || unit == "K") return Scale{1'000, 1};
+	return std::nullopt;
+}
+
 bool ParseDuration(std::string_view text, uint64_t clockHz,
 				   uint64_t &outCycles)
 {
@@ -42,29 +59,17 @@ bool ParseDuration(std::string_view text, uint64_t clockHz,
 
 	std::string_view suffix(numEnd, static_cast<size_t>(end - numEnd));
 
-	if (suffix.empty() || suffix == "c")
+	if (suffix.empty())
 	{
 		// Raw cycle count
 		outCycles = val;
 		return true;
 	}
 
-	/* unit -> {multiplier, divisor}: cycles = val * mul / div, without wrapping */
-	uint64_t mul, div = 1;
-	if (suffix == "s")
-		mul = clockHz;
-	else if (suffix == "ms")
-		mul = clockHz, div = 1000;
-	else if (suffix == "M")
-		mul = 1'000'000;
-	else if (suffix == "k" || suffix == "K")
-		mul = 1'000;
-	else
-		return false;
-
+	const auto scale = UnitScale(suffix, clockHz);
 	uint64_t prod;
-	if (!MulFits(val, mul, prod)) return false;
-	outCycles = prod / div;
+	if (!scale || !MulFits(val, scale->mul, prod)) return false;
+	outCycles = prod / scale->div;
 	return true;
 }
 
@@ -104,7 +109,7 @@ std::string FormatDuration(uint64_t cycles, uint64_t clockHz)
 
 bool IsDurationUnit(std::string_view u)
 {
-	return u == "s" || u == "ms" || u == "t" || u == "M" || u == "k" || u == "K" || u == "c";
+	return u == "t" || UnitScale(u, 1).has_value();
 }
 
 /* A number followed by a unit word: nothing when the word is no unit.  A unit
@@ -134,7 +139,7 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 	if (!t.isNumber()) return false;
 
 	// Mutant let through: one past the end, only a sanitizer sees it
-	const Token *next = idx + 1 < toks.size() ? &toks[idx + 1] : nullptr; // mull-ignore: see above
+	const Token *next = idx + 1 < toks.size() ? &toks[idx + 1] : nullptr; // mull-ignore: cxx_lt_to_le, cxx_replace_scalar_call
 	// Mutant let through: no other kind of token spells a unit
 	if (next && next->isWord()) // mull-ignore: cxx_replace_scalar_call
 	{
