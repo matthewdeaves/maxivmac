@@ -561,6 +561,16 @@ endif()
 target_compile_definitions(tests PRIVATE "MAXIVMAC_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 # Every test has a time limit: without one a hang holds the run until something else stops it.
 add_test(NAME tests COMMAND tests WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# A tool that did not run has found nothing: the analysis must say so, not "0 findings".
+if(UNIX AND NOT APPLE)
+    add_test(NAME static_analysis_blind
+        COMMAND "${CMAKE_COMMAND}" -E env SHELLCHECK=false
+            tools/static-analysis.sh --steps shell --out "${CMAKE_BINARY_DIR}/sa-blind"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(static_analysis_blind PROPERTIES
+        PASS_REGULAR_EXPRESSION "ERROR: shellcheck failed")
+endif()
 set_tests_properties(tests PROPERTIES TIMEOUT 300)
 
 # End-to-end MacTCP ping over the emulated DaynaPORT (test/net, docs/features/

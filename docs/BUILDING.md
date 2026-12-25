@@ -163,7 +163,7 @@ cmake --build bld
 
 ## Static analysis
 
-`tools/static-analysis.sh` (clang-tidy, cppcheck, shellcheck, ruff, lizard against a
+`tools/static-analysis.sh` (clang-tidy, cppcheck, shellcheck against a
 ratcheted baseline); see [STATIC_ANALYSIS.md](STATIC_ANALYSIS.md).
 
 ## Building the INIT (macOS guest code)

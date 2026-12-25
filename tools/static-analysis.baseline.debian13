@@ -1,16 +1,5 @@
 cppcheck_errors 0
 cppcheck_total 14
-lizard.all.avg_ccn_x100 428
-lizard.all.ccn_gt15 150
-lizard.all.ccn_gt25 65
-lizard.all.functions 2729
-lizard.all.nloc_gt100 57
-lizard.new.avg_ccn_x100 429
-lizard.new.ccn_gt15 9
-lizard.new.ccn_gt25 4
-lizard.new.functions 338
-lizard.new.nloc_gt100 2
-ruff_total 0
 shellcheck_total 33
 shellcheck_warn_or_error 3
 tidy.bugprone-narrowing-conversions 2
