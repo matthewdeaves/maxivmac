@@ -178,8 +178,11 @@ public:
 	// Script-mode flag: when true, auto-exit at script EOF.
 	void setScriptMode(bool on);
 	bool scriptMode() const;
+	/* `debugger`: a script hands over to the prompt */
+	void breakIntoPrompt();
 
-	// Unattended script mode with lines left to run, or a wait outstanding
+	// Unattended script mode, or a script left at `debugger`, with lines left to
+	// run or a wait outstanding
 	bool scriptUnfinished() const;
 	[[noreturn]] void failUnfinishedScript(const char *why);
 

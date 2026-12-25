@@ -220,6 +220,19 @@ static void WaitUsage(Debugger &dbg)
 					 "  duration/timeout: 5s, 500ms, 2t (guest ticks), 1M, 100k, off, or raw units");
 }
 
+bool ParsePositiveTime(Debugger &dbg, const std::vector<Token> &args, size_t idx, uint64_t &out,
+					   size_t &used, const char *what)
+{
+	if (!ParseScriptTime(args, idx, out, used))
+	{
+		TimeError(dbg, args, idx, what);
+		return false;
+	}
+	if (out != 0) return true;
+	ScriptError(dbg, "Error: %s must be more than 0 ('off' and 'none' are for timeouts)", what);
+	return false;
+}
+
 /* Parse an optional timeout at args[idx]; advances idx past it.  Absent: the
    default-timeout setting; "off": 0 (no timeout).  False (after printing an
    error) when a token is present but is not a duration. */
@@ -262,14 +275,11 @@ static bool CheckRecentText(Debugger &dbg, const std::vector<Token> &args, size_
 	uint64_t window = kDefaultRecentSeconds * hz;
 	size_t used = 0;
 	if (idx + 1 < args.size() && !args[idx + 1].isEnd() &&
-		!ParseScriptTime(args, idx + 1, window, used))
-	{
-		TimeError(dbg, args, idx + 1, "the window after 'recent'");
+		!ParsePositiveTime(dbg, args, idx + 1, window, used, "the window after 'recent'"))
 		return false;
-	}
 	if (!NoMoreArgs(dbg, args, idx + 1 + used)) return false;
 	ScaledCycleCount now = g_ict.getCurrent();
-	uint64_t since = (window == 0 || window > now) ? 0 : now - window;
+	uint64_t since = window > now ? 0 : now - window;
 	auto *rec = ScriptTextHistory().find(pattern, since);
 	if (!rec) return true;
 	dbg.io().write("Text already drawn %.3f s ago (%s): \"%s\"\n", EmuSeconds(now - rec->time),
@@ -388,11 +398,7 @@ static void WaitForDuration(Debugger &dbg, const std::vector<Token> &args)
 		WaitUsage(dbg);
 		return;
 	}
-	if (!ParseScriptTime(args, 1, dur, used))
-	{
-		TimeError(dbg, args, 1, "duration");
-		return;
-	}
+	if (!ParsePositiveTime(dbg, args, 1, dur, used, "the duration")) return;
 	if (!NoMoreArgs(dbg, args, 1 + used)) return;
 	ScaledCycleCount target = g_ict.getCurrent() + dur;
 	uint32_t id = dbg.setCycleBreak(target, true);
@@ -868,11 +874,12 @@ static bool ParseHold(Debugger &dbg, const std::vector<Token> &args, size_t idx,
 	size_t used;
 	uint64_t v;
 	if (!args[idx].isWord("hold")) return NoMoreArgs(dbg, args, idx);
-	if (!ParseScriptTime(args, idx + 1, v, used))
+	if (idx + 1 >= args.size() || args[idx + 1].isEnd())
 	{
 		ScriptError(dbg, "Error: expected 'hold <duration>' (e.g. hold 500ms)");
 		return false;
 	}
+	if (!ParsePositiveTime(dbg, args, idx + 1, v, used, "the time after 'hold'")) return false;
 	if (!NoMoreArgs(dbg, args, idx + 1 + used)) return false;
 	given = true;
 	hold = v;

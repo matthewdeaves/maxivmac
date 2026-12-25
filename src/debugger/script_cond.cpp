@@ -46,52 +46,89 @@ bool ParseRecentWindow(Debugger &dbg, const std::vector<Token> &args, size_t &id
 	++idx;
 	if (idx >= args.size() || args[idx].isWord("then") || args[idx].isEnd()) return true;
 	size_t used;
-	if (!ParseScriptTime(args, idx, window, used))
-	{
-		ScriptError(dbg, "Error: cannot parse the window after 'recent' (use 5s, 500ms)");
-		return false;
-	}
+	if (!ParsePositiveTime(dbg, args, idx, window, used, "the window after 'recent'")) return false;
 	idx += used;
 	return true;
 }
 
-} // namespace
+struct IfParts
+{
+	std::string pattern;
+	uint64_t window = 0;
+	std::vector<Token> thenCmd;
+	std::vector<Token> elseCmd; // empty: there is no `else`
+};
 
-// Over STYLE.md's function length limit: parsing of one command's syntax, in
-// the order its words are written.
-void CmdIf(Debugger &dbg, const std::vector<Token> &args)
+/* The words of an `if`; false after reporting what is wrong with them */
+bool ParseIf(Debugger &dbg, const std::vector<Token> &args, IfParts &parts)
 {
 	if (args.size() < 2 || !args[0].isWord("text") || args[1].isEnd())
 	{
 		ScriptError(dbg, "%s", kIfUsage);
-		return;
+		return false;
 	}
-	const std::string &pattern = args[1].text;
-	const uint64_t hz = ScriptUnitsPerSecond();
+	parts.pattern = args[1].text;
 	size_t idx = 2;
-	uint64_t window = 5 * hz;
-	if (!ParseRecentWindow(dbg, args, idx, window)) return;
+	parts.window = 5 * ScriptUnitsPerSecond();
+	if (!ParseRecentWindow(dbg, args, idx, parts.window)) return false;
 	if (idx >= args.size() || !args[idx].isWord("then") || args[idx].quoted)
 	{
 		ScriptError(dbg, "%s", kIfUsage);
-		return;
+		return false;
 	}
 	size_t elsePos = FindKeyword(args, idx + 1, "else");
 	size_t thenEnd = elsePos == std::string::npos ? args.size() : elsePos;
-	auto thenCmd = SliceTokens(args, idx + 1, thenEnd);
-	auto elseCmd = elsePos == std::string::npos ? std::vector<Token>()
-												 : SliceTokens(args, elsePos + 1, args.size());
-	if (thenCmd.size() < 2 || (elsePos != std::string::npos && elseCmd.size() < 2))
+	parts.thenCmd = SliceTokens(args, idx + 1, thenEnd);
+	if (elsePos != std::string::npos)
+		parts.elseCmd = SliceTokens(args, elsePos + 1, args.size());
+	if (parts.thenCmd.size() < 2 || (elsePos != std::string::npos && parts.elseCmd.size() < 2))
 	{
 		ScriptError(dbg, "%s", kIfUsage);
-		return;
+		return false;
 	}
+	return true;
+}
+
+bool CheckHandlerCommand(Debugger &dbg, const std::string &command);
+
+/* The command of a branch of `if` is looked up when the line is read, not on
+   the day the branch is taken.  False after saying what is wrong. */
+bool CheckBranch(Debugger &dbg, const std::vector<Token> &toks)
+{
+	if (toks.empty()) return true; // no `else`
+	const std::string &command = toks[0].text;
+	auto *entry = DispatchCommand(command, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
+	if (!entry)
+	{
+		ScriptError(dbg, "Error: cannot run script command: %s", command.c_str());
+		return false;
+	}
+	const std::vector<Token> args(toks.begin() + 1, toks.end());
+	if (entry->name == "if")
+	{
+		IfParts inner;
+		return ParseIf(dbg, args, inner) && CheckBranch(dbg, inner.thenCmd) &&
+			   CheckBranch(dbg, inner.elseCmd);
+	}
+	const size_t does = FindKeyword(args, 0, "do");
+	if (entry->name == "on" && does != std::string::npos && does + 1 < args.size() &&
+		!args[does + 1].isEnd())
+		return CheckHandlerCommand(dbg, args[does + 1].text);
+	return true;
+}
+} // namespace
+
+void CmdIf(Debugger &dbg, const std::vector<Token> &args)
+{
+	IfParts parts;
+	if (!ParseIf(dbg, args, parts)) return;
+	if (!CheckBranch(dbg, parts.thenCmd) || !CheckBranch(dbg, parts.elseCmd)) return;
 
 	ScaledCycleCount now = g_ict.getCurrent();
-	uint64_t since = (window == 0 || window > now) ? 0 : now - window;
-	const TextRecord *rec = ScriptTextHistory().find(pattern, since);
-	dbg.io().write("if text \"%s\": %s\n", pattern.c_str(), rec ? "yes" : "no");
-	RunTokens(dbg, rec ? thenCmd : elseCmd);
+	uint64_t since = parts.window > now ? 0 : now - parts.window;
+	const TextRecord *rec = ScriptTextHistory().find(parts.pattern, since);
+	dbg.io().write("if text \"%s\": %s\n", parts.pattern.c_str(), rec ? "yes" : "no");
+	RunTokens(dbg, rec ? parts.thenCmd : parts.elseCmd);
 }
 
 /* ── on ─────────────────────────────────────────────── */

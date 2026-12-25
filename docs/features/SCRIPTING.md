@@ -300,7 +300,7 @@ number, `20s` or `20 s`) make durations readable:
 | `M`, `k` | x 1,000,000 / x 1,000 **raw units** (not cycles) |
 | `c` | raw units (explicit) |
 | `t` | guest ticks (60 per guest second, whatever the speed) |
-| `off`, `none` | no timeout (only valid where a timeout is expected) |
+| `off`, `none` | no timeout (only valid where a timeout is expected; `wait for`, `hold` and `recent` need a time above 0) |
 
 Prefer `s`/`ms`; the `M`/`k` forms are small amounts of emulated time
 (1M = 2 ms on a Plus).
@@ -420,7 +420,8 @@ buffer; the look-back window defaults to 5 s of emulated time).  The `then`
 command runs when a string containing the pattern was drawn in the window,
 otherwise the `else` command (if there is one).  The command is any single
 script command, including `wait`: the rest of the script carries on after it.
-`then` and `else` are keywords only when unquoted, and there is one level: an
+Both commands are looked up when the line is read, so a misspelt one in the
+branch not taken stops the script too.  `then` and `else` are keywords only when unquoted, and there is one level: an
 `else` always belongs to the nearest `if` on the line.
 
 ```

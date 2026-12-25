@@ -464,7 +464,9 @@ with code 0 when all lines are consumed and the CPU is stopped.  This
 means test scripts no longer need a trailing `quit` command.
 
 The `debugger` command in a script overrides auto-exit and drops to
-the interactive prompt.  Using `--debugger --dbg-script=FILE` also
+the interactive prompt, where `continue` takes the script up again.  If the
+input ends there (or the guest shuts down) with script lines still to run,
+the run ends with status 1.  Using `--debugger --dbg-script=FILE` also
 keeps the interactive prompt after the script completes.
 
 #### help

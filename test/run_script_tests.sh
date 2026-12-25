@@ -173,6 +173,13 @@ printf 'set showtext maybe\nbreak NoSuchSymbol\n' | cat - "$WORK/typed.in" > "$W
 OUT="$(cd "$WORK" && "$EMU" --headless --silent --debugger --model=MacPlus --rom="$ROM" < "$WORK/typed2.in" 2>&1)"; RC=$?
 if [ "$RC" -eq 7 ] && echo "$OUT" | grep -q "Cannot resolve"; then pass "the prompt forgives what a script may not"; else fail "the prompt forgives what a script may not" "exit $RC"; fi
 
+# `debugger` hands over to the prompt.  With no one there, what is left of the
+# script has not run, and that is not a success.
+printf 'debugger\nfail "never reached"\n' > "$WORK/debugger.dbg"
+expect "lines left behind by debugger fail the run" "$WORK/debugger.dbg" 1 "script did not finish"
+printf 'log "all of it"\ndebugger\n' > "$WORK/debugger.dbg"
+expect "debugger on the last line leaves nothing behind" "$WORK/debugger.dbg" 0 "all of it"
+
 # `source`: a file that sources itself ends at a limit, naming file and line.
 printf '# line 1\nsource "%s"\n' "$WORK/self.dbg" > "$WORK/self.dbg"
 expect "a file that sources itself is refused" "$WORK/self.dbg" 2 "self.dbg:2: files nested more than 16 deep"
@@ -608,6 +615,16 @@ wait 5x|'5x' is not an address; to wait for a time
 wait 1s extra|'1s' is not an address; to wait for a time
 wait for 1s extra|unexpected 'extra'
 wait for 5x|cannot parse duration '5x'
+wait for off|the duration must be more than 0
+wait for 0|the duration must be more than 0
+wait for 0t|the duration must be more than 0
+key a hold off|the time after 'hold' must be more than 0
+wait text "a" recent off|the window after 'recent' must be more than 0
+if text "a" recent 0 then log "x"|the window after 'recent' must be more than 0
+if text "a" then frobnicate now|cannot run script command: frobnicate
+if text "a" then log "x" else frobnicate|cannot run script command: frobnicate
+if text "a" then if text "b" then frobnicate|cannot run script command: frobnicate
+if text "a" then on text "b" do wait for 1s|cannot run from a handler
 set confirm maybe|Expected on/off for 'confirm'
 set confirm on off|unexpected 'off'
 showtext maybe|Usage: showtext

@@ -35,6 +35,10 @@ struct ScreenMatcher;
 
 /* ParseDurationTokens() with this machine's second and guest tick. */
 bool ParseScriptTime(const std::vector<Token> &args, size_t idx, uint64_t &out, size_t &used);
+/* The same where 0 means nothing (`wait for`, `hold`, `recent`): 0, `off` and
+   `none` are refused.  False after reporting; `what` names the time. */
+bool ParsePositiveTime(Debugger &dbg, const std::vector<Token> &args, size_t idx, uint64_t &out,
+					   size_t &used, const char *what);
 
 /* The match percentage written after a picture, at args[idx] (not the end). */
 bool ParseScreenPercent(Debugger &dbg, const std::vector<Token> &args, size_t &idx,

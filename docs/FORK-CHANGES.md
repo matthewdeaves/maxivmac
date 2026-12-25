@@ -70,6 +70,7 @@ often carried on and exited 0 after an error.
 | `wait text` | matches the drawn string itself, including bare Pascal strings | matched the trace formatting of it |
 | script lines | `# ...` after a command is a comment; inside quotes `\"` and `\\` stand for `"` and `\`; an unclosed quote or a stray character is refused | `#` and unknown characters were dropped or misread; no escapes |
 | numbers | `$`, `0x` or a literal that does not fit 64 bits is an error | taken as some other value |
+| a time of 0 (`off`, `none`) | refused by `wait for`, `hold` and `recent`; still "no timeout" for a timeout | accepted; `wait for 0` as a first line never ended |
 | screenshots | relative paths go under `MAXIVMAC_OUT_DIR` if set; directories are made and the full path is printed | current directory |
 | `data/` files | also found through `MAXIVMAC_ROOT`, next to the executable or in the source tree | current directory only |
 | guest log format | width and precision limited to 3 digits each | unbounded |

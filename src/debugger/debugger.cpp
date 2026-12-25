@@ -92,8 +92,7 @@ static void CmdDebugger(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (!NoMoreArgs(dbg, args, 0)) return;
 	dbg.io().write("[script break — type 'continue' to resume]\n");
-	dbg.setScriptMode(false); // override auto-exit
-	dbg.requestScriptBreak();
+	dbg.breakIntoPrompt();
 }
 
 /* ── Command table ──────────────────────────────────── */
@@ -306,7 +305,8 @@ static CmdEntry s_commands[] = {
 	 "Guest"},
 	{"debugger", "", CmdDebugger, "Break from script to interactive prompt",
 	 "debugger\n  Pause script execution and drop to the interactive debugger.\n"
-	 "  The remaining script lines are saved; type 'continue' to resume.\n",
+	 "  The remaining script lines are saved; type 'continue' to resume.\n"
+	 "  Input ending here with lines left to run ends the run with status 1.\n",
 	 "Scripting"},
 };
 
@@ -376,6 +376,7 @@ struct Debugger::Impl
 	bool scriptBreak = false;
 	bool resumeAfterExec = false; /* a script line is stepping */
 	bool scriptMode = false;
+	bool brokeFromScript = false; // a script line said `debugger`
 
 	/* I/O transport */
 	std::unique_ptr<DbgIO> io;
@@ -471,6 +472,14 @@ void Debugger::requestScriptBreak()
 void Debugger::setScriptMode(bool on)
 {
 	impl_->scriptMode = on;
+}
+
+void Debugger::breakIntoPrompt()
+{
+	/* What is left of the script is still owed: scriptUnfinished() */
+	if (impl_->inScriptLine) impl_->brokeFromScript = true;
+	setScriptMode(false); // override auto-exit
+	requestScriptBreak();
 }
 
 bool Debugger::scriptMode() const
@@ -960,7 +969,7 @@ void Debugger::completeScript()
 
 bool Debugger::scriptUnfinished() const
 {
-	if (!impl_->scriptMode) return false;
+	if (!impl_->scriptMode && !impl_->brokeFromScript) return false;
 	const auto &ps = impl_->pendingScript;
 	for (size_t i = static_cast<size_t>(ps.nextLine); i < ps.lines.size(); ++i)
 	{
