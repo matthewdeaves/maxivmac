@@ -534,12 +534,14 @@ void Debugger::setRunning()
 
 void Debugger::setStepping(uint32_t n)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->stepsRemaining = n;
 	impl_->state = DbgState::Stepping;
 }
 
 void Debugger::setFinishing(uint32_t savedSP)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->finishing = true;
 	impl_->finishSP = savedSP;
 	impl_->state = DbgState::Running;
@@ -547,6 +549,7 @@ void Debugger::setFinishing(uint32_t savedSP)
 
 void Debugger::setNexting(uint32_t savedSP, uint32_t count)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->nexting = true;
 	impl_->nextSP = savedSP;
 	impl_->nextRemaining = count;
@@ -555,6 +558,7 @@ void Debugger::setNexting(uint32_t savedSP, uint32_t count)
 
 void Debugger::setUntil(uint32_t addr)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->untilAddr = addr;
 	impl_->state = DbgState::Running;
 }
@@ -959,7 +963,8 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 			continue;
 
 		bool unknown = false;
-		if (const CmdEntry *entry = runLine(line, unknown))
+		impl_->resumeAfterExec = false; // set by a line that steps, however it is written
+		if (runLine(line, unknown))
 		{
 			/* so that whoever reads a pipe sees each line's result as it comes */
 			std::fflush(stdout);
@@ -969,10 +974,6 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 				// (a `source` inside this script has spliced its lines into
 				// cmds, so they are part of the remainder)
 				impl_->scriptBreak = false;
-				impl_->resumeAfterExec =
-					entry->handler == CmdStep || entry->handler == CmdStepi ||
-					entry->handler == CmdNext || entry->handler == CmdFinish ||
-					entry->handler == CmdUntil;
 				impl_->pendingScript.lines = std::move(cmds);
 				impl_->pendingScript.nextLine = static_cast<int>(i + 1);
 				return;

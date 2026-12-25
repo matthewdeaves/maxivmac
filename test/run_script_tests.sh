@@ -453,6 +453,8 @@ expect "a very long script line is one line" "$WORK/long.dbg" 1 "FAIL: xxxx"
 # `step` and its like in a script: the lines after them run.
 printf 'wait for 1s\nstepi\nstepi 2\nnext\nnext 3\nexit 7\n' > "$WORK/step.dbg"
 expect "a script goes on after step, stepi and next" "$WORK/step.dbg" 7 "Exiting with code 7"
+printf 'wait for 1s\nif text "none such" then exit 1 else stepi\nexit 7\n' > "$WORK/step_if.dbg"
+expect "and after one inside an if" "$WORK/step_if.dbg" 7 "Exiting with code 7"
 printf 'wait for 1s\nstepi\n' > "$WORK/step_last.dbg"
 expect "a step on the last line ends the script" "$WORK/step_last.dbg" 0 "script completed"
 
