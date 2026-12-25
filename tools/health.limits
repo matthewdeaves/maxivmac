@@ -1,9 +1,8 @@
 # Functions over a limit (complexity 15, 80 lines), checked by health_limits.py.
 # file function complexity length # why it stays.  This list only shrinks.
 
-src/config/mac_file.cpp ParseMacFileFromString 24 113 # upstream's code
+src/config/mac_file.cpp ParseMacFileFromString 24 113 # upstream's .mac reader with the fork's errors: one branch per key
 src/core/config_loader.cpp BuildMachineConfig 15 86 # upstream's code
-src/core/config_loader.cpp ParseCommandLine 23 43 # upstream's code
 src/core/extfs_log.cpp extfsLogTrap 17 63 # upstream's code
 src/core/extfs_log.cpp flatPBType 25 34 # upstream's code
 src/core/extfs_log.cpp flatTrapName 23 56 # upstream's code
@@ -19,7 +18,6 @@ src/core/machine.cpp SetUp_address_compact 9 118 # upstream's code
 src/core/machine.cpp SetUp_io 8 116 # upstream's code
 src/core/machine.cpp extnAccess 16 58 # upstream's code
 src/core/main.cpp InitEmulation 28 121 # upstream's start-up sequence; the fork added a few lines
-src/core/main.cpp ProgramEarlyInit 26 147 # upstream's start-up sequence; the fork added one line
 src/core/main.cpp SixtiethSecondNotify 16 29 # upstream's list of devices to tick; the fork added one
 src/core/state_recorder.cpp StateRecorder::cpuSlow 20 100 # upstream's code
 src/core/state_recorder.cpp StateRecorder::init 24 188 # upstream's code
@@ -96,7 +94,7 @@ src/debugger/debugger.cpp Debugger::instructionHook 37 191 # upstream's code
 src/debugger/debugger.cpp Debugger::memoryHook 20 57 # upstream's code
 src/debugger/expr.cpp ExprParseValue 50 166 # upstream's code
 src/debugger/expr.cpp ParseCompOp 16 56 # upstream's code
-src/debugger/script_cond.cpp CmdOn 19 38 # the sub-forms of `on` are told apart here, each with its own usage error
+src/debugger/script_cond.cpp CmdOn 18 35 # the sub-forms of `on` are told apart here, each with its own usage error
 src/devices/adb.cpp ADBDevice::doNewState 23 120 # upstream's code
 src/devices/adb_shared.h ADB_DoMouseTalk 18 89 # upstream's code
 src/devices/asc.cpp ASCDevice::access 80 446 # upstream's code
@@ -141,7 +139,7 @@ src/guest/guest_dialog.cpp guest::walkDITL 16 74 # upstream's code
 src/lang/global_registry.cpp GlobalRegistry::load 39 185 # upstream's code
 src/lang/type_registry.cpp TypeRegistry::formatValue 32 108 # upstream's code
 src/lang/type_registry.cpp TypeRegistry::load 29 183 # upstream's code
-src/platform/app_main.cpp main 20 119 # upstream's launch paths; the fork added their exit statuses
+src/platform/app_main.cpp main 19 115 # upstream's launch paths; the fork added their exit statuses
 src/platform/common/alt_keys.h KEYBOARD_UPDATE_KEY_MAP_1 38 143 # upstream's code
 src/platform/common/keyboard_map.cpp Keyboard_remapMac 43 89 # upstream's code
 src/platform/emulator_shell.cpp EmulatorShell::dispatchEvent 30 99 # upstream's code

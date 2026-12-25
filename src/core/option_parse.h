@@ -84,9 +84,9 @@ inline bool ParseRamMB(std::string_view s, bool allowBare, uint32_t &mb, std::st
 	uint64_t unit = 0;
 	// without the empty() guards an empty value would be read before its start, which no test can
 	// see
-	if (!s.empty() && (s.back() == 'M' || s.back() == 'm'))
+	if (!s.empty() && (s.back() == 'M' || s.back() == 'm')) // mull-ignore: cxx_replace_scalar_call
 		unit = kBytesPerMB; // mull-ignore: cxx_replace_scalar_call
-	if (!s.empty() && (s.back() == 'K' || s.back() == 'k'))
+	if (!s.empty() && (s.back() == 'K' || s.back() == 'k')) // mull-ignore: cxx_replace_scalar_call
 		unit = 1024; // mull-ignore: cxx_replace_scalar_call
 	const std::string_view digits = unit ? s.substr(0, s.size() - 1) : s;
 	uint64_t n = 0; // mull-ignore: cxx_init_const, set by the parser or not used

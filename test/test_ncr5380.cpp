@@ -917,3 +917,54 @@ TEST_CASE("ncr5380 reset: the interrupt line drops")
 	c.reset();
 	CHECK_FALSE(irq);
 }
+
+TEST_CASE("ncr5380 reset: neither a DMA nor an acknowledge is left pending")
+{
+	for (const bool busReset : {false, true})
+	{
+		const auto reset = [busReset](Bus &b)
+		{
+			if (busReset)
+			{
+				b.c.write(ICR, 0x80, false);
+				b.c.write(ICR, 0, false);
+			}
+			else
+				b.c.reset();
+		};
+		// selected by hand: select() writes the mode register, which would end a DMA
+		Bus dma;
+		dma.command(0x08);
+		dma.startDma(P_DATAIN, IDMARX);
+		reset(dma);
+		dma.c.write(MR, 0x02, false);
+		dma.c.write(TCR, P_CMD, false);
+		dma.c.write(ODR, 0x90, false);
+		dma.c.write(ICR, I_SEL | I_DATA, false);
+		dma.c.write(ICR, I_DATA, false);
+		CHECK(dma.h.phase() == P_CMD);
+		CHECK((dma.bsr() & 0x40) == 0);
+
+		// reset between ACK and its release, then ACK held through the selection
+		Bus ack;
+		REQUIRE(ack.h.select(4, false));
+		ack.c.write(ICR, I_DATA | I_ACK, false);
+		reset(ack);
+		ack.c.write(ODR, 0x90, false);
+		ack.c.write(ICR, I_SEL | I_DATA | I_ACK | I_ATN, false);
+		ack.c.write(ICR, I_DATA | I_ACK | I_ATN, false);
+		ack.c.write(ICR, I_DATA, false);
+		CHECK(ack.h.phase() == P_MSGOUT); // no byte has been taken, so it still waits
+	}
+}
+
+TEST_CASE("ncr5380 bus: ATN during DATA OUT goes to MESSAGE OUT")
+{
+	Rig r;
+	r.t.plans.push_back(ScriptedTarget::dataOut(3));
+	r.connect();
+	r.h.sendCdb({0x0A, 0, 0, 0, 3, 0});
+	REQUIRE(r.h.phase() == P_DATAOUT);
+	r.h.sendByte(0xAA, I_ATN);
+	CHECK(r.h.phase() == P_MSGOUT);
+}

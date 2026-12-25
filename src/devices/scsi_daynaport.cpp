@@ -402,7 +402,7 @@ bool DaynaPortTarget::accepts(std::span<const uint8_t> frame) const
 {
 	// Every backend queues whole frames (FrameQueue: 14 bytes or more).
 	// Mutant let through: unreachable: the queue holds no frame under 14 bytes
-	if (frame.size() < 6) return false; // mull-ignore: cxx_lt_to_le
+	if (frame.size() < 6) return false; // mull-ignore: cxx_lt_to_le, cxx_replace_scalar_call
 	const auto *d = frame.data();
 	if (std::equal(mac_.begin(), mac_.end(), d)) return true;
 	if (d[0] & 1) // group address

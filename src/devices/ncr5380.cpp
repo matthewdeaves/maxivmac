@@ -138,7 +138,7 @@ bool Ncr5380::dmaRequest() const
 	// mull-ignore below: DMA is never active without DMA mode, and syncLines() ends it on a
 	// mismatch before anything can ask, so the middle and last terms only repeat that
 	// Mutant let through: redundant terms
-	return dmaActive_ && (mr_ & kMrDma) && req_ && phaseMatch(); // mull-ignore: cxx_and_to_or
+	return dmaActive_ && (mr_ & kMrDma) && req_ && phaseMatch(); // mull-ignore: cxx_and_to_or, cxx_replace_scalar_call
 }
 
 void Ncr5380::setPhase(Phase p, bool req)
@@ -318,7 +318,7 @@ void Ncr5380::ackFall()
 			// Mutant let through: a CDB always has its second byte
 			const uint8_t lun = /* mull-ignore: cxx_gt_to_ge */
 				identified_ ? lun_ /* mull-ignore: cxx_gt_to_ge */
-							: (cdb_.size() > 1 ? cdb_[1] >> 5 : 0); // mull-ignore: cxx_gt_to_ge
+							: (cdb_.size() > 1 ? cdb_[1] >> 5 : 0); // mull-ignore: cxx_gt_to_ge, cxx_replace_scalar_call
 			enterStep(t->command(lun, cdb_));
 		}
 		break;

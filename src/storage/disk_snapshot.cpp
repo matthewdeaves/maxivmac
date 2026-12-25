@@ -65,7 +65,7 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 
 	// cppcheck-suppress derefInvalidIteratorRedundantCheck ; emplace() does not return end()
 	const int fd = dup(fileno(it->second));
-	if (fd < 0) return fail("dup"); /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
+	if (fd < 0) return fail("dup"); /* mull-ignore: cxx_lt_to_le, differs only with stdin closed */
 	FILE *f = fdopen(fd, "rb+");
 	if (!f)
 	{

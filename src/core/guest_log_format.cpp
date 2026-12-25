@@ -16,7 +16,8 @@ int CopySpec(const std::string &fmt, size_t &i, char (&fmtspec)[16])
 	int fpos = 0;
 	int digitRun = 0; /* guest-controlled: "%.2000000000x" stalls the host for seconds */
 	fmtspec[fpos++] = '%';
-	while (i < fmt.size() &&
+	// Mutant let through: at the end stands a 0, which is in no list
+	while (i < fmt.size() && /* mull-ignore: cxx_lt_to_le */
 		   std::string_view("-+ #.0123456789").find(fmt[i]) != std::string_view::npos)
 	{
 		/* A '0' before any width digit is the zero-pad flag, not part of the
@@ -38,7 +39,7 @@ std::string formatGuestLog(const std::string &fmt, const uint32_t args[7],
 						   const GuestStringReader &rd)
 {
 	std::string out;
-	out.reserve(fmt.size() * 2);
+	out.reserve(fmt.size() * 2); // mull-ignore: cxx_replace_scalar_call, cxx_mul_to_div, capacity
 	int argIdx = 0;
 	char numbuf[20];
 
@@ -82,7 +83,7 @@ std::string formatGuestLog(const std::string &fmt, const uint32_t args[7],
 			case 'd':
 				fmtspec[fpos++] = fmt[i];
 				fmtspec[fpos] = '\0';
-				if (fmt[i] == 'd')
+				if (fmt[i] == 'd') // mull-ignore: cxx_eq_to_ne, a variadic call passes the same bits
 					snprintf(numbuf, sizeof(numbuf), fmtspec, static_cast<int32_t>(val));
 				else
 					snprintf(numbuf, sizeof(numbuf), fmtspec, val);
