@@ -690,7 +690,10 @@ void CmdType(Debugger &dbg, const std::vector<Token> &args)
 			std::count(text.begin(), text.end(), '?') ||
 		std::any_of(macRoman.begin(), macRoman.end(), [](char c)
 					{ return CharToMacKey(static_cast<uint8_t>(c)).first == 0xFF; }))
+	{
 		ScriptError(dbg, "Error: no key types one of the characters in \"%s\"", text.c_str());
+		return; // at the prompt: type nothing rather than part of it
+	}
 
 	for (uint8_t ch : macRoman)
 	{

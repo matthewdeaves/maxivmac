@@ -333,12 +333,26 @@ long_times() {
     fi
 }
 
+# At the prompt too, text with a character no key types is not half typed.
+untypable() {
+    OUT="$(printf 'type "ab\342\234\223"\nquit\n' |
+        ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" --debugger 2>&1)"
+    if echo "$OUT" | grep -q 'no key types' && ! echo "$OUT" | grep -q 'type "ab.*"$'; then
+        echo "PASS  text with an untypable character is not typed at all"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL  text with an untypable character is not typed at all: $OUT"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # MAXIVMAC_SCRIPT_PART=commands: only the above, each command of the debugger
 # once.  For builds too slow for the whole file (CI's sanitizer build).
 if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
     command_forms
     breakpoint_commands
     long_times
+    untypable
     summary
     exit
 fi
@@ -982,5 +996,6 @@ COMMANDS
 command_forms
 breakpoint_commands
 long_times
+untypable
 doc_examples "$names"
 summary
