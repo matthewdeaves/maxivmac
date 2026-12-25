@@ -5,7 +5,7 @@ emulated Mac's desktop — no disk image required.
 
 ## Setup
 
-1. Install the SharedDrive INIT in the emulated Mac's System Folder.
+1. Install the maxivmac INIT in the emulated Mac's System Folder.
 2. Mount at least one host directory (see [Mounting](#mounting) below).
 3. Boot the emulated Mac.  Each mounted directory appears as a
    separate HFS volume on the desktop.
@@ -238,7 +238,7 @@ no resource fork, the sidecar is omitted (or removed).
 ┌──────────────────────────────────────────────────┐
 │  Guest Mac (68k)                                 │
 │                                                  │
-│  SharedDrive INIT  (init.c, THINK C)             │
+│  maxivmac INIT     (init.c, THINK C)             │
 │    patches 23 flat File Manager traps            │
 │    patches 11 HFSDispatch selectors              │
 │    adds VCB + drive queue entry via _AddDrive    │

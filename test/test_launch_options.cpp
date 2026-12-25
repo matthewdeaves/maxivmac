@@ -154,7 +154,11 @@ TEST_CASE("options: a refused command line says why and exits 2")
 		 "--ram=8M: the MacPlus does not have that size (1M, 2M, 4M)"},
 		{{"--model=Mac128K", "--ram=1M"}, "(fixed; --ram cannot change it)"},
 		{{"--model=MacII", "--report-odd-access"}, "has a 68020"},
+#if HAVE_SLIRP
 		{{"--model=MacPlus", "--eth=slirp"}, "need a network adapter"},
+#else
+		{{"--eth=slirp"}, "--eth=slirp is not in this build"},
+#endif
 	};
 	for (const auto &c : cases)
 	{
@@ -179,8 +183,10 @@ TEST_CASE("options: combinations that are not refused")
 		{"--serial-a=pty", "--serial-b=file:tx=a"},
 		{"--serial-a=loopback"},
 		{"x.mac", "--rom=r"},
-		{"x.mac", "--eth=slirp"},		   // the file may bring the adapter
-		{"--eth=slirp"},				   // and so may a model chosen later
+#if HAVE_SLIRP
+		{"x.mac", "--eth=slirp"}, // the file may bring the adapter
+		{"--eth=slirp"},		  // and so may a model chosen later
+#endif
 		{"--model=MacII"},
 		{"--model=MacSE", "--ram=4M"},
 		{"--model=MacPlus", "--report-odd-access"},
@@ -199,6 +205,7 @@ TEST_CASE("options: combinations that are not refused")
 	CHECK(has(o.err, "unknown model 'bogus' (Twig43, Twiggy, Mac128K,"));
 }
 
+#if HAVE_SLIRP
 TEST_CASE("options: network options need what they act through")
 {
 	LaunchConfig lc;
@@ -235,16 +242,18 @@ TEST_CASE("options: network options need what they act through")
 	CHECK(has(CheckLaunchConfig(lc), "need a network adapter"));
 	lc.eth.clear();
 	CHECK(has(CheckLaunchConfig(lc), "--net-redir needs"));
-#if HAVE_SLIRP
 	LaunchConfig typed = parse({"--serial-a=slip", "--net-redir=tcp:1:10.0.2.15:2"});
 	CHECK(CheckLaunchConfig(typed).empty());
 	lc.serialB = "slip"; // a serial line carries the forwards too
 	CHECK(CheckLaunchConfig(lc).empty());
+}
 #else
+TEST_CASE("options: a build without SLIRP refuses the serial line that needs it")
+{
 	const Outcome o = inChild([] { parse({"--serial-a=slip"}); });
 	CHECK(has(o.err, "no SLIP"));
-#endif
 }
+#endif
 
 TEST_CASE("options: --help lists the sizes and the diagnostic names")
 {

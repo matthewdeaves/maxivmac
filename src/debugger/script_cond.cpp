@@ -91,18 +91,22 @@ bool ParseIf(Debugger &dbg, const std::vector<Token> &args, IfParts &parts)
 
 bool CheckHandlerCommand(Debugger &dbg, const std::string &command);
 
+/* The entry of a command a script names; nullptr after saying there is none */
+auto *ScriptCommandEntry(Debugger &dbg, const std::string &command)
+{
+	auto *entry = DispatchCommand(command, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
+	if (!entry) ScriptError(dbg, "Error: cannot run script command: %s", command.c_str());
+	return entry;
+}
+
 /* The command of a branch of `if` is looked up when the line is read, not on
    the day the branch is taken.  False after saying what is wrong. */
 bool CheckBranch(Debugger &dbg, const std::vector<Token> &toks)
 {
 	if (toks.empty()) return true; // no `else`
 	const std::string &command = toks[0].text;
-	auto *entry = DispatchCommand(command, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
-	if (!entry)
-	{
-		ScriptError(dbg, "Error: cannot run script command: %s", command.c_str());
-		return false;
-	}
+	auto *entry = ScriptCommandEntry(dbg, command);
+	if (!entry) return false;
 	const std::vector<Token> args(toks.begin() + 1, toks.end());
 	if (entry->name == "if")
 	{
@@ -166,12 +170,8 @@ void ClearHandlers(Debugger &dbg, const std::vector<Token> &args)
 /* Refuses, and says why, a command that a handler cannot run */
 bool CheckHandlerCommand(Debugger &dbg, const std::string &command)
 {
-	auto *entry = DispatchCommand(command, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
-	if (!entry)
-	{
-		ScriptError(dbg, "Error: cannot run script command: %s", command.c_str());
-		return false;
-	}
+	auto *entry = ScriptCommandEntry(dbg, command);
+	if (!entry) return false;
 	if (!ReactiveCommandAllowed(entry->name))
 	{
 		ScriptError(dbg,

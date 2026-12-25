@@ -183,7 +183,7 @@ final screenshot), `control-nolatency/`, `lat<N>ms/` (latency sweep).
   (`test/net/mactcp-config.py`).
 - DNS name resolution (the DNS server is configured and reachable, a name was
   never resolved), ICMP to hosts beyond slirp's gateway/DNS addresses.
-- Real-time (`--speed=0`) behaviour; the run uses the maximum headless speed,
+- Real-time (`--speed=0`) behaviour on the Plus; its run uses the maximum headless speed,
   where guest-side timeouts (Ping's 60-tick interval) take about 25 s of
   emulated time each.
 - Other MacTCP clients (does 10 ms of receive latency suit them all?).

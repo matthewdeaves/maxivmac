@@ -478,7 +478,7 @@ static void InfoScript(Debugger &dbg)
 	if (timeout == 0)
 		io.write("Default timeout: off (infinite)\n");
 	else
-		io.write("Default timeout: %" PRIu64 " cycles\n", timeout);
+		io.write("Default timeout: %" PRIu64 " scheduler units\n", timeout);
 
 	// Active scriptOwned breakpoints
 	int count = 0;

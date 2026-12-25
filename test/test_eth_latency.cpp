@@ -1,6 +1,7 @@
 // EthLatency: received frames are held back on the emulated clock.
 #include <doctest/doctest.h>
 
+#include "core/exit_status.h"
 #include "devices/eth_latency.h"
 #include "devices/scsi_daynaport.h"
 #include "devices/scsi_factory.h"
@@ -220,7 +221,8 @@ TEST_CASE("eth latency: the scsi factory wraps the backend (default 10 ms) only 
 	auto more = CreateScsiTarget("daynaport", 4, o);
 	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(more.get())->backend())->latency() == 25);
 
-	o.ethLatency = "bogus"; // warns and falls back to the default
-	auto bad = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(bad.get())->backend())->latency() == 10);
+	o.ethLatency = "bogus"; // no adapter rather than a latency nobody asked for
+	CHECK(CreateScsiTarget("daynaport", 4, o) == nullptr);
+	CHECK(g_startupFailed);
+	g_startupFailed = false;
 }

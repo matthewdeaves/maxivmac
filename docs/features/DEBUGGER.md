@@ -675,8 +675,7 @@ type "Hello, world!"
 (dbg) key cmd-s
 ```
 
-Keys are injected as timed events into the event queue with realistic
-inter-key delays (~20ms at 8 MHz emulated speed).
+Keys are injected as timed events into the event queue, one after the other.
 
 ### Wait Commands
 
@@ -770,8 +769,7 @@ to have `windowKind == 2` (dialog).
 
 `click button` performs a case-insensitive substring match on button
 titles, computes the button's center in global coordinates, and
-injects mouse-move + mouse-down + mouse-up events with appropriate
-timing (~15ms between events).
+injects mouse-move, mouse-down and mouse-up events in that order.
 
 ### Text Display
 
@@ -802,7 +800,7 @@ line (which would run on until a breakpoint that is never set).
 ```bash
 # build.dbg: compile a THINK C project kept in ./shared, run with
 #   maxivmac --headless --model=MacPlus --shared=shared --dbg-script=build.dbg disk.hfs
-# disk.hfs needs the SharedDrive INIT and THINK C (see SHAREDRIVE.md); the
+# disk.hfs needs the maxivmac INIT and THINK C (see SHAREDRIVE.md); the
 # volume takes the folder's name, "shared".
 set default-timeout 60s
 wait text "shared"

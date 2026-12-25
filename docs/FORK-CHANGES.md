@@ -1,8 +1,10 @@
 # What this fork changes (for upstream users)
 
-Everything below is additive or a deliberate, listed behaviour change. Existing
-command lines, `.mac` files and golden files keep working (`--slip-redir`
-still listens on every interface, `--speed=255`/`max` still works).
+Everything below is additive or a deliberate, listed behaviour change. Golden
+files still verify, and `--slip-redir` and `--speed=255`/`max` mean what they
+did.  A command line or `.mac` file that said something twice, or asked for
+what cannot be done, was carried on with before and is now refused (the table
+below).
 
 ## New (one command each)
 
@@ -67,6 +69,9 @@ often carried on and exited 0 after an error.
 | `wait` default timeout | 60 s of guest time, whatever `--speed` (`set default-timeout`, which now works; `timeout` is an old spelling) | 40,000,000 units (about 80 ms) |
 | `clear` | a command (`clear text`), so it no longer abbreviates `clearkeys`; likewise `ex` is now ambiguous (`exittoshell`, `expect`) | abbreviations of `clearkeys` and `exittoshell` |
 | script `key` | down for two of the guest's 60 Hz ticks (whatever `--speed`); `key ... hold <duration>` for longer | a very short press (about 0.16 ms), too brief for programs that poll the keyboard |
+| `find` | pairs of hex digits (an odd count without `$` or `0x` is refused) and `"quoted text"` | |
+| `disas <start> +<len>`; `set *<addr>.b/.w/.l` | work | `+<len>` and the `.b` suffix were not understood |
+| `--trace=` or `--trace-cpu=` that cannot be written | exit 3 | wrote to stderr |
 | `source` inside a script | runs in place, then the script goes on; several `--dbg-script` files run in order | the lines after `source` were lost |
 | `wait text` | matches the drawn string itself, including bare Pascal strings | matched the trace formatting of it |
 | script lines | `# ...` after a command is a comment; inside quotes `\"` and `\\` stand for `"` and `\`; an unclosed quote or a stray character is refused | `#` and unknown characters were dropped or misread; no escapes |
@@ -81,7 +86,7 @@ often carried on and exited 0 after an error.
 
 | Area | Now | Was |
 |---|---|---|
-| `--speed` / `--scale` | whole number in range (speed 0..5, 255 or `max`; scale 1..16), else exit 2 | `atoi`, anything went through |
+| `--speed` / `--scale` | whole number in range (speed 0..5 or `1x`..`32x`, 255 or `max`; scale 1..16), else exit 2 | `atoi`, anything went through |
 | CPU: X flag after `ASR`/`ASL` | correct when an instruction reads it later | could be wrong |
 | Restart | re-inserts the startup disks | disks were gone |
 | SCSI | a real NCR5380 bus model with targets on any ID | a stub |

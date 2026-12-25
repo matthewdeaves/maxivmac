@@ -19,10 +19,10 @@ src/core/machine.cpp SetUp_address_compact 9 118 # upstream's code
 src/core/machine.cpp SetUp_io 8 116 # upstream's code
 src/core/machine.cpp extnAccess 16 58 # upstream's code
 src/core/main.cpp InitEmulation 28 120 # upstream's start-up sequence; the fork added a few lines
-src/core/main.cpp ProgramEarlyInit 28 153 # upstream's start-up sequence; the fork added one line
+src/core/main.cpp ProgramEarlyInit 26 147 # upstream's start-up sequence; the fork added one line
 src/core/main.cpp SixtiethSecondNotify 16 29 # upstream's list of devices to tick; the fork added one
 src/core/state_recorder.cpp StateRecorder::cpuSlow 20 99 # upstream's code
-src/core/state_recorder.cpp StateRecorder::init 24 191 # upstream's code
+src/core/state_recorder.cpp StateRecorder::init 24 188 # upstream's code
 src/cpu/disasm.cpp DisasmCode0 34 180 # upstream's code
 src/cpu/disasm.cpp DisasmCode4 81 419 # upstream's code
 src/cpu/disasm.cpp DisasmCode8 13 81 # upstream's code
@@ -82,7 +82,6 @@ src/cpu/trap_tracer.cpp TrapTracer::enter 28 128 # upstream's code
 src/cpu/trap_tracer.cpp TrapTracer::formatStructDumpFor 39 124 # upstream's code
 src/debugger/cmd_break.cpp ParseValCond 17 58 # upstream's code
 src/debugger/cmd_info.cpp CmdBacktrace 17 52 # upstream's command; the fork added one argument check
-src/debugger/cmd_info.cpp CmdInfo 17 36 # upstream's code
 src/debugger/cmd_info.cpp CmdLog 20 37 # upstream's code
 src/debugger/cmd_info.cpp InfoBreak 27 88 # upstream's listing; the fork added a case per new breakpoint kind
 src/debugger/cmd_info.cpp InfoGlobals 18 58 # upstream's listing; the fork added an argument check
@@ -97,7 +96,6 @@ src/debugger/debugger.cpp Debugger::instructionHook 37 191 # upstream's code
 src/debugger/debugger.cpp Debugger::memoryHook 20 57 # upstream's code
 src/debugger/expr.cpp ExprParseValue 50 166 # upstream's code
 src/debugger/expr.cpp ParseCompOp 16 56 # upstream's code
-src/debugger/script_cond.cpp CmdIf 17 34 # the arguments of `if` are checked in the order they are typed
 src/debugger/script_cond.cpp CmdOn 19 38 # the sub-forms of `on` are told apart here, each with its own usage error
 src/devices/adb.cpp ADBDevice::doNewState 23 120 # upstream's code
 src/devices/adb_shared.h ADB_DoMouseTalk 18 89 # upstream's code

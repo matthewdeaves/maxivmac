@@ -195,12 +195,18 @@ TEST_CASE("eth spec: hub:HOST:PORT splits into kind hub and arg HOST:PORT")
 
 TEST_CASE("cli: --scsiN, --eth and --eth-mac")
 {
-	LaunchConfig lc = parseArgs({"--scsi4=daynaport", "--scsi0=none", "--eth=slirp,hostfwd=tcp::8080-:80",
-								 "--eth-mac=02:00:00:aa:bb:cc"});
+#if HAVE_SLIRP
+	const char *eth = "slirp,hostfwd=tcp::8080-:80";
+#else
+	const char *eth = "none"; // a build refuses the adapters it has not got
+#endif
+	const std::string ethArg = std::string("--eth=") + eth;
+	LaunchConfig lc = parseArgs(
+		{"--scsi4=daynaport", "--scsi0=none", ethArg.c_str(), "--eth-mac=02:00:00:aa:bb:cc"});
 	CHECK(lc.scsiTargets[4] == "daynaport");
 	CHECK(lc.scsiTargets[0] == "none");
 	CHECK(lc.scsiTargets[6].empty());
-	CHECK(lc.eth == "slirp,hostfwd=tcp::8080-:80");
+	CHECK(lc.eth == eth);
 	CHECK(lc.ethMac == "02:00:00:aa:bb:cc");
 	CHECK(lc.ethLatency.empty());
 	CHECK(lc.diskPaths.empty()); // none of them was mistaken for a disk image

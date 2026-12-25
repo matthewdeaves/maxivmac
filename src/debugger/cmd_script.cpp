@@ -48,9 +48,6 @@ ScaledCycleCount ScriptDefaultTimeout()
 	return v;
 }
 
-/* How far back `wait text ... recent` looks when no window is given. */
-static constexpr uint64_t kDefaultRecentSeconds = 5;
-
 /* Emulated time as seconds, for messages. */
 static double EmuSeconds(uint64_t units)
 {
@@ -141,7 +138,6 @@ static void TimeError(Debugger &dbg, const std::vector<Token> &args, size_t idx,
 }
 
 /* How long `launch` gives the program to appear, unless told otherwise. */
-static constexpr uint64_t kLaunchTicks = uint64_t{20} * 60; // 20 s of guest time
 
 extern uint8_t get_vm_byte(uint32_t addr); // cpu/m68k.cpp
 
@@ -778,7 +774,7 @@ void CmdLaunch(Debugger &dbg, const std::vector<Token> &args)
 		ScriptError(dbg, "Error: \"%s\" is not a path to a program", args[0].text.c_str());
 		return;
 	}
-	uint64_t budget = kLaunchTicks * ScriptUnitsPerGuestTick();
+	uint64_t budget = kDefaultLaunchTicks * ScriptUnitsPerGuestTick();
 	if (args.size() > 1 && !args[1].isEnd())
 	{
 		size_t used;

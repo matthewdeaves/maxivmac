@@ -30,6 +30,8 @@ struct SettingDef
 // wait starts (ScriptDefaultTimeout()).
 inline constexpr uint64_t kDefaultScriptTimeoutUnset = UINT64_MAX;
 inline constexpr uint64_t kDefaultScriptTimeoutTicks = uint64_t{60} * 60; // guest ticks
+inline constexpr uint64_t kDefaultRecentSeconds = 5;			   // `recent` without a window
+inline constexpr uint64_t kDefaultLaunchTicks = uint64_t{20} * 60; // `launch`, guest ticks
 
 // Initialize settings with default values.
 void SettingsInit();

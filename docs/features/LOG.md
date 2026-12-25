@@ -22,6 +22,9 @@ square brackets:
 | NET | Networking | libslirp / network backend |
 | SLIP | SLIP | Serial Line IP codec |
 | VID | Video | Video card emulation (Mac II) |
+| INIT | maxivmac INIT | INIT version and identity |
+| CACHE | Catalog cache | Scan, evict, CNID resolve |
+| SCSI | SCSI targets | Commands, data phases, status |
 
 ## Enabling channels
 

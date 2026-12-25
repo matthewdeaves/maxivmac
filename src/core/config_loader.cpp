@@ -15,6 +15,7 @@
 #include "devices/eth_spec.h"
 #include "core/option_parse.h"
 #include "core/ram_sizes.h"
+#include "core/state_recorder.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -212,7 +213,7 @@ constexpr LaunchOption kLaunchOptions[] = {
 	 "Screen size: 512x342x1, 640x480x8, etc."},
 	{"--speed", "speed", Once, SetSpeed, "--speed=N",
 	 "Emulation speed: 0 (1x), 1 (2x), 2 (4x), 3 (8x), 4 (16x), 5 (32x),\n"
-	 "or max / 255 (unthrottled)"},
+	 "or 1x, 2x, 4x, 8x, 16x, 32x; max or 255 (unthrottled)"},
 	{"--scale", nullptr, Once, SetNumber<int, &LaunchConfig::scale, 1, 16>, "--scale=N",
 	 "Window scale factor (default: 2)"},
 	{"--fullscreen", nullptr, Flag, SetFlag<&LaunchConfig::fullscreen>, "--fullscreen",
@@ -243,10 +244,10 @@ constexpr LaunchOption kLaunchOptions[] = {
 	 "Write CPU-only text trace to file"},
 	{"--snapshot-interval", nullptr, Once,
 	 SetNumber<uint32_t, &LaunchConfig::snapshotInterval, 1, UINT32_MAX>, "--snapshot-interval=N",
-	 "Instructions between snapshots (default: 100000)"},
+	 "Instructions between snapshots"},
 	{"--max-instructions", nullptr, Once,
 	 SetNumber<uint64_t, &LaunchConfig::maxInstructions, 1, UINT64_MAX>, "--max-instructions=N",
-	 "Instruction budget (default: 20000000)"},
+	 "Instruction budget"},
 	{"--log-start", nullptr, Once, SetNumber<uint32_t, &LaunchConfig::logStart, 0, UINT32_MAX>,
 	 "--log-start=N", "First instruction to log (needs --log-count)"},
 	{"--log-count", nullptr, Once, SetNumber<uint32_t, &LaunchConfig::logCount, 1, UINT32_MAX>,
@@ -281,7 +282,7 @@ constexpr LaunchOption kLaunchOptions[] = {
 	 "02:6d:78:xx:xx:xx on a hub, so emulators sharing one do not collide)"},
 	{"--eth-latency", "eth-latency", Once, SetText<&LaunchConfig::ethLatency>, "--eth-latency=D",
 	 "Minimum delay of received frames on the emulated clock\n"
-	 "(default 10ms; e.g. 500us, 1s; 0 = off)"},
+	 "(e.g. 500us, 1s; 0 = off)"},
 	{"--net-redir", "net-redir", Repeated, AddText<&LaunchConfig::netRedirs>, "--net-redir=SPEC",
 	 "Port forward for slirp (SLIP or --eth): tcp|udp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT\n"
 	 "Loopback only unless hostip is given (0.0.0.0 = every interface).\n"
@@ -339,6 +340,12 @@ static std::string RamSizeList(const RamSizes &sizes)
 static std::string OptionList(std::string_view name)
 {
 	std::string list;
+	if (name == "--speed") return " (default: " + std::to_string(EmulatorConfig{}.speed) + ")";
+	if (name == "--eth-latency") return std::string(" (default: ") + kDefaultEthLatency + ")";
+	if (name == "--snapshot-interval")
+		return " (default: " + std::to_string(kDefaultSnapshotInterval) + ")";
+	if (name == "--max-instructions")
+		return " (default: " + std::to_string(kDefaultMaxInstructions) + ")";
 	if (name == "--model") return "\n  " + ModelNames();
 	if (name == "--diag") return "\n  " + DiagNames();
 	if (name == "--serial-a") return "\n  " + SerialModeForms();

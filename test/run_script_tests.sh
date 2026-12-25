@@ -48,6 +48,10 @@ skip() { echo "SKIP  $1: $2"; SKIP=$((SKIP + 1))
     SKIPPED="$SKIPPED
   $1 ($2)"; }
 
+# A script that hangs must fail its test, not stop the run.
+LIMIT_RUN=""
+command -v timeout >/dev/null && LIMIT_RUN="timeout 600"
+
 # run <script> [with-disk]  -> sets $RC and $OUT (combined output)
 run() {
     script="$1"
@@ -59,7 +63,8 @@ run() {
     # Deliberately run from an unrelated directory: data/ lookup must not
     # depend on the current directory.
     case "$script" in /*) ;; *) script="$SCRIPTS/$script" ;; esac
-    OUT="$(cd "$WORK" && "$EMU" --headless --silent --model=$RUN_MODEL --rom="$RUN_ROM" \
+    # shellcheck disable=SC2086 # $args is a list
+    OUT="$(cd "$WORK" && $LIMIT_RUN "$EMU" --headless --silent --model=$RUN_MODEL --rom="$RUN_ROM" \
         --dbg-script="$script" $args </dev/null 2>&1)"
     RC=$?
 }
@@ -69,6 +74,7 @@ run_many() {
     cp "$DISK" "$WORK/disk.hfs"
     flags=""
     for sc in "$@"; do flags="$flags --dbg-script=$sc"; done
+    # shellcheck disable=SC2086 # $flags is a list
     OUT="$(cd "$WORK" && "$EMU" --headless --silent --model=$RUN_MODEL --rom="$RUN_ROM" \
         $flags "$WORK/disk.hfs" 2>&1)"
     RC=$?
@@ -81,7 +87,7 @@ expect() {
         skip "$name" "disk $DISK not found (set MAXIVMAC_TEST_DISK)"
         return
     fi
-    run "$script" $disk
+    run "$script" "$disk"
     if [ "$RC" -ne "$want" ]; then
         fail "$name" "exit $RC, wanted $want"
         echo "$OUT" | tail -5
@@ -94,6 +100,145 @@ expect() {
 }
 
 # ── Needs only a ROM ───────────────────────────────────
+# Every form `help` shows, one short run each.
+command_forms() {
+# ── Every form `help` shows is one the debugger takes ──
+# Each usage line of each `help <command>` has an example here; a new or changed
+# line fails until it has one.  An example is run as a script of its own and
+# must not be refused (status 2).  No example: run by test/debugger_smoke.sh.
+cat > "$WORK/forms" <<'FORMS'
+run|
+continue|
+step [N]|step 2
+stepi [N]|stepi 2
+next [N]|next 2
+finish|
+until <addr>|
+break <location> [if <cond>]|break $400100 if d0 == 0
+tbreak <location> [if <cond>]|tbreak $400100 if d0 == 0
+delete [id]|delete
+disable <id>|break $400100\ndisable 1
+enable <id>|break $400100\nenable 1
+watch <addr> [len] [if val <op> <value>]|watch $100 4 if val == 1
+rwatch <addr> [len] [if val <op> <value>]|rwatch $100 4 if val == 1
+awatch <addr> [len] [if val <op> <value>]|awatch $100 4 if val == 1
+commands <id>|
+ignore <id> <count>|break $400100\nignore 1 2
+x[/FMT] <addr>|x/4wx $100
+print <expr>|print $100 + 4
+set <target> = <value>|set *$200.l = $1234
+set <setting> <value>|set confirm on
+show [<name>]|show default-timeout
+find <start> <end> <pattern>|find $400000 $400100 4E ?? "a"
+disas <start> [<end> | +<len>]|disas $400000 +16
+trace <traps|insn|io> <on|off|names...>|trace traps off
+diag [<subsystem> <on|off>]|diag scsi on
+info|info reg\ninfo script\ninfo text 2
+log "message"|log "hello"
+log [N]|log 2
+log grep <pattern>|log grep x
+log file <path>|log file forms.log
+log file off|log file off
+log file|log file
+backtrace|backtrace
+help [command]|help wait
+source <path>|source empty.dbg
+quit|quit
+exit [code]|exit 0
+drive mount <path>|drive mount .
+drive unmount <slot>|drive mount .\ndrive unmount 0
+drive list|drive list
+showtext [on|off]|showtext on
+screenshot <filename>|screenshot form.png
+wait text "pattern" [timeout] [recent [window]]|wait text "x" 1ms recent 1s
+wait screen "ref.png" [timeout] [pct]|screenshot ref.png\nwait screen "ref.png" 1s 90
+wait for <duration>|wait for 5ms
+wait off [timeout]|wait off 1ms
+wait <addr|symbol> [timeout]|wait $400000 1ms
+wait trap <name> [timeout]|wait trap GetNextEvent 1ms
+expect text "pattern" [timeout] [recent [window]]|expect text "x" 1ms recent 1s
+expect screen "ref.png" [timeout] [pct]|screenshot ref.png\nexpect screen "ref.png" 1s 90
+if text "pattern" [recent [window]] then <command> [else <command>]|if text "x" recent 1s then log "a" else log "b"
+on text "pattern" [once] do <command>|on text "x" once do log "a"
+on list|on list
+on clear|on clear
+clear text|clear text
+timeout <duration>|timeout 5s
+fail ["message"]|
+type "text"|type "a"
+key <keyspec> [hold <duration>]|key cmd-s hold 5ms
+clearkeys|clearkeys
+launch "path" [timeout]|launch "Disk:App" 1ms
+exittoshell|exittoshell
+shutdown|shutdown
+click button "title"|click button "OK"
+click <x> <y>|click 10 10
+click <x> <y> hold <duration>|click 10 10 hold 100ms
+drag <x1> <y1> <x2> <y2> [hold <duration>]|drag 10 10 20 20 hold 100ms
+move <x> <y>|move 10 10
+mousedown [<x> <y>]|mousedown 10 10
+mouseup|mouseup
+dialog|dialog
+debugger|
+FORMS
+: > "$WORK/empty.dbg"
+{ echo help; echo exit 0; } > "$WORK/help.dbg"
+run "$WORK/help.dbg"
+names=$(echo "$OUT" | sed -n 's/^  \([a-z]*\)[ (].*/\1/p')
+names="$names timeout" # an old spelling, not listed by `help`
+: > "$WORK/all.dbg"
+for c in $names; do echo "help $c" >> "$WORK/all.dbg"; done
+echo exit 0 >> "$WORK/all.dbg"
+run "$WORK/all.dbg"
+shown=0
+bad=""
+# `screenshot <name>` writes into MAXIVMAC_OUT_DIR, a reference is read from
+# where the run is: the same folder for these.
+out_dir="$MAXIVMAC_OUT_DIR"
+MAXIVMAC_OUT_DIR="$WORK"
+for c in $names; do
+    lines=$(echo "$OUT" | grep -E "^$c([ /[]|\[|$)")
+    [ -n "$lines" ] || bad="$bad
+  $c: help shows no usage line"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        shown=$((shown + 1))
+        case "$line" in "info <"*) line=info ;; esac
+        entry=$(awk -v l="$line" 'index($0, l "|") == 1 { print substr($0, length(l) + 2); f = 1; exit }
+            END { if (!f) print "?" }' "$WORK/forms")
+        if [ "$entry" = "?" ]; then bad="$bad
+  no example for: $line"; continue; fi
+        [ -n "$entry" ] || continue
+        printf '%b\nexit 0\n' "$entry" > "$WORK/form.dbg"
+        saved="$OUT"
+        run "$WORK/form.dbg"
+        [ "$RC" -ne 2 ] || bad="$bad
+  refused: $line -> $(echo "$OUT" | tail -2)"
+        OUT="$saved"
+    done <<LINES
+$lines
+LINES
+done
+MAXIVMAC_OUT_DIR="$out_dir"
+if [ -z "$bad" ] && [ "$shown" -ge 70 ]; then pass "every form help shows is taken ($shown)"
+else fail "every form help shows is taken" "$shown forms$bad"; fi
+}
+
+summary() {
+    echo ""
+    echo "PASS: $PASS  FAIL: $FAIL  SKIP: $SKIP"
+    [ -z "$SKIPPED" ] || echo "Not run:$SKIPPED"
+    [ "$FAIL" -eq 0 ]
+}
+
+# MAXIVMAC_SCRIPT_PART=commands: only the above, each command of the debugger
+# once.  For builds too slow for the whole file (CI's sanitizer build).
+if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
+    command_forms
+    summary
+    exit
+fi
+
 expect "default-timeout 100ms is 0.100 s"  units_timeout.dbg     4 "expired after 0.100 s emulated"
 expect "wait ... 50ms is 0.050 s"          explicit_timeout.dbg  4 "expired after 0.050 s emulated"
 expect "unknown command exits 2"           bad_command.dbg       2 "FAIL"
@@ -197,6 +342,7 @@ printf 'wait for 1s\nstepi\n' > "$WORK/step_last.dbg"
 expect "a step on the last line ends the script" "$WORK/step_last.dbg" 0 "script completed"
 
 # The memory commands as the debugger's guide writes them.
+# shellcheck disable=SC2016 # $ is the debugger's hexadecimal
 printf 'find $400000 $420000 4E56\nfind $400000 $420000 4E 56 0000\nprint (pc + 2).w\nset *CurApRefNum.w = $0005\nset *$900.w = 5\nprint CurApRefNum\nexit 0\n' > "$WORK/mem.dbg"
 expect "find takes hex bytes, and .w works on a name and on ( )" "$WORK/mem.dbg" 0 "64 matches"
 printf 'find 0 100 4E5\n' > "$WORK/mem.dbg"
@@ -328,7 +474,7 @@ if [ -f "$DISK" ]; then
     run key_hold.dbg disk
     held="$(keymap_after 'KeyMap while a is held')"; released="$(keymap_after 'KeyMap after release')"
     case "$held" in *'174: 0100 '*) ok=1 ;; *) ok=0 ;; esac
-    case "$released" in *'174: 0000 0000 0000 0000'*) ok=$ok ;; *) ok=0 ;; esac
+    case "$released" in *'174: 0000 0000 0000 0000'*) ;; *) ok=0 ;; esac
     if [ "$RC" -eq 0 ] && [ "$ok" -eq 1 ]; then pass "key hold: KeyMap shows the key while held"; else fail "key hold: KeyMap shows the key while held" "held: $held; released: $released"; fi
     run key_plain_poll.dbg disk
     during="$(keymap_after 'KeyMap during a plain key press')"
@@ -353,7 +499,7 @@ EOF
         && [ -f "$MAXIVMAC_OUT_DIR/src_inner_end.png" ] && [ -f "$MAXIVMAC_OUT_DIR/src_outer_after.png" ]; then
         pass "source keeps the lines after a wait"
     else
-        fail "source keeps the lines after a wait" "exit $RC; $(ls "$MAXIVMAC_OUT_DIR" | tr '\n' ' ')"
+        fail "source keeps the lines after a wait" "exit $RC; $(cd "$MAXIVMAC_OUT_DIR" && echo *)"
     fi
 
     rm -f "$MAXIVMAC_OUT_DIR"/multi_*.png
@@ -502,11 +648,16 @@ usage "unknown option '--no-such-option'" --no-such-option
 usage "empty argument" ""
 usage "only one .mac file" a.mac b.mac
 usage "mutually exclusive" --debugger --debugserver
-usage "need a network adapter" --eth=slirp
+# A build without libslirp says that first.
+case "$("$EMU" --headless --eth=slirp 2>&1)" in
+    *"not in this build"*) usage "not in this build" --eth=slirp ;;
+    *) usage "need a network adapter" --eth=slirp ;;
+esac
 usage "need a network adapter" --eth-mac=02:00:00:aa:bb:cc
 usage "need a network adapter" --eth-latency=1ms
 usage "--net-redir needs" --net-redir=tcp:8080:10.0.2.15:80
 usage "68000 models" --model=MacII --report-odd-access
+boot "a trace file that cannot be written ends the run" 3 "cannot open text log" --trace="$WORK/no/such/dir"
 usage "--record" --record=a --verify=b
 usage "--speed" --verify=b --speed=1
 usage "--log-" --log-start=1
@@ -617,7 +768,7 @@ wait|duration/timeout:
 wait 5x|'5x' is not an address; to wait for a time
 wait 1s extra|'1s' is not an address; to wait for a time
 wait for 1s extra|unexpected 'extra'
-wait for 5x|cannot parse duration '5x'
+wait for 5x|cannot parse the duration '5x'
 wait for off|the duration must be more than 0
 wait for 0|the duration must be more than 0
 wait for 0t|the duration must be more than 0
@@ -668,7 +819,5 @@ dialog extra|unexpected 'extra'
 debugger now|unexpected 'now'
 COMMANDS
 
-echo ""
-echo "PASS: $PASS  FAIL: $FAIL  SKIP: $SKIP"
-[ -z "$SKIPPED" ] || echo "Not run:$SKIPPED"
-[ "$FAIL" -eq 0 ]
+command_forms
+summary

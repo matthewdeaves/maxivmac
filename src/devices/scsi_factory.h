@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "devices/eth_spec.h"
 #include "devices/scsi_target.h"
 
 struct ScsiTargetOptions
@@ -30,7 +31,6 @@ struct ScsiTargetOptions
 };
 
 // Minimum delay on received frames when --eth-latency is not given.
-inline constexpr const char *kDefaultEthLatency = "10ms";
 
 // `type` is "daynaport[,multiframe]"; "" and "none" give nullptr.  An unknown
 // type or option, or a bad MAC or latency, is reported on stderr and gives

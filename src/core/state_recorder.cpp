@@ -89,16 +89,13 @@ static uint32_t crc32_update(uint32_t crc, const void *data, size_t len)
 
 // ── Helpers ────────────────────────────────────────────
 
-static FILE *openTextOutput(const std::string &path)
+/* False when a text log is wanted and its file cannot be written */
+static bool openTextOutput(bool wanted, const std::string &path, FILE *&out)
 {
-	if (path.empty()) return stderr;
-	FILE *f = std::fopen(path.c_str(), "w");
-	if (!f)
-	{
-		std::fprintf(stderr, "StateRecorder: cannot open text log '%s'\n", path.c_str());
-		return stderr;
-	}
-	return f;
+	if (!wanted) return true;
+	out = path.empty() ? stderr : std::fopen(path.c_str(), "w");
+	if (!out) std::fprintf(stderr, "StateRecorder: cannot open text log '%s'\n", path.c_str());
+	return out != nullptr;
 }
 
 static void hashToHex(const uint8_t h[16], char out[33])
@@ -178,10 +175,7 @@ bool StateRecorder::init(const Config &cfg)
 	if (mode_ == RecorderMode::Off && textLog_ == TextLog::None) return true;
 
 	// Open text log if requested
-	if (textLog_ != TextLog::None)
-	{
-		textFile_ = openTextOutput(cfg.textPath);
-	}
+	if (!openTextOutput(textLog_ != TextLog::None, cfg.textPath, textFile_)) return false;
 
 	if (mode_ == RecorderMode::Record)
 	{

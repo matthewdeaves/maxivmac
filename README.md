@@ -274,7 +274,7 @@ be given with one.
 | `--romdir=DIR` | Additional directory to search for ROMs |
 | `--ram=SIZE` | one the model boots with: `1M` `2M` `4M` (compact Macs and PB100), `2M` `8M` `32M` `128M` (Mac II, IIx); the 128K and Twiggy models are fixed (default: the model's own) |
 | `--screen=WxHxD` | e.g. `512x342x1`, `640x480x8` |
-| `--speed=N` | `0`=1× `1`=2× `2`=4× `3`=8× `4`=16× `5`=32× |
+| `--speed=N` | `0`=1× `1`=2× `2`=4× `3`=8× `4`=16× `5`=32× (also written `1x` to `32x`) |
 | `--fullscreen` | Start in fullscreen mode |
 | `--shared=PATH` | Mount host directory as HFS volume (repeatable) |
 | `--serial-a=MODE` | Modem port: `loopback` `slip` `pty` `file:tx=…` |

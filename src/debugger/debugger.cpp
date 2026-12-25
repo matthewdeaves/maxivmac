@@ -96,6 +96,32 @@ static void CmdDebugger(Debugger &dbg, const std::vector<Token> &args)
 	dbg.breakIntoPrompt();
 }
 
+/* The help texts that name a default take it from the constant. */
+static const std::string kRecentDefault = std::to_string(kDefaultRecentSeconds) + "s";
+static const std::string kWaitHelp =
+	"wait text \"pattern\" [timeout] [recent [window]]\n  Resume until text appears (script suspends).\n"
+	"  'recent' also accepts text drawn within the last <window> (default " + kRecentDefault +
+	") of emulated time.\n"
+	"wait screen \"ref.png\" [timeout] [pct]\n  Resume until screen matches reference.\n"
+	"wait for <duration>\n  Resume for a fixed amount of emulated time (5s, 500ms, raw units).\n"
+	"wait off [timeout]\n  Resume until guest power-off.\n"
+	"wait <addr|symbol> [timeout]\n  Resume until address is reached.\n"
+	"wait trap <name> [timeout]\n  Resume until trap fires.\n"
+	"  Timeout accepts: 5s, 500ms (emulated time: at the default 16x speed the guest sees\n"
+	"  1/16 of it), 2t (guest ticks), 1M, 100k, raw scheduler units, off.\n"
+	"  Default: 'set default-timeout', " + std::to_string(kDefaultScriptTimeoutTicks / 60) +
+	" s of guest time. An unattended script exits with status 4 on a timeout.\n";
+static const std::string kIfHelp =
+	"if text \"pattern\" [recent [window]] then <command> [else <command>]\n"
+	"  Look at the text the guest drew in the last <window> (default " + kRecentDefault +
+	") and run the\n"
+	"  'then' command if it is there, else the 'else' command (if any).  The command may\n"
+	"  be a wait; the rest of the script resumes after it.  One level: no nested else.\n";
+static const std::string kLaunchHelp =
+	"launch \"path\" [timeout]\n  Launch through the maxivmac INIT and wait until the program runs\n"
+	"  (default: " + std::to_string(kDefaultLaunchTicks / 60) +
+	"s of guest time); if it does not, the script fails.\n";
+
 /* ── Command table ──────────────────────────────────── */
 
 static CmdEntry s_commands[] = {
@@ -161,7 +187,7 @@ static CmdEntry s_commands[] = {
 	 "print <expr>\n  Evaluate expression and print result as hex.\n",
 	 "Memory"},
 	{"set", "", CmdSet, "Set register, memory, or setting",
-	 "set <target> = <value>\n  target: register name, or *<addr>[.w/.l] for memory.\n"
+	 "set <target> = <value>\n  target: *<addr>[.b/.w/.l], memory.  Registers cannot be written.\n"
 	 "set <setting> <value>\n  Set a debugger setting (e.g. set confirm on).\n",
 	 "Memory"},
 	{"show", "", CmdShow, "Show debugger settings",
@@ -220,16 +246,7 @@ static CmdEntry s_commands[] = {
 	 "screenshot <filename>\n  Save the current framebuffer to a PNG file.\n",
 	 "Guest"},
 	{"wait", "", CmdWait, "Wait for condition",
-	 "wait text \"pattern\" [timeout] [recent [window]]\n  Resume until text appears (script suspends).\n"
-	 "  'recent' also accepts text drawn within the last <window> (default 5s) of emulated time.\n"
-	 "wait screen \"ref.png\" [timeout] [pct]\n  Resume until screen matches reference.\n"
-	 "wait for <duration>\n  Resume for a fixed amount of emulated time (5s, 500ms, raw units).\n"
-	 "wait off [timeout]\n  Resume until guest power-off.\n"
-	 "wait <addr|symbol> [timeout]\n  Resume until address is reached.\n"
-	 "wait trap <name> [timeout]\n  Resume until trap fires.\n"
-	 "  Timeout accepts: 5s, 500ms (emulated time: at the default 16x speed the guest sees\n"
-	 "  1/16 of it), 2t (guest ticks), 1M, 100k, raw scheduler units, off.\n"
-	 "  Default: 'set default-timeout' (60s). An unattended script exits with status 4 on a timeout.\n",
+	 kWaitHelp.c_str(),
 	 "Scripting"},
 	{"expect", "", CmdExpect, "Wait, failing with a report if it does not happen",
 	 "expect text \"pattern\" [timeout] [recent [window]]\n"
@@ -238,10 +255,7 @@ static CmdEntry s_commands[] = {
 	 "  file:line and the text the guest drew last, save timeout-screenshot.png and exit 1.\n",
 	 "Scripting"},
 	{"if", "", CmdIf, "Run a command depending on recently drawn text",
-	 "if text \"pattern\" [recent [window]] then <command> [else <command>]\n"
-	 "  Look at the text the guest drew in the last <window> (default 5s) and run the\n"
-	 "  'then' command if it is there, else the 'else' command (if any).  The command may\n"
-	 "  be a wait; the rest of the script resumes after it.  One level: no nested else.\n",
+	 kIfHelp.c_str(),
 	 "Scripting"},
 	{"on", "", CmdOn, "Run a command whenever text is drawn",
 	 "on text \"pattern\" [once] do <command>\n"
@@ -265,14 +279,14 @@ static CmdEntry s_commands[] = {
 	 "type \"text\"\n  Convert text to Mac key events and inject into event queue.\n",
 	 "Guest"},
 	{"key", "", CmdKey, "Inject a key press",
-	 "key <keyspec>\n  Inject a single key press (e.g. cmd-S, return, cmd-shift-N).\n",
+	 "key <keyspec> [hold <duration>]\n  Press one key (e.g. cmd-S, return, cmd-shift-N).  Without hold it\n"
+	 "  stays down for two of the guest's ticks.\n",
 	 "Guest"},
 	{"clearkeys", "", CmdClearKeys, "Clear pending key events",
 	 "clearkeys\n  Remove all pending future key events from the queue.\n",
 	 "Guest"},
 	{"launch", "", CmdLaunch, "Launch app via INIT",
-	 "launch \"path\" [timeout]\n  Launch through the maxivmac INIT and wait until the program runs\n"
-	 "  (default: 20s of guest time); if it does not, the script fails.\n",
+	 kLaunchHelp.c_str(),
 	 "Guest"},
 	{"exittoshell", "", CmdExitToShell, "Quit current app via INIT",
 	 "exittoshell\n  Queue an ExitToShell command for the maxivmac INIT.\n",

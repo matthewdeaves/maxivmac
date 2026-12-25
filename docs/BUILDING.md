@@ -84,11 +84,12 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 | `--rom=PATH` | Path to ROM file (auto-detected from model if omitted) |
 | `--romdir=DIR` | Directory to search for ROM files |
 | `--ram=SIZE` | a size the model boots with; `--help` lists them per model (default: the model's own) |
-| `--screen=WxHxD` | Screen geometry: `512x342x1`, `640x480x8`, etc. (D = log₂ bpp) |
+| `--screen=WxHxD` | Screen geometry: `512x342x1`, `640x480x8`, etc. (D = bits per pixel: 1, 2, 4, 8, 16 or 32) |
 | `--speed=N` | Emulation speed: `0`=1x to `5`=32x (also written `1x`, `2x`, `4x`, `8x`, `16x`, `32x`), or `max`; default `4` (16x) |
 | `--scale=N` | Window scale factor (default: 2) |
 | `--fullscreen` | Start in fullscreen mode |
 | `--headless` | Run without GUI (for testing/automation) |
+| `--disk-snapshot` | Never write to disk images: the guest works on a temporary copy of each |
 | `--silent` | Disable audio output |
 | `--shared=PATH` | Mount host directory as shared drive (repeatable) |
 | `--serial-a=MODE` | Modem port backend: `loopback`, `file:tx=PATH[,rx=PATH]`, `pty`, `slip` (see the warning under this table) |

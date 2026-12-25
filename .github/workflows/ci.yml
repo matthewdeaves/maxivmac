@@ -40,7 +40,14 @@ jobs:
           libwayland-dev libxkbcommon-dev wayland-protocols \
           libasound2-dev libpulse-dev libpipewire-0.3-dev \
           libdbus-1-dev libdecor-0-dev \
-          meson libglib2.0-dev
+          meson libglib2.0-dev ccache
+
+    # the sanitizer build is slow to compile: keep the objects between runs
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-linux-${{ matrix.sanitize }}-${{ github.sha }}
+        restore-keys: ccache-linux-${{ matrix.sanitize }}-
 
     # ubuntu-24.04 ships libslirp 4.7; networking and its tests need 4.9.
     - name: Build libslirp from source
@@ -61,13 +68,21 @@ jobs:
         sudo cmake --install /tmp/SDL3/build
 
     - name: Configure
-      run: cmake --preset linux -DMAXIVMAC_SANITIZE=${{ matrix.sanitize }}
+      run: cmake --preset linux -DMAXIVMAC_SANITIZE=${{ matrix.sanitize }} -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build
       run: cmake --build --preset linux -- -k 0
 
     - name: Unit and script tests
+      if: matrix.sanitize == 'OFF'
       run: ctest --test-dir bld/linux --output-on-failure
+
+    # all of the script tests take a quarter of an hour under the sanitizer
+    - name: Unit tests, and each debugger command once
+      if: matrix.sanitize == 'ON'
+      run: |
+        ctest --test-dir bld/linux --output-on-failure -E script_tests
+        MAXIVMAC_SCRIPT_PART=commands test/run_script_tests.sh bld/linux/maxivmac
 
     - name: Golden tests
       if: matrix.sanitize == 'OFF' # the same instructions, only many times slower

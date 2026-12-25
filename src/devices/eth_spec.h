@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+inline constexpr const char *kDefaultEthLatency = "10ms"; // --eth-latency when not given
+
 struct HostFwdSpec
 {
 	bool udp = false;
