@@ -1105,7 +1105,8 @@ static void handle_udp(uint8_t *buf)
 {
     struct sockaddr_in from;
     socklen_t fl = sizeof from;
-    ssize_t n = recvfrom(g_sock, buf, BUF_SIZE, 0, (struct sockaddr *)&from, &fl);
+    /* MSG_DONTWAIT: nothing to read must never stop the hub */
+    ssize_t n = recvfrom(g_sock, buf, BUF_SIZE, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
     if (n < 0)
         return;
     time_t now = now_s();
@@ -1633,7 +1634,7 @@ static void drain(int fd, void (*handle)(uint8_t *), uint8_t *buf)
     for (int k = 0; k < 64; k++) {
         struct pollfd p = {fd, POLLIN, 0};
         handle(buf);
-        if (poll(&p, 1, 0) <= 0)
+        if (poll(&p, 1, 0) <= 0 || !(p.revents & POLLIN))
             break;
     }
 }
