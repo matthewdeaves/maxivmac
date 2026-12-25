@@ -191,7 +191,7 @@ for rung in "${RUNGS[@]}"; do
             st=FAIL
         fi
         [ "$rc" -eq 0 ] || st=FAIL
-        if [ "${E2E_EXPECT_FAIL:-0}" = 1 ]; then
+        if [ "${E2E_EXPECT_FAIL:-0}" = 1 ] && [ -f "$rdir/summary.json" ]; then
             if [ "$st" = FAIL ]; then st=XFAIL; else st=XPASS; fi
             python3 - "$rdir/summary.json" "$st" <<'PY'
 import json, sys

@@ -474,16 +474,17 @@ if [ -f "$MAXIVMAC_OUT_DIR/menu_open.png" ] && [ -f "$MAXIVMAC_OUT_DIR/menu_desk
         pass "menu screenshot differs from desktop"
     fi
     # Determinism: an identical second run must give identical pixels.
-    cp "$MAXIVMAC_OUT_DIR/menu_open.png" "$WORK/first_menu.png"
+    mv "$MAXIVMAC_OUT_DIR/menu_open.png" "$WORK/first_menu.png"
     run menu_open.dbg disk
-    if cmp -s "$WORK/first_menu.png" "$MAXIVMAC_OUT_DIR/menu_open.png"; then
+    if [ "$RC" -eq 0 ] && cmp -s "$WORK/first_menu.png" "$MAXIVMAC_OUT_DIR/menu_open.png"; then
         pass "identical runs give identical screenshots"
     else
-        fail "identical runs give identical screenshots" "screenshots differ"
+        fail "identical runs give identical screenshots" "exit $RC, or screenshots differ"
     fi
 else
     for name in "menu screenshot differs from desktop" "identical runs give identical screenshots"; do
-        skip "$name" "no menu screenshots (they need the disk $DISK)"
+        if [ -f "$DISK" ]; then fail "$name" "no menu screenshots were written"
+        else skip "$name" "no menu screenshots (they need the disk $DISK)"; fi
     done
 fi
 
@@ -500,9 +501,11 @@ if [ -f "$ROM_SE" ]; then
         for flag in "" --report-odd-access; do
             name="odd accesses are reported only when asked for (${flag:-no option})"
             cp "$DISK" "$WORK/odd.hfs"
-            n="$(cd "$WORK" && "$EMU" --headless --silent --model=MacSE --rom="$ROM_SE" $flag \
-                --dbg-script="$SCRIPTS/boot_wait.dbg" "$WORK/odd.hfs" 2>&1 | grep -c '^odd access: ')"
-            if [ -n "$flag" ] && [ "$n" -gt 0 ]; then pass "$name"
+            OUT="$(cd "$WORK" && "$EMU" --headless --silent --model=MacSE --rom="$ROM_SE" $flag \
+                --dbg-script="$SCRIPTS/boot_wait.dbg" "$WORK/odd.hfs" 2>&1)"; RC=$?
+            n="$(echo "$OUT" | grep -c '^odd access: ')"
+            if [ "$RC" -ne 0 ]; then fail "$name" "exit $RC"
+            elif [ -n "$flag" ] && [ "$n" -gt 0 ]; then pass "$name"
             elif [ -z "$flag" ] && [ "$n" -eq 0 ]; then pass "$name"
             else fail "$name" "$n reports"; fi
         done

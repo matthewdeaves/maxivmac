@@ -162,7 +162,12 @@ TEST_CASE("eth latency: a bus reset or ENABLE also drops the frames still being 
 		t.command(0, enable);
 		fake->inject(makeFrame(60, 7));
 		t.backend().poll(); // held, not yet visible
-		if (reset) t.busReset();
+		if (reset)
+		{
+			t.busReset();
+			r.now += 100;
+			CHECK(t.backend().peekSize() == 0); // ENABLE below would drop it too
+		}
 		t.command(0, enable);
 		r.now += 100;
 		const uint8_t read[6] = {0x08, 0, 0, 0x05, 0xF4, 0xC0};
