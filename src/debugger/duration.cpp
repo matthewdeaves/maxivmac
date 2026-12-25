@@ -5,9 +5,7 @@
 #include "debugger/duration.h"
 #include "debugger/cmd_parser.h"
 
-#include <cctype>
-#include <cerrno>
-#include <cstdlib>
+#include <charconv>
 #include <optional>
 
 /* a * b without wrap-around; false on overflow. */
@@ -50,12 +48,11 @@ bool ParseDuration(std::string_view text, uint64_t clockHz,
 	// Try to parse numeric prefix
 	const char *start = text.data();
 	const char *end = start + text.size();
-	char *numEnd = nullptr;
-	errno = 0; // mull-ignore: cxx_assign_const, only ERANGE is looked for
-	unsigned long long val = std::strtoull(start, &numEnd, 10);
+	// digits only, and nothing beyond the view: strtoull reads on and takes "-1"
+	uint64_t val = 0;
+	const auto [numEnd, error] = std::from_chars(start, end, val);
 
-	if (numEnd == start) return false; // no digits at all
-	if (errno == ERANGE) return false; // does not fit 64 bits (strtoull saturates)
+	if (error != std::errc{}) return false; // no digits, or more than 64 bits hold
 
 	std::string_view suffix(numEnd, static_cast<size_t>(end - numEnd));
 

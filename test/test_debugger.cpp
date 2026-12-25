@@ -1006,3 +1006,16 @@ TEST_CASE("tokens are joined as they were written")
 	CHECK(JoinTokens(Tokenize("4E56 0000"), 0) == "4E56 0000");
 	CHECK(JoinTokens(Tokenize("a b c"), 1, 2) == "b");
 }
+
+TEST_CASE("ParseDuration: stays inside the text, and no time is negative")
+{
+	uint64_t c = 0;
+	CHECK(ParseDuration(std::string_view("12345", 2), 1000, c));
+	CHECK(c == 12);
+	CHECK(ParseDuration(std::string_view("5s9", 2), 1000, c));
+	CHECK(c == 5000);
+	CHECK_FALSE(ParseDuration("-1", 1000, c));
+	CHECK_FALSE(ParseDuration("-1s", 1000, c));
+	CHECK_FALSE(ParseDuration("+1", 1000, c));
+	CHECK_FALSE(ParseDuration(" 1", 1000, c));
+}
