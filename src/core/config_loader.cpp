@@ -214,7 +214,7 @@ constexpr LaunchOption kLaunchOptions[] = {
 	 "Screen size: 512x342x1, 640x480x8, etc."},
 	{"--speed", "speed", Once, SetSpeed, "--speed=N",
 	 "Emulation speed: 0 (1x), 1 (2x), 2 (4x), 3 (8x), 4 (16x), 5 (32x),\n"
-	 "or 1x, 2x, 4x, 8x, 16x, 32x; max or 255 (unthrottled)"},
+	 "or 1x, 2x, 4x, 8x, 16x, 32x; max or 255: the same as 5"},
 	{"--scale", nullptr, Once, SetNumber<int, &LaunchConfig::scale, 1, 16>, "--scale=N",
 	 "Window scale factor (default: 2)"},
 	{"--fullscreen", nullptr, Flag, SetFlag<&LaunchConfig::fullscreen>, "--fullscreen",
@@ -612,6 +612,8 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 
 	if (!lc.recordPath.empty() && !lc.verifyPath.empty())
 		BadUsage("--record and --verify cannot be used together");
+	if (!lc.tracePath.empty() && !lc.traceCpuPath.empty())
+		BadUsage("--trace and --trace-cpu cannot be used together");
 	if (!lc.verifyPath.empty() && lc.speed >= 0)
 		BadUsage("--speed cannot be used with --verify (the golden file gives it)");
 	if ((lc.logStart != 0) && lc.logCount == 0) BadUsage("--log-start needs --log-count");

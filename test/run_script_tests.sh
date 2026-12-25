@@ -559,6 +559,33 @@ boot "bare --eth=hub joins 127.0.0.1:5555" 0 "backend hub" --scsi3=daynaport --e
 boot "missing hub key file"                3 "start-up failed" --scsi3=daynaport \
     --eth=hub:127.0.0.1:5555,key=/nonexistent/key
 
+# ── The recorder's options work however the machine was described ──
+printf 'name = t\nmodel = MacPlus\n' > "$WORK/plus.mac"
+for opt in trace trace-cpu record; do
+    name="--$opt beside a .mac file writes its file"
+    rm -f "$WORK/mac.out"
+    OUT="$(cd "$WORK" && $LIMIT_RUN "$EMU" --headless --silent --rom="$ROM" --dbg-script="$WORK/noop.dbg" \
+        --$opt="$WORK/mac.out" "$WORK/plus.mac" </dev/null 2>&1)"; RC=$?
+    if [ "$RC" -eq 0 ] && [ -s "$WORK/mac.out" ]; then pass "$name"
+    else fail "$name" "exit $RC, no file"; echo "$OUT" | tail -5; fi
+done
+
+# A tick at full speed ends, so that timeouts still come.
+printf 'timeout 2s\nwait text "never drawn"\nexit 0\n' > "$WORK/never.dbg"
+name="a wait times out at --speed=max"
+OUT="$(cd "$WORK" && ${LIMIT_RUN:+timeout 120} "$EMU" --headless --silent --speed=max --model=MacPlus --rom="$ROM" \
+    --dbg-script="$WORK/never.dbg" </dev/null 2>&1)"; RC=$?
+if [ "$RC" -eq 4 ]; then pass "$name"; else fail "$name" "exit $RC, wanted 4"; fi
+
+# A recording carries the speed it was made at, and is verified at it.
+name="a recording made at --speed=0 verifies"
+(cd "$WORK" && $LIMIT_RUN "$EMU" --silent --headless --model=MacPlus --rom="$ROM" --speed=0 \
+    --record="$WORK/speed.rec" --max-instructions=200000 </dev/null >"$WORK/rec.out" 2>&1)
+OUT="$(cd "$WORK" && $LIMIT_RUN "$EMU" --silent --headless --rom="$ROM" \
+    --verify="$WORK/speed.rec" </dev/null 2>&1)"; RC=$?
+if [ "$RC" -eq 0 ] && [ "$(od -An -j28 -N1 -tu1 "$WORK/speed.rec" | tr -d ' ')" = 0 ]; then pass "$name"
+else fail "$name" "exit $RC"; echo "$OUT" | tail -5; fi
+
 # ── Every option, given no value, an empty one, a wrong one or two ──
 LIMIT=""
 command -v timeout >/dev/null && LIMIT="timeout 60"
@@ -650,6 +677,7 @@ usage "unknown option '--no-such-option'" --no-such-option
 usage "empty argument" ""
 usage "only one .mac file" a.mac b.mac
 usage "mutually exclusive" --debugger --debugserver
+usage "cannot be used together" --trace=a.trc --trace-cpu=b.trc
 # A build without libslirp says that first.
 case "$("$EMU" --headless --eth=slirp 2>&1)" in
     *"not in this build"*) usage "not in this build" --eth=slirp ;;

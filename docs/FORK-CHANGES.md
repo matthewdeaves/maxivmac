@@ -1,8 +1,7 @@
 # What this fork changes (for upstream users)
 
 Everything below is additive or a deliberate, listed behaviour change. Golden
-files still verify, and `--slip-redir` and `--speed=255`/`max` mean what they
-did.  A command line or `.mac` file that said something twice, or asked for
+files still verify, and `--slip-redir` means what it did.  A command line or `.mac` file that said something twice, or asked for
 what cannot be done, was carried on with before and is now refused (the table
 below).
 
@@ -47,6 +46,10 @@ often carried on and exited 0 after an error.
 | an option or `.mac` key given twice; a surplus or empty argument to a script command; `exit` outside 0 to 255 | exit 2 | the last one won, or the rest was ignored |
 | something asked for that cannot take effect (`--eth*` without an adapter, `--report-odd-access` on a 68020, `--verify` with `--speed`) | exit 2 | silently ignored |
 | options given beside a `.mac` file | merged; the command line wins (`--model` is refused) | dropped |
+| `--trace` with `--trace-cpu` | exit 2 | only `--trace` was written |
+| `--trace`, `--trace-cpu`, `--record` or `--verify` beside a `.mac` file, or with a model picked in the selector | done as asked | nothing happened |
+| `--speed=max` (255) | the same as 5 (32x); ticks end, so timeouts come | the first tick never ended |
+| `--record` with `--speed=N` | the file names that speed | it named 4 |
 | `launch` | the script waits until the program is running (up to 20 s of guest time, or the time given); if it does not start, `LAUNCH FAILED` and exit 1 | returned at once and the script carried on |
 | `--ram` or `.mac` `ram=` of a size the model does not boot with | refused, naming the sizes; exit 2 | accepted; the guest saw less memory, or did not start |
 | `--model` or `--romdir` beside a `.mac` file; `hostfwd=` with a hub; a `--eth` key with no value | exit 2 | ignored |

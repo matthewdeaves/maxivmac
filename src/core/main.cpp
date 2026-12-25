@@ -45,6 +45,7 @@
 #include "lang/type_registry.h"
 #include "lang/global_registry.h"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -420,20 +421,15 @@ static void DoEmulateOneTick()
 
 	SixtiethEndNotify();
 
-	if ((uint8_t)-1 == g_speedValue)
-	{
-		s_extraSubTicksToDo = (uint32_t)-1;
-	}
-	else
-	{
-		uint32_t ExtraAdd = (kNumSubTicks << g_speedValue) - kNumSubTicks;
-		uint32_t ExtraLimit = ExtraAdd << 3;
+	/* "max" (255) is the fastest step: a tick has to end, because script
+	   timeouts and the screen are looked after once per tick */
+	uint32_t ExtraAdd = (kNumSubTicks << std::min<int>(g_speedValue, 5)) - kNumSubTicks;
+	uint32_t ExtraLimit = ExtraAdd << 3;
 
-		s_extraSubTicksToDo += ExtraAdd;
-		if (s_extraSubTicksToDo > ExtraLimit)
-		{
-			s_extraSubTicksToDo = ExtraLimit;
-		}
+	s_extraSubTicksToDo += ExtraAdd;
+	if (s_extraSubTicksToDo > ExtraLimit)
+	{
+		s_extraSubTicksToDo = ExtraLimit;
 	}
 }
 
@@ -493,6 +489,109 @@ const LaunchConfig &GetLaunchConfig()
 	return s_launchConfig;
 }
 
+/*
+	The machine for the settings as they now stand: from the command line, or
+	from SetLaunchConfig() with a .mac file or a choice in the selector.  The
+	one place that sets up the recorder, so that --record, --verify and
+	--trace work whichever way the machine was described.
+*/
+static void CreateMachine()
+{
+	/* When verifying, source emulation params from the golden file */
+	StateRecorder::HeaderInfo goldenHdr;
+	bool haveGoldenHdr = false;
+	if (!s_launchConfig.verifyPath.empty())
+	{
+		if (!StateRecorder::readHeader(s_launchConfig.verifyPath, goldenHdr))
+		{
+			std::fprintf(stderr, "Cannot read golden file header, aborting.\n");
+			std::exit(kExitStartupFailed);
+		}
+		haveGoldenHdr = true;
+		s_launchConfig.model = static_cast<MacModel>(goldenHdr.modelId);
+		s_launchConfig.modelExplicit = true;
+		s_emulatorConfig.speed = g_speedValue = goldenHdr.speedValue;
+		g_skipThrottle = true;
+	}
+
+	s_machineConfig = BuildMachineConfig(s_launchConfig);
+
+	/* Override MachineConfig with exact values from golden header */
+	if (haveGoldenHdr)
+	{
+		uint32_t ram = goldenHdr.ramSize;
+		if (s_machineConfig.ramBSize > 0)
+		{
+			s_machineConfig.ramASize = ram / 2;
+			s_machineConfig.ramBSize = ram / 2;
+		}
+		else
+		{
+			s_machineConfig.ramASize = ram;
+		}
+		s_machineConfig.screenWidth = goldenHdr.screenWidth;
+		s_machineConfig.screenHeight = goldenHdr.screenHeight;
+		s_machineConfig.screenDepth = goldenHdr.screenDepth;
+	}
+
+	{
+		StateRecorder::Config rc;
+
+		if (!s_launchConfig.recordPath.empty())
+		{
+			rc.mode = RecorderMode::Record;
+			rc.goldenPath = s_launchConfig.recordPath;
+		}
+		else if (!s_launchConfig.verifyPath.empty())
+		{
+			rc.mode = RecorderMode::Verify;
+			rc.goldenPath = s_launchConfig.verifyPath;
+		}
+
+		if (!s_launchConfig.tracePath.empty())
+		{
+			rc.textLog = TextLog::CpuAndIo;
+			rc.textPath = s_launchConfig.tracePath;
+		}
+		else if (!s_launchConfig.traceCpuPath.empty())
+		{
+			rc.textLog = TextLog::CpuOnly;
+			rc.textPath = s_launchConfig.traceCpuPath;
+		}
+
+		if (s_launchConfig.snapshotInterval > 0)
+			rc.snapshotInterval = s_launchConfig.snapshotInterval;
+		if (s_launchConfig.maxInstructions > 0) rc.maxInstructions = s_launchConfig.maxInstructions;
+
+		rc.modelId = static_cast<uint32_t>(s_launchConfig.model);
+		rc.speedValue = static_cast<uint8_t>(s_emulatorConfig.speed);
+		rc.ramSize = s_machineConfig.ramSize();
+		rc.screenWidth = s_machineConfig.screenWidth;
+		rc.screenHeight = s_machineConfig.screenHeight;
+		rc.screenDepth = s_machineConfig.screenDepth;
+
+		// Hash ROM file
+		std::string resolvedRom =
+			ResolveRomPath(s_launchConfig.romPath, s_launchConfig.model, s_launchConfig.romDir);
+		if (!resolvedRom.empty()) md5_file(resolvedRom.c_str(), rc.romHash);
+		// Hash first disk
+		if (!s_launchConfig.diskPaths.empty())
+			md5_file(s_launchConfig.diskPaths[0].c_str(), rc.diskHash);
+
+		if (rc.mode != RecorderMode::Off || rc.textLog != TextLog::None)
+		{
+			if (!g_recorder.init(rc))
+			{
+				std::fprintf(stderr, "StateRecorder init failed, aborting.\n");
+				std::exit(kExitStartupFailed);
+			}
+		}
+	}
+
+	s_rig = std::make_unique<Rig>(s_machineConfig);
+	s_rig->init();
+}
+
 // FReD: this is extrelemy error-prone. We need to come with a better way to make sure we have
 // arguments lost. It seems logical at some point that both ways (the commmand line and the
 // selector) should have the exact same configuration elements without having to make sure we
@@ -511,10 +610,8 @@ void SetLaunchConfig(const LaunchConfig &lc)
 		if (stop) std::exit(kExitBadUsage);
 	}
 
-	s_machineConfig = BuildMachineConfig(s_launchConfig);
 	s_emulatorConfig = BuildEmulatorConfig(s_launchConfig);
-	s_rig = std::make_unique<Rig>(s_machineConfig);
-	s_rig->init();
+	CreateMachine();
 }
 
 const EmulatorConfig &GetEmulatorConfig()
@@ -587,104 +684,12 @@ void ProgramEarlyInit(int argc, char *argv[])
 #endif
 	}
 
-	/* No model specified — defer machine creation to SetLaunchConfig().
-	   --verify implies a model (read from the golden header below). */
+	/* A .mac file, or no model yet: SetLaunchConfig() creates the machine.
+	   --verify implies a model (read from the golden header). */
+	if (!s_launchConfig.macFilePath.empty()) return;
 	if (!s_launchConfig.modelExplicit && s_launchConfig.verifyPath.empty()) return;
 
-	/* When verifying, source emulation params from the golden file */
-	StateRecorder::HeaderInfo goldenHdr;
-	bool haveGoldenHdr = false;
-	if (!s_launchConfig.verifyPath.empty())
-	{
-		if (!StateRecorder::readHeader(s_launchConfig.verifyPath, goldenHdr))
-		{
-			std::fprintf(stderr, "Cannot read golden file header, aborting.\n");
-			std::exit(kExitStartupFailed);
-		}
-		haveGoldenHdr = true;
-		s_launchConfig.model = static_cast<MacModel>(goldenHdr.modelId);
-		s_launchConfig.modelExplicit = true;
-		g_speedValue = goldenHdr.speedValue;
-		g_skipThrottle = true;
-	}
-
-	/* Set up StateRecorder from CLI args */
-	s_machineConfig = BuildMachineConfig(s_launchConfig);
-
-	/* Override MachineConfig with exact values from golden header */
-	if (haveGoldenHdr)
-	{
-		uint32_t ram = goldenHdr.ramSize;
-		if (s_machineConfig.ramBSize > 0)
-		{
-			s_machineConfig.ramASize = ram / 2;
-			s_machineConfig.ramBSize = ram / 2;
-		}
-		else
-		{
-			s_machineConfig.ramASize = ram;
-		}
-		s_machineConfig.screenWidth = goldenHdr.screenWidth;
-		s_machineConfig.screenHeight = goldenHdr.screenHeight;
-		s_machineConfig.screenDepth = goldenHdr.screenDepth;
-	}
-
-	{
-		StateRecorder::Config rc;
-
-		if (!s_launchConfig.recordPath.empty())
-		{
-			rc.mode = RecorderMode::Record;
-			rc.goldenPath = s_launchConfig.recordPath;
-		}
-		else if (!s_launchConfig.verifyPath.empty())
-		{
-			rc.mode = RecorderMode::Verify;
-			rc.goldenPath = s_launchConfig.verifyPath;
-		}
-
-		if (!s_launchConfig.tracePath.empty())
-		{
-			rc.textLog = TextLog::CpuAndIo;
-			rc.textPath = s_launchConfig.tracePath;
-		}
-		else if (!s_launchConfig.traceCpuPath.empty())
-		{
-			rc.textLog = TextLog::CpuOnly;
-			rc.textPath = s_launchConfig.traceCpuPath;
-		}
-
-		if (s_launchConfig.snapshotInterval > 0)
-			rc.snapshotInterval = s_launchConfig.snapshotInterval;
-		if (s_launchConfig.maxInstructions > 0) rc.maxInstructions = s_launchConfig.maxInstructions;
-
-		rc.modelId = static_cast<uint32_t>(s_launchConfig.model);
-		rc.speedValue = g_speedValue;
-		rc.ramSize = s_machineConfig.ramSize();
-		rc.screenWidth = s_machineConfig.screenWidth;
-		rc.screenHeight = s_machineConfig.screenHeight;
-		rc.screenDepth = s_machineConfig.screenDepth;
-
-		// Hash ROM file
-		std::string resolvedRom =
-			ResolveRomPath(s_launchConfig.romPath, s_launchConfig.model, s_launchConfig.romDir);
-		if (!resolvedRom.empty()) md5_file(resolvedRom.c_str(), rc.romHash);
-		// Hash first disk
-		if (!s_launchConfig.diskPaths.empty())
-			md5_file(s_launchConfig.diskPaths[0].c_str(), rc.diskHash);
-
-		if (rc.mode != RecorderMode::Off || rc.textLog != TextLog::None)
-		{
-			if (!g_recorder.init(rc))
-			{
-				std::fprintf(stderr, "StateRecorder init failed, aborting.\n");
-				std::exit(kExitStartupFailed);
-			}
-		}
-	}
-
-	s_rig = std::make_unique<Rig>(std::move(s_machineConfig));
-	s_rig->init();
+	CreateMachine();
 }
 
 void ProgramCleanup()

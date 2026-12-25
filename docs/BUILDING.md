@@ -85,7 +85,7 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 | `--romdir=DIR` | Directory to search for ROM files |
 | `--ram=SIZE` | a size the model boots with; `--help` lists them per model (default: the model's own) |
 | `--screen=WxHxD` | Screen geometry: `512x342x1`, `640x480x8`, etc. (D = bits per pixel: 1, 2, 4, 8, 16 or 32) |
-| `--speed=N` | Emulation speed: `0`=1x to `5`=32x (also written `1x`, `2x`, `4x`, `8x`, `16x`, `32x`), or `max`; default `4` (16x) |
+| `--speed=N` | Emulation speed: `0`=1x to `5`=32x (also written `1x`, `2x`, `4x`, `8x`, `16x`, `32x`), or `max` (the same as `5`); default `4` (16x) |
 | `--scale=N` | Window scale factor (default: 2) |
 | `--fullscreen` | Start in fullscreen mode |
 | `--headless` | Run without GUI (for testing/automation) |
