@@ -40,6 +40,21 @@ void DropAlternateForm(char (&fmtspec)[16], int &fpos)
 {
 	fpos = static_cast<int>(std::remove(fmtspec, fmtspec + fpos, '#') - fmtspec);
 }
+
+/* One of x, X, u and d */
+std::string FormatNumber(char conv, uint32_t val, char (&fmtspec)[16], int fpos)
+{
+	char numbuf[20];
+	if (conv == 'u' || conv == 'd') DropAlternateForm(fmtspec, fpos);
+	numbuf[0] = '\0';
+	fmtspec[fpos++] = conv;
+	fmtspec[fpos] = '\0';
+	if (conv == 'd') // mull-ignore: cxx_eq_to_ne, a variadic call passes the same bits
+		snprintf(numbuf, sizeof(numbuf), fmtspec, static_cast<int32_t>(val));
+	else
+		snprintf(numbuf, sizeof(numbuf), fmtspec, val);
+	return numbuf;
+}
 } // namespace
 
 // Over STYLE.md's function length limit: one scan of the format string, whose
@@ -50,7 +65,6 @@ std::string formatGuestLog(const std::string &fmt, const uint32_t args[7],
 	std::string out;
 	out.reserve(fmt.size() * 2); // mull-ignore: cxx_replace_scalar_call, cxx_mul_to_div, capacity
 	int argIdx = 0;
-	char numbuf[20];
 
 	for (size_t i = 0; i < fmt.size(); i++)
 	{
@@ -90,15 +104,7 @@ std::string formatGuestLog(const std::string &fmt, const uint32_t args[7],
 			case 'X':
 			case 'u':
 			case 'd':
-				if (fmt[i] == 'u' || fmt[i] == 'd') DropAlternateForm(fmtspec, fpos);
-				numbuf[0] = '\0';
-				fmtspec[fpos++] = fmt[i];
-				fmtspec[fpos] = '\0';
-				if (fmt[i] == 'd') // mull-ignore: cxx_eq_to_ne, a variadic call passes the same bits
-					snprintf(numbuf, sizeof(numbuf), fmtspec, static_cast<int32_t>(val));
-				else
-					snprintf(numbuf, sizeof(numbuf), fmtspec, val);
-				out += numbuf;
+				out += FormatNumber(fmt[i], val, fmtspec, fpos);
 				break;
 			case 's':
 				out += rd.cstr(val);

@@ -870,6 +870,25 @@ OSErr HostVolume::readFork(uint32_t handle, uint32_t offset, std::span<uint8_t> 
 	return kNoErr;
 }
 
+namespace
+{
+/* Resource and TEXT forks are built up whole in memory */
+bool TooLargeToBuild(ForkType fork, bool isText, uint64_t end)
+{
+	return (fork == ForkType::Resource || isText) && end > appledouble::kMaxForkBytes;
+}
+
+/* Writes into the Mac Roman view of a text file; returns its size in that view */
+uint32_t WriteTextFork(const std::string &hostPath, uint32_t offset, std::span<const uint8_t> data)
+{
+	auto existing = appledouble::MacRomanFromUTF8File(hostPath);
+	if (offset + data.size() > existing.size()) existing.resize(offset + data.size());
+	std::memcpy(existing.data() + offset, data.data(), data.size());
+	appledouble::UTF8FileFromMacRoman(hostPath, existing);
+	return static_cast<uint32_t>(existing.size());
+}
+} // namespace
+
 OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const uint8_t> data,
 							uint32_t &outWritten)
 {
@@ -892,9 +911,7 @@ OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const ui
 	if (!e && !of.hostPath.empty())
 		CACHE_LOG("writeFork: cnid=%u evicted, using of.hostPath", of.cnid);
 
-	// these two are built up whole in memory
-	if ((of.fork == ForkType::Resource || isText) &&
-		uint64_t{offset} + data.size() > appledouble::kMaxForkBytes)
+	if (TooLargeToBuild(of.fork, isText, uint64_t{offset} + data.size()))
 	{
 		outWritten = 0;
 		return kDskFulErr;
@@ -920,14 +937,11 @@ OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const ui
 
 	if (isText)
 	{
-		auto existing = appledouble::MacRomanFromUTF8File(hostPath);
-		if (offset + data.size() > existing.size()) existing.resize(offset + data.size());
-		std::memcpy(existing.data() + offset, data.data(), data.size());
-		appledouble::UTF8FileFromMacRoman(hostPath, existing);
+		const uint32_t size = WriteTextFork(hostPath, offset, data);
 		outWritten = static_cast<uint32_t>(data.size());
 		if (e)
 		{
-			e->dataForkSize = static_cast<uint32_t>(existing.size());
+			e->dataForkSize = size;
 			e->modDate = currentMacDate();
 		}
 		return kNoErr;
@@ -969,16 +983,14 @@ OSErr HostVolume::setEOF(uint32_t handle, uint32_t newSize)
 	if (!e && !of.hostPath.empty())
 		CACHE_LOG("setEOF: cnid=%u evicted, using of.hostPath", of.cnid);
 
+	if (isVirtual) return kWPrErr;
 	if (of.fork == ForkType::Resource)
 	{
-		if (isVirtual) return kWPrErr;
 		if (newSize > appledouble::kMaxForkBytes) return kDskFulErr;
 
 		appledouble::SetResourceForkSize(hostPath, newSize, typeMap_);
 		if (e) e->rsrcForkSize = newSize;
 	}
-	else if (isVirtual)
-		return kWPrErr;
 	else if (of.fp)
 	{
 		fflush(of.fp);

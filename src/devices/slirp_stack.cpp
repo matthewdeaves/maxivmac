@@ -253,15 +253,16 @@ bool SlirpStack::addHostFwd(bool isUDP, const char *hostAddr, uint16_t hostPort,
 		return false;
 	}
 
+	const char *guestName = guestIP ? guestIP : "";
 	int rc = slirp_add_hostfwd(slirp_, isUDP ? 1 : 0, host_addr, hostPort, guest_addr, guestPort);
 	if (rc < 0)
 	{
 		NET_LOG("hostfwd: failed %s:%u -> %s:%u", isUDP ? "udp" : "tcp", hostPort,
-				guestIP ? guestIP : "", guestPort);
+				guestName, guestPort);
 		return false;
 	}
 
-	NET_LOG("hostfwd: %s:%u -> %s:%u", isUDP ? "udp" : "tcp", hostPort, guestIP ? guestIP : "",
+	NET_LOG("hostfwd: %s:%u -> %s:%u", isUDP ? "udp" : "tcp", hostPort, guestName,
 			guestPort);
 	return true;
 }

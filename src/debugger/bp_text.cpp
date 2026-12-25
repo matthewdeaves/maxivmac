@@ -68,16 +68,7 @@ void ScriptCaptureText(std::string_view utf8Text, std::string_view trapName)
 		dbg->io().write("Breakpoint %u: text match \"%s\" in %.*s\n", bp.id, bp.textPattern.c_str(),
 						static_cast<int>(trapName.size()), trapName.data());
 
-		bool wasTemporary = bp.temporary;
-		bool wasScriptOwned = bp.scriptOwned;
-		uint32_t bpId = bp.id;
-
-		const bool resumed = dbg->runBreakCommands(bp.commands);
-
-		if (wasTemporary) dbg->deleteById(bpId);
-
-		// Try resuming a pending script if scriptOwned
-		if (wasScriptOwned && !resumed) dbg->tryResumeScript(nullptr);
+		dbg->fireBreakpoint(bp);
 
 		return; // only fire one text BP per capture
 	}

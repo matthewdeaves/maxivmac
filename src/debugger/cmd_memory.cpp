@@ -473,6 +473,15 @@ static bool AppendHexBytes(const std::string &word, std::vector<int> &pattern)
 	return true;
 }
 
+/* -1 in the pattern is a wildcard */
+static bool MatchesAt(uint32_t addr, const std::vector<int> &pattern)
+{
+	for (size_t j = 0; j < pattern.size(); ++j)
+		if (pattern[j] != -1 && get_vm_byte(addr + j) != static_cast<uint8_t>(pattern[j]))
+			return false;
+	return true;
+}
+
 void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 {
 
@@ -547,17 +556,7 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 	for (uint64_t at = start; at + patLen <= end && found < maxFound; ++at)
 	{
 		const uint32_t addr = static_cast<uint32_t>(at);
-		bool match = true;
-		for (uint32_t j = 0; j < patLen; ++j)
-		{
-			if (pattern[j] == -1) continue; /* wildcard */
-			if (get_vm_byte(addr + j) != static_cast<uint8_t>(pattern[j]))
-			{
-				match = false;
-				break;
-			}
-		}
-		if (match)
+		if (MatchesAt(addr, pattern))
 		{
 			dbg.io().write("$%08X:", addr);
 			for (uint32_t j = 0; j < patLen && j < 16; ++j)

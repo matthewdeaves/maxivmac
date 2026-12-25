@@ -6,10 +6,9 @@ src/core/config_loader.cpp BuildMachineConfig 15 86 # upstream's code
 src/core/extfs_log.cpp extfsLogTrap 17 63 # upstream's code
 src/core/extfs_log.cpp flatPBType 25 34 # upstream's code
 src/core/extfs_log.cpp flatTrapName 23 56 # upstream's code
-src/core/extn_clip.cpp ExtnClipDispatch 22 129 # upstream's code
+src/core/extn_clip.cpp ExtnClipDispatch 22 119 # upstream's code
 src/core/extn_extfs.cpp ExtnExtFSDispatch 44 158 # upstream's code
 src/core/extn_extfs.cpp PbGetCatInfo 17 68 # upstream's code
-src/core/guest_log_format.cpp formatGuestLog 16 68 # one case per printf conversion the guest may send
 src/core/machine.cpp AddrSpac_Init 16 96 # upstream's code
 src/core/machine.cpp ExtnFind_Access 16 99 # upstream's code
 src/core/machine.cpp MMDV_Access 65 286 # upstream's device switch; the fork added one line
@@ -85,12 +84,12 @@ src/debugger/cmd_info.cpp InfoBreak 27 88 # upstream's listing; the fork added a
 src/debugger/cmd_info.cpp InfoGlobals 18 58 # upstream's listing; the fork added an argument check
 src/debugger/cmd_info.cpp InfoScrap 22 73 # upstream's code
 src/debugger/cmd_memory.cpp CmdExamine 51 185 # upstream's code
-src/debugger/cmd_memory.cpp CmdFind 25 97 # upstream's code
+src/debugger/cmd_memory.cpp CmdFind 22 89 # upstream's code
 src/debugger/cmd_memory.cpp CmdSet 47 178 # upstream's code
 src/debugger/cmd_parser.cpp ParseFmtSpec 17 32 # upstream's code
 src/debugger/cmd_trace.cpp CmdTrace 32 112 # upstream's code
 src/debugger/dbg_client.cpp DebugClientMain 29 121 # upstream's code
-src/debugger/debugger.cpp Debugger::instructionHook 37 191 # upstream's code
+src/debugger/debugger.cpp Debugger::instructionHook 33 175 # upstream's code
 src/debugger/debugger.cpp Debugger::memoryHook 20 57 # upstream's code
 src/debugger/expr.cpp ExprParseValue 50 166 # upstream's code
 src/debugger/expr.cpp ParseCompOp 16 56 # upstream's code

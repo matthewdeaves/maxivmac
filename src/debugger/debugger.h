@@ -153,10 +153,10 @@ public:
 
 	// Breakpoint commands (used by cmd_break.cpp)
 	void executeCommands(const std::vector<std::string> &cmds);
-	// Run the commands of a breakpoint that has fired, the guest stopped and a
-	// waiting script left as it is.  True when they set the guest going again.
-	// By value: the commands may delete the breakpoint.
-	bool runBreakCommands(std::vector<std::string> cmds);
+	// What a breakpoint does once it has fired: run its commands, drop it if it
+	// is temporary, take up the script that waited on it.  True when the guest
+	// was set going again.  It may be gone on return.
+	bool fireBreakpoint(const Breakpoint &bp);
 
 	// Run script lines.  A command that resumes the CPU suspends the rest.
 	void executeScript(std::vector<ScriptLine> lines);

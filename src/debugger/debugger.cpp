@@ -874,16 +874,28 @@ void Debugger::executeCommands(const std::vector<std::string> &cmds)
 	executeScript(std::move(lines));
 }
 
-bool Debugger::runBreakCommands(std::vector<std::string> cmds)
+bool Debugger::fireBreakpoint(const Breakpoint &bp)
 {
+	// taken first: the commands may delete the breakpoint
+	const bool temporary = bp.temporary, scriptOwned = bp.scriptOwned;
+	const uint32_t id = bp.id;
+	const std::vector<std::string> cmds = bp.commands;
+
+	/* its commands run with the guest stopped and a waiting script left as it is */
 	stop("");
-	if (cmds.empty()) return false;
-	PendingScript waiting = std::exchange(impl_->pendingScript, {});
-	const bool stepping = std::exchange(impl_->resumeAfterExec, false);
-	executeCommands(cmds);
-	impl_->pendingScript = std::move(waiting);
-	impl_->resumeAfterExec = stepping;
-	return impl_->state != DbgState::Stopped;
+	bool resumed = false;
+	if (!cmds.empty())
+	{
+		PendingScript waiting = std::exchange(impl_->pendingScript, {});
+		const bool stepping = std::exchange(impl_->resumeAfterExec, false);
+		executeCommands(cmds);
+		impl_->pendingScript = std::move(waiting);
+		impl_->resumeAfterExec = stepping;
+		resumed = impl_->state != DbgState::Stopped;
+	}
+
+	if (temporary) deleteById(id);
+	return resumed || (scriptOwned && tryResumeScript(nullptr));
 }
 
 bool Debugger::spliceScript(std::vector<ScriptLine> &lines)
@@ -1405,18 +1417,7 @@ bool Debugger::instructionHook(uint32_t pc)
 
 		impl_->io->write("Breakpoint %u at $%08X\n", bp->id, pc);
 
-		bool wasTemporary = bp->temporary;
-		bool wasScriptOwned = bp->scriptOwned;
-		uint32_t bpId = bp->id;
-
-		const bool resumed = runBreakCommands(bp->commands);
-
-		/* Temporary breakpoints are one-shot — delete after firing */
-		if (wasTemporary) deleteById(bpId);
-		if (resumed) return true;
-
-		// If a scriptOwned BP fired, try resuming the pending script
-		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
+		if (fireBreakpoint(*bp)) return true;
 
 		commandLoop();
 		return true;
@@ -1492,18 +1493,7 @@ bool Debugger::trapHook(uint16_t trapWord)
 			impl_->io->write("Breakpoint %u on trap %s ($%04X)\n", bp->id,
 							 SymbolsTrapName(trapWord), trapWord);
 
-		bool wasTemporary = bp->temporary;
-		bool wasScriptOwned = bp->scriptOwned;
-		uint32_t bpId = bp->id;
-
-		const bool resumed = runBreakCommands(bp->commands);
-
-		/* Temporary breakpoints are one-shot — delete after firing */
-		if (wasTemporary) deleteById(bpId);
-		if (resumed) return true;
-
-		// If a scriptOwned BP fired, try resuming the pending script
-		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
+		fireBreakpoint(*bp);
 
 		return true; /* instructionHook will enter command loop */
 	}

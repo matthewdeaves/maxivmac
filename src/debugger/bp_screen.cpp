@@ -105,15 +105,7 @@ void CheckScreenBreakpoints()
 		{
 			dbg->io().write("Breakpoint %u: screen match\n", bp.id);
 
-			bool wasTemporary = bp.temporary;
-			bool wasScriptOwned = bp.scriptOwned;
-			uint32_t bpId = bp.id;
-
-			const bool resumed = dbg->runBreakCommands(bp.commands);
-
-			if (wasTemporary) dbg->deleteById(bpId);
-
-			if (wasScriptOwned && !resumed) dbg->tryResumeScript(nullptr);
+			dbg->fireBreakpoint(bp);
 
 			return; // only fire one per tick
 		}
