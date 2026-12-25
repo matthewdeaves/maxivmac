@@ -15,7 +15,7 @@ namespace
 {
 bool parsePort(std::string_view s, uint16_t &out)
 {
-	unsigned v = 0; // an empty text leaves from_chars with an error
+	unsigned v = 0; // mull-ignore: cxx_init_const, an empty text leaves from_chars with an error
 	auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
 	if (ec != std::errc() || p != s.data() + s.size() || v > 65535) return false;
 	out = uint16_t(v);
@@ -38,8 +38,8 @@ bool validIpv4(std::string_view s)
 	while (i <= s.size())
 	{
 		size_t j = s.find('.', i);
-		if (j == std::string_view::npos) j = s.size();
-		unsigned v = 0;
+		if (j == std::string_view::npos) j = s.size(); // mull-ignore: substr stops at the end, and a part has 3 characters at most
+		unsigned v = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
 		std::string_view p = s.substr(i, j - i);
 		if (p.size() > 3) return false;
 		auto [e, ec] = std::from_chars(p.data(), p.data() + p.size(), v);

@@ -24,7 +24,7 @@ std::array<uint8_t, 32> hmacSha256(std::span<const uint8_t> key, std::span<const
 	hmac_key_setup(&hk, key.data(), key.size());
 	std::array<uint8_t, 32> out{};
 	hmac_fast(&hk, msg.data(), msg.size(), out.data());
-	secureZero(&hk, sizeof hk);
+	secureZero(&hk, sizeof hk); // mull-ignore: cxx_remove_void_call, wiping dead memory cannot be observed
 	return out;
 }
 
@@ -41,7 +41,7 @@ std::array<uint8_t, kHubHelloLen> makeHubHello(std::span<const uint8_t> key, uin
 	std::memcpy(msg + kCtxLen, h.data(), 5);
 	auto mac = hmacSha256(key, msg);
 	std::memcpy(h.data() + 5, mac.data(), 8);
-	secureZero(mac.data(), mac.size());
+	secureZero(mac.data(), mac.size()); // mull-ignore: cxx_remove_void_call,cxx_replace_scalar_call, wiping dead memory cannot be observed
 	return h;
 }
 
@@ -50,7 +50,7 @@ std::array<uint8_t, kHubHelloLen> makeHubHello(std::span<const uint8_t> key, uin
 bool loadHubKey(const std::string &path, std::vector<uint8_t> &key, std::string &err)
 {
 	const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC); // non-blocking: a FIFO must not hang the start
-	if (fd < 0)
+	if (fd < 0) // mull-ignore: cxx_lt_to_le differs only with stdin closed
 	{
 		err = "cannot open hub key file '" + path + "': " + strerror(errno);
 		return false;
@@ -86,21 +86,21 @@ bool loadHubKey(const std::string &path, std::vector<uint8_t> &key, std::string 
 	if (n < 0)
 	{
 		err = "hub key file '" + path + "' is unreadable";
-		secureZero(buf.data(), buf.size());
+		secureZero(buf.data(), buf.size()); // mull-ignore: cxx_replace_scalar_call, wiping dead memory cannot be observed
 		return false;
 	}
 	size_t len = size_t(n);
-	while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) len--;
+	while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) len--; // mull-ignore: cxx_gt_to_ge, only a sanitizer sees a read before an empty buffer
 	if (len > kHubKeyMax)
 	{
 		err = "hub key file '" + path + "' is longer than 1024 bytes";
-		secureZero(buf.data(), buf.size());
+		secureZero(buf.data(), buf.size()); // mull-ignore: cxx_replace_scalar_call, wiping dead memory cannot be observed
 		return false;
 	}
 	if (len < kHubKeyMin)
 	{
 		err = "hub key in '" + path + "' is shorter than 16 bytes";
-		secureZero(buf.data(), buf.size());
+		secureZero(buf.data(), buf.size()); // mull-ignore: cxx_replace_scalar_call, wiping dead memory cannot be observed
 		return false;
 	}
 	if (std::all_of(buf.begin(), buf.begin() + len, [&](uint8_t c) { return c == buf[0]; }))

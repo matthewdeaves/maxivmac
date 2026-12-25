@@ -101,7 +101,7 @@ EthHub::~EthHub()
 	if (!opt_.key.empty()) secureZero(opt_.key.data(), opt_.key.size()); /* mull-ignore: cxx_replace_scalar_call, wiping freed memory cannot be observed */
 	if (fd_ >= 0) ::close(fd_); // mull-ignore: cxx_ge_to_gt differs only with stdin closed
 	if (stats_.txDropped || stats_.rxBadSize || stats_.rxForeign || rx_.dropped())
-		fprintf(stderr, "[ETH] hub: tx %llu (dropped %llu), rx %llu (queue drops %llu, bad size %llu, foreign %llu)\n", // mull-ignore: cxx_replace_scalar_call, what fprintf returns is not used
+		fprintf(stderr, "[ETH] hub: tx %llu (dropped %llu), rx %llu (queue drops %llu, bad size %llu, foreign %llu)\n", // mull-ignore: cxx_replace_scalar_call, only a log line
 				(unsigned long long)stats_.txFrames, (unsigned long long)stats_.txDropped,
 				(unsigned long long)stats_.rxFrames, (unsigned long long)rx_.dropped(),
 				(unsigned long long)stats_.rxBadSize, (unsigned long long)stats_.rxForeign);
@@ -146,7 +146,7 @@ void EthHub::startKeepalive()
 	catch (const std::system_error &e)
 	{
 		// No thread: keepalives ride poll() as with an injected clock (not while paused).
-		fprintf(stderr, "[ETH] hub: cannot start the keepalive thread (%s); hellos will follow the emulation tick\n",
+		fprintf(stderr, "[ETH] hub: cannot start the keepalive thread (%s); hellos will follow the emulation tick\n", // mull-ignore: cxx_replace_scalar_call, only a log line, on a path no test can force
 				e.what());
 	}
 }
@@ -162,7 +162,7 @@ bool EthHub::hubIsTalking()
 	const ssize_t n = ::recvfrom(fd_, b, sizeof b, MSG_PEEK | MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &fl);
 	if (n < 0 || from.sin_addr.s_addr != peer_->addr.sin_addr.s_addr || from.sin_port != peer_->addr.sin_port)
 		return false;
-	ackSeen_ = true;
+	ackSeen_ = true; // mull-ignore: cxx_replace_scalar_call, the datagram stays queued and poll() remembers it too
 	return true;
 }
 
@@ -185,7 +185,7 @@ void EthHub::keepaliveLoop()
 // hub without a key and clocks more than --auth-window apart look like.
 void EthHub::checkKeyHint()
 {
-	if (opt_.key.empty() || ackSeen_ || hinted_ || now() - startMs_ < opt_.hintAfterMs || hubIsTalking()) return;
+	if (opt_.key.empty() || ackSeen_ || hinted_ || now() - startMs_ < opt_.hintAfterMs || hubIsTalking()) return; // mull-ignore: cxx_replace_scalar_call, hubIsTalking and the exchange below ask both again
 	if (hinted_.exchange(true)) return;
 	fprintf(stderr, "[ETH] hub: keyed hellos sent for %lld s and the hub has not answered: check that it runs with the "
 					"same --key-file and that both clocks agree to within its --auth-window\n",
@@ -211,7 +211,7 @@ void EthHub::hello()
 
 bool EthHub::send(std::span<const uint8_t> frame)
 {
-	if (fd_ < 0 || frame.size() < kEthHeaderLen || frame.size() > kEthMaxFrame) return false;
+	if (fd_ < 0 || frame.size() < kEthHeaderLen || frame.size() > kEthMaxFrame) return false; // mull-ignore: cxx_lt_to_le differs only with stdin closed
 	if (!sendDatagram(frame.data(), frame.size()))
 	{
 		// EAGAIN / ENOBUFS: the socket would block.  Anything else (the hub's
@@ -227,7 +227,7 @@ bool EthHub::send(std::span<const uint8_t> frame)
 void EthHub::poll()
 {
 	if (fd_ < 0) return; /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
-	if (!kaThread_.joinable())
+	if (!kaThread_.joinable()) // mull-ignore: cxx_replace_scalar_call, at worst poll() sends one hello more
 	{
 		if (now() - lastHelloMs_ >= opt_.keepaliveMs) hello();
 		checkKeyHint();

@@ -355,8 +355,13 @@ TEST_CASE("eth hub auth: key files must be private, long enough, newline-trimmed
 	std::vector<uint8_t> key;
 	std::string err;
 	const std::string good = writeKey("0123456789abcdef-secret\n", 0600, "good");
+	const int before = ::dup(0); // the lowest free descriptor, before and after
+	::close(before);
 	CHECK(loadHubKey(good, key, err));
 	CHECK(std::string(key.begin(), key.end()) == "0123456789abcdef-secret");
+	const int after = ::dup(0);
+	::close(after);
+	CHECK(after == before); // the key file is closed again
 	const std::string open = writeKey("0123456789abcdef-secret", 0644, "open");
 	CHECK_FALSE(loadHubKey(open, key, err));
 	CHECK(err.find("chmod 600") != std::string::npos);
