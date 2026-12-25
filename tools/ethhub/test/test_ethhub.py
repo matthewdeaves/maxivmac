@@ -87,7 +87,7 @@ class Hub:
         def lines():
             self.err.flush()
             with open(self.errpath) as f:
-                return [l for l in f if l.startswith("ethhub stats")]
+                return [l for l in f if l.startswith("ethhub stats") and l.endswith("\n")]  # not half written
         n = len(lines())
         self.p.send_signal(signal.SIGUSR1)
         for _ in range(100):
@@ -540,8 +540,9 @@ class HardeningTest(HubBase):
         h.send(b, frame(BCAST, b"\x02\x01\x00\x00\x00\x01"))  # b's entry: live, so it is never evicted for a's
         for i in range(5000):
             h.send(a, frame(BCAST, b"\x02\x00\x00\x00" + struct.pack(">H", i)))
-            if i % 100 == 0:
-                drain(b)
+            if i % 50 == 49:  # wait for the hub: a loaded host would drop an unpaced burst
+                for _ in range(50):
+                    self.assertIsNotNone(recv(b, 10))
         settle()
         drain(a, b)
         st = h.stats()
