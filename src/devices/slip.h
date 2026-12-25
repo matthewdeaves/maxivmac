@@ -62,6 +62,7 @@ public:
 	{
 		if (byte == END)
 		{
+			escaped_ = false; /* a cut-off escape ends with its frame */
 			if (overflow_) /* oversized frame: drop it, resynchronise on this END */
 			{
 				SLP_LOG("decode: dropped oversized frame");

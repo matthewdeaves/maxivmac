@@ -119,3 +119,15 @@ TEST_CASE("SLIP decoder caps an unterminated frame and resynchronises")
 	CHECK(pkt[0] == 0x01);
 	CHECK(pkt[1] == 0x02);
 }
+
+TEST_CASE("SLIP a cut-off escape does not touch the next frame")
+{
+	slip::Decoder dec;
+	for (uint8_t b : {uint8_t(0x45), slip::ESC})
+		CHECK_FALSE(dec.feed(b));
+	REQUIRE(dec.feed(slip::END));
+	dec.packet();
+	CHECK_FALSE(dec.feed(slip::ESC_END));
+	REQUIRE(dec.feed(slip::END));
+	CHECK(dec.packet() == std::vector<uint8_t>{slip::ESC_END});
+}
