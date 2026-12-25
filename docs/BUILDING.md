@@ -95,7 +95,7 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 | `--serial-b=MODE` | Printer port backend (same modes as `--serial-a`) |
 | `--net-redir=SPEC` | Port forward for slirp: `tcp\|udp:[hostip:]hostport:guestip:guestport`; listens on 127.0.0.1 unless `hostip` is given (`0.0.0.0` = every interface). `--slip-redir` is an alias that, as in upstream, listens on all interfaces |
 | `--scsiN=TYPE` | SCSI target at ID N (0-6): `daynaport[,multiframe]`, `none` (not on the Mac II family) |
-| `--eth=SPEC` | DaynaPORT Ethernet backend: `none`, `slirp[,hostfwd=FWD]` or `hub[:HOST:PORT][,key=FILE]` (ethhub LAN; bare `hub` is `127.0.0.1:5555`; FILE = the hub's shared secret). `FWD` is QEMU's spelling of `--net-redir`, `tcp\|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT`, e.g. `tcp::2323-:23`. Default `slirp`; `none` with `--headless`/`--dbg-script` (give `--eth=slirp` for a live link there). Forwards listen on 127.0.0.1 unless HOSTIP is given |
+| `--eth=SPEC` | DaynaPORT Ethernet backend: `none`, `slirp[,hostfwd=FWD]` or `hub[:HOST[:PORT]][,key=FILE]` (ethhub LAN; default `127.0.0.1:5555`; FILE = the hub's shared secret). `FWD` is QEMU's spelling of `--net-redir`, `tcp\|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT`, e.g. `tcp::2323-:23`. Default `slirp`; `none` with `--headless`/`--dbg-script` (give `--eth=slirp` for a live link there). Forwards listen on 127.0.0.1 unless HOSTIP is given |
 | `--eth-mac=MAC` | DaynaPORT MAC address (random on a hub unless given) |
 | `--eth-latency=D` | Minimum delay of received frames on the emulated clock (default `10ms`, `0` = off) |
 | `--debugger` | Start with debugger prompt (paused at first instruction) |

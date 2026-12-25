@@ -12,6 +12,8 @@
 
 #include <bitset>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 #ifndef MAXIVMAC_PRINTF_FORMAT_STYLE
 #if defined(__MINGW32__) && defined(__GNUC__) && !defined(__clang__)
@@ -51,6 +53,12 @@ public:
 private:
 	std::bitset<static_cast<size_t>(DiagSubsystem::kCount)> enabled_;
 };
+
+/* "scsi,extfs" from the tags, for --help and errors. */
+std::string DiagNames();
+/* Switches on what a --diag list names ("all", or names with commas between).
+   False, with `err`, at the first name that is none of them. */
+bool ApplyDiagList(DiagConfig &diag, std::string_view list, std::string &err);
 
 /* Global accessor — single instance, no allocation. */
 DiagConfig &Diag();

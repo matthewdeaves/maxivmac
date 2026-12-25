@@ -223,21 +223,30 @@ TEST_CASE("values: --eth specs say what is wrong")
 	CHECK(why("hub:h:1,key=f").empty());
 }
 
-#if HAVE_ETH_HUB // the hub is POSIX only
-TEST_CASE("values: a hub address is HOST:PORT")
+TEST_CASE("values: a hub address is HOST[:PORT], the hub tool's own by default")
 {
-	std::string err;
-	for (const char *bad : {"host:", ":1", "host"})
+	std::string err, host;
+	uint16_t port = 0;
+	REQUIRE(parseHubAddress("", host, port, err));
+	CHECK(host == "127.0.0.1");
+	CHECK(port == 5555);
+	REQUIRE(parseHubAddress("example.org", host, port, err));
+	CHECK(host == "example.org");
+	CHECK(port == 5555);
+	REQUIRE(parseHubAddress("h:65535", host, port, err));
+	CHECK(host == "h");
+	CHECK(port == 65535);
+	for (const char *bad : {"host:", ":1", "h:0", "h:65536", "h:9x", "a:b:1"})
 	{
 		CAPTURE(bad);
-		CHECK(EthHub::create(bad, err) == nullptr);
-		CHECK(err.find("needs HOST:PORT") != std::string::npos);
+		err.clear();
+		CHECK_FALSE(parseHubAddress(bad, host, port, err));
+		CHECK(err.find(bad) != std::string::npos);
+		EthSpec spec; // and it is refused with the command line, not at start-up
+		REQUIRE(parseEthSpec(std::string("hub:") + bad, spec, err));
+		CHECK_FALSE(checkEthSpec(spec, err));
 	}
-	CHECK(EthHub::create("127.0.0.1:65536", err) == nullptr);
-	CHECK(err.find("bad hub port") != std::string::npos);
-	CHECK(EthHub::create("127.0.0.1:65535", err) != nullptr);
 }
-#endif
 
 TEST_CASE("values: the shared SHA-256 takes its input in any pieces")
 {

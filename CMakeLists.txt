@@ -425,7 +425,8 @@ if(MAXIVMAC_ETHHUB AND UNIX)
     endif()
     # EthHub backend against the real hub: three backends, unicast + broadcast.
     if(Python3_Interpreter_FOUND)
-        add_executable(eth-hub-it test/eth_hub_it.cpp src/devices/eth_hub.cpp src/devices/eth_hub_auth.cpp)
+        add_executable(eth-hub-it test/eth_hub_it.cpp src/devices/eth_hub.cpp src/devices/eth_hub_auth.cpp
+            src/devices/eth_spec.cpp src/debugger/duration.cpp)
         target_include_directories(eth-hub-it PRIVATE "${CMAKE_SOURCE_DIR}/src")
         target_compile_options(eth-hub-it PRIVATE -Wall -Wextra -Werror)
         add_test(NAME eth_hub_ethhub

@@ -14,6 +14,55 @@
 #include <string>
 #include <string_view>
 
+// The --serial-a/-b modes: --help, the check, the message and the factory.
+enum class SerialKind
+{
+	Loopback,
+	File,
+	Pty,
+	Slip
+};
+struct SerialMode
+{
+	SerialKind kind;
+	std::string_view name; // the whole value; "file:" is followed by its paths
+	std::string_view form; // as --help and errors show it
+};
+inline constexpr SerialMode kSerialModes[] = {
+	{SerialKind::Loopback, "loopback", "loopback"},
+	{SerialKind::File, "file:", "file:tx=PATH[,rx=PATH]"},
+	{SerialKind::Pty, "pty", "pty"},
+	{SerialKind::Slip, "slip", "slip"},
+};
+
+inline const SerialMode *FindSerialMode(std::string_view mode)
+{
+	for (const auto &m : kSerialModes)
+		if (m.kind == SerialKind::File ? mode.starts_with(m.name) : mode == m.name) return &m;
+	return nullptr;
+}
+
+inline std::string SerialModeForms()
+{
+	std::string forms;
+	for (const auto &m : kSerialModes)
+		forms += (forms.empty() ? "" : ", ") + std::string(m.form);
+	return forms;
+}
+
+// Why this build cannot serve a mode; empty if it can.
+inline const char *SerialModeMissing(SerialKind kind)
+{
+#ifdef _WIN32
+	if (kind == SerialKind::Pty) return "Windows has no pty";
+#endif
+#if !HAVE_SLIRP
+	if (kind == SerialKind::Slip) return "this build has no libslirp >= 4.9, so no SLIP";
+#endif
+	(void)kind;
+	return "";
+}
+
 // A whole decimal number in [lo, hi].
 inline bool ParseWholeNumber(std::string_view s, uint64_t lo, uint64_t hi, uint64_t &out)
 {

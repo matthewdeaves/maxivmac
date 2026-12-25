@@ -238,7 +238,7 @@ TEST_CASE("eth hub: a hub that is not there is not an error; the link stays up")
 TEST_CASE("eth hub: malformed specs and unresolvable hosts are refused with a message")
 {
 	std::string err;
-	for (const char *bad : {"", "localhost", ":5555", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:55x"})
+	for (const char *bad : {"::1", "a:b:1", ":5555", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:55x"})
 	{
 		err.clear();
 		CHECK_MESSAGE(EthHub::create(bad, err) == nullptr, bad);
@@ -260,7 +260,7 @@ TEST_CASE("eth hub: the factory builds hub:HOST:PORT, falls back to no network o
 	auto bare = CreateEthBackend("hub", {}); // ethhub's own default, 127.0.0.1:5555
 	REQUIRE(bare);
 	CHECK(std::string(bare->name()) == "hub");
-	auto bad = CreateEthBackend("hub:nonsense", {});
+	auto bad = CreateEthBackend("hub::1", {}); // no host
 	REQUIRE(bad);
 	CHECK(std::string(bad->name()) == "none");
 	CHECK_FALSE(bad->sharesLan());

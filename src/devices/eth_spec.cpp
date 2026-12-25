@@ -166,32 +166,81 @@ bool parseEthLatency(std::string_view s, uint64_t unitsPerSecond, uint64_t &out,
 	return true;
 }
 
-bool checkEthSpec(const EthSpec &spec, std::string &err)
+/* "slirp, hub, none" */
+static std::string ethKindNames()
 {
-	if (spec.kind != "slirp" && spec.kind != "hub" && spec.kind != "none")
+	std::string names;
+	for (const auto &k : kEthKinds)
+		names += (names.empty() ? "" : ", ") + std::string(k.name);
+	return names;
+}
+
+const EthKindDef *findEthKind(std::string_view name)
+{
+	for (const auto &k : kEthKinds)
+		if (k.name == name) return &k;
+	return nullptr;
+}
+
+const char *ethKindMissing(EthKind kind)
+{
+#if !HAVE_SLIRP
+	if (kind == EthKind::Slirp) return "--eth=slirp is not in this build (it needs libslirp >= 4.9 when built)";
+#endif
+#if !HAVE_ETH_HUB
+	if (kind == EthKind::Hub) return "--eth=hub is not in this build (it needs POSIX sockets)";
+#endif
+	(void)kind;
+	return "";
+}
+
+bool parseHubAddress(std::string_view arg, std::string &host, uint16_t &port, std::string &err)
+{
+	const size_t colon = arg.rfind(':');
+	host = std::string(arg.substr(0, colon));
+	port = kHubDefaultPort;
+	if (arg.empty())
+		host = kHubDefaultHost;
+	else if (host.empty() || host.find(':') != std::string::npos)
 	{
-		err = "unknown --eth kind '" + spec.kind + "' (slirp, hub, none)";
+		err = "--eth=hub needs HOST[:PORT] (e.g. hub:127.0.0.1:5555), got '" + std::string(arg) + "'";
 		return false;
 	}
-	if (spec.kind != "hub" && !spec.arg.empty())
+	if (colon != std::string_view::npos && (!parsePort(arg.substr(colon + 1), port) || port == 0))
+	{
+		err = "bad hub port in '" + std::string(arg) + "' (1..65535)";
+		return false;
+	}
+	return true;
+}
+
+bool checkEthSpec(const EthSpec &spec, std::string &err)
+{
+	const EthKindDef *def = findEthKind(spec.kind);
+	if (!def)
+	{
+		err = "unknown --eth kind '" + spec.kind + "' (" + ethKindNames() + ")";
+		return false;
+	}
+	if (!def->takesAddress && !spec.arg.empty())
 	{
 		err = "--eth=" + spec.kind + " takes no address ('" + spec.arg + "')";
 		return false;
 	}
 	for (const auto &[key, value] : spec.options)
 	{
-		if ((spec.kind == "slirp" && key == "hostfwd") || (spec.kind == "hub" && key == "key"))
-			continue;
-		if (spec.kind == "hub" && key == "hostfwd")
-		{
+		if (key == def->option) continue;
+		if (def->kind == EthKind::Hub && key == "hostfwd")
 			err = "--eth=hub takes no hostfwd: host forwards need slirp";
-			return false;
-		}
-		err = "unknown --eth=" + spec.kind + " option '" + key + "'" +
-			  (spec.kind == "hub" ? " (known: key)" : spec.kind == "slirp" ? " (known: hostfwd)" : " (none takes none)");
+		else
+			err = "unknown --eth=" + spec.kind + " option '" + key + "'" +
+				  (def->option.empty() ? " (" + spec.kind + " takes none)"
+									   : " (known: " + std::string(def->option) + ")");
 		return false;
 	}
-	return true;
+	std::string host;
+	uint16_t port = 0; // mull-ignore: cxx_init_const, only there to be written to
+	return def->kind != EthKind::Hub || parseHubAddress(spec.arg, host, port, err);
 }
 
 bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
@@ -209,7 +258,7 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 	if (colon != std::string_view::npos) r.arg = std::string(head.substr(colon + 1));
 	if (r.kind.empty())
 	{
-		err = "--eth needs a kind (slirp, hub, none)";
+		err = "--eth needs a kind (" + ethKindNames() + ")";
 		return false;
 	}
 	while (comma != std::string_view::npos)

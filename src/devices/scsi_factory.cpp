@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <random>
 
+#include "core/exit_status.h"
 #include "core/option_parse.h"
 #include "devices/eth_factory.h"
 #include "devices/eth_latency.h"
@@ -32,9 +33,10 @@ std::unique_ptr<scsi::ScsiTarget> CreateScsiTarget(const std::string &typeSpec, 
 		DaynaPortTarget::Mac mac = DaynaPortTarget::kDefaultMac;
 		if (!opt.ethMac.empty() && !parseMac(opt.ethMac, mac))
 		{
-			fprintf(stderr, "[SCSI] bad --eth-mac '%s' (need a unicast xx:xx:xx:xx:xx:xx); using default\n",
+			fprintf(stderr, "[SCSI] bad --eth-mac '%s' (need a unicast xx:xx:xx:xx:xx:xx)\n",
 					opt.ethMac.c_str());
-			mac = DaynaPortTarget::kDefaultMac;
+			g_startupFailed = true;
+			return nullptr;
 		}
 		std::string ethSpec = opt.eth;
 		if (ethSpec.empty() && opt.unattended)
@@ -62,8 +64,9 @@ std::unique_ptr<scsi::ScsiTarget> CreateScsiTarget(const std::string &typeSpec, 
 			if (!parseEthLatency(opt.ethLatency.empty() ? kDefaultEthLatency : opt.ethLatency,
 								 opt.clockUnitsPerSecond, lat, err))
 			{
-				fprintf(stderr, "[SCSI] ID %d: %s; using %s\n", id, err.c_str(), kDefaultEthLatency);
-				parseEthLatency(kDefaultEthLatency, opt.clockUnitsPerSecond, lat, err);
+				fprintf(stderr, "[SCSI] ID %d: %s\n", id, err.c_str());
+				g_startupFailed = true;
+				return nullptr;
 			}
 			if (lat)
 			{

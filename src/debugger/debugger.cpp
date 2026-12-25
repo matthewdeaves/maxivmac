@@ -33,6 +33,7 @@
 
 /* ── Forward declarations for command handlers ──────── */
 
+const char *InfoHelp(); // cmd_info.cpp
 void CmdRun(Debugger &dbg, const std::vector<Token> &args);
 void CmdContinue(Debugger &dbg, const std::vector<Token> &args);
 void CmdStep(Debugger &dbg, const std::vector<Token> &args);
@@ -181,8 +182,7 @@ static CmdEntry s_commands[] = {
 	 "  diag all on/off — toggle everything.\n",
 	 "Tracing"},
 	{"info", "i", CmdInfo, "Show info about debugger state",
-	 "info <break|reg|traps|globals|symbol|insn|via|scrap|console|script|keys>\n  Show various debugger "
-	 "information.\n",
+	 InfoHelp(),
 	 "Information"},
 	{"log", "", CmdLog, "Show guest log / log to file / print a message",
 	 "log \"message\"\n  Print the message with the emulated time, e.g. '[   23.456s] message'.\n"

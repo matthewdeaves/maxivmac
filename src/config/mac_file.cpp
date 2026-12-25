@@ -67,15 +67,6 @@ static const LaunchOption *FindMacOption(std::string_view key)
 	return nullptr;
 }
 
-static bool ApplyMacOption(const LaunchOption &opt, std::string_view val, LaunchConfig &launch,
-						   std::string &errorOut)
-{
-	if (!opt.set(launch, std::string(val), errorOut)) return false;
-	if (launch.unknownModel.empty()) return true;
-	errorOut = "unknown model '" + launch.unknownModel + "'";
-	return false;
-}
-
 bool ParseMacFileFromString(std::string_view content, std::string_view path, MacFileEntry &out,
 							std::string &errorOut)
 {
@@ -129,7 +120,7 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 		   code; the rest describe the entry itself. */
 		if (opt)
 		{
-			if (!ApplyMacOption(*opt, val, launch, errorOut))
+			if (!opt->set(launch, std::string(val), errorOut))
 			{
 				errorOut = at + errorOut;
 				return false;

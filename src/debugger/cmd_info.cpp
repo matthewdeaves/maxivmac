@@ -538,79 +538,94 @@ static void InfoText(Debugger &dbg, const std::vector<Token> &args)
 	dbg.io().write("%s", s.c_str());
 }
 
-/* Whether the word is of the kind the sub-command takes */
-static bool InfoWordSuits(const std::string &sub, const Token &word)
+namespace
 {
-	if (sub == "console") return word.isWord("clear");
-	if (sub == "text") return word.isNumber();
-	if (sub == "traps" || sub == "types") return word.isWord();
-	return true; /* symbol takes an address in any form */
+enum class InfoArg
+{
+	None,	// takes no word
+	Word,	// a name
+	Number, // a count
+	Clear,	// "clear"
+	Any,	// an address in any form
+	Own		// checks its own words
+};
+struct InfoTopic
+{
+	std::string_view name, alias;
+	InfoArg arg;
+	void (*run)(Debugger &, const std::vector<Token> &);
+};
+template <void (*Run)(Debugger &)> void NoWords(Debugger &dbg, const std::vector<Token> &)
+{
+	Run(dbg);
+}
+using enum InfoArg;
+constexpr InfoTopic kInfoTopics[] = {
+	{"break", "b", None, NoWords<InfoBreak>},
+	{"reg", "r", None, NoWords<InfoReg>},
+	{"trace", "", None, NoWords<InfoTrace>},
+	{"traps", "", Word, InfoTraps},
+	{"globals", "", Own, InfoGlobals},
+	{"types", "", Word, InfoTypes},
+	{"symbol", "", Any, InfoSymbol},
+	{"insn", "", None, NoWords<InfoInsn>},
+	{"via", "", None, NoWords<InfoVIA>},
+	{"scrap", "", None, NoWords<InfoScrap>},
+	{"console", "", Clear, InfoConsole},
+	{"script", "", None, NoWords<InfoScript>},
+	{"keys", "", None, NoWords<InfoKeys>},
+	{"text", "", Number, InfoText},
+};
+
+std::string InfoNames(std::string_view between)
+{
+	std::string names;
+	for (const auto &t : kInfoTopics)
+		names += (names.empty() ? std::string() : std::string(between)) + std::string(t.name);
+	return names;
 }
 
-/* A sub-command is needed; refuses, and says why, words it has no use for */
-static bool InfoWordsFit(Debugger &dbg, const std::vector<Token> &args)
+const InfoTopic *FindInfoTopic(std::string_view name)
 {
-	if (args.empty() || args[0].isEnd())
-	{
-		ScriptError(dbg, "Usage: info <break|reg|trace|traps|globals|types|symbol|insn|script|keys|text>");
-		return false;
-	}
-	const std::string &sub = args[0].text;
-	if (sub == "globals") return true; /* checks its own */
-	const bool takesOne = sub == "traps" || sub == "symbol" || sub == "types" ||
-						  sub == "console" || sub == "text";
-	if (!NoMoreArgs(dbg, args, takesOne ? 2 : 1)) return false;
-	if (args.size() < 2 || args[1].isEnd() || InfoWordSuits(sub, args[1])) return true;
-	return NoMoreArgs(dbg, args, 1);
+	for (const auto &t : kInfoTopics)
+		if (name == t.name || (!t.alias.empty() && name == t.alias)) return &t;
+	return nullptr;
 }
 
-/* The sub-commands about what a script has sent and seen; false if `sub` is none */
-static bool InfoScriptInput(Debugger &dbg, const std::vector<Token> &args)
+/* Refuses, and says why, words the sub-command has no use for */
+bool InfoWordsFit(Debugger &dbg, InfoArg arg, const std::vector<Token> &args)
 {
-	if (args[0].text == "keys")
-		InfoKeys(dbg);
-	else if (args[0].text == "text")
-		InfoText(dbg, args);
-	else
-		return false;
-	return true;
+	if (arg == InfoArg::Own) return true;
+	if (!NoMoreArgs(dbg, args, arg == InfoArg::None ? 1 : 2)) return false;
+	if (args.size() < 2 || args[1].isEnd()) return true;
+	const bool suits = arg == InfoArg::Clear	 ? args[1].isWord("clear")
+					   : arg == InfoArg::Number ? args[1].isNumber()
+					   : arg == InfoArg::Word	 ? args[1].isWord()
+												 : true;
+	return suits || NoMoreArgs(dbg, args, 1);
+}
+} // namespace
+
+const char *InfoHelp()
+{
+	static const std::string help =
+		"info <" + InfoNames("|") + ">\n  Show various debugger information.\n";
+	return help.c_str();
 }
 
 void CmdInfo(Debugger &dbg, const std::vector<Token> &args)
 {
-	if (!InfoWordsFit(dbg, args) || InfoScriptInput(dbg, args)) return;
-
-	auto &sub = args[0].text;
-	if (sub == "break" || sub == "b")
-		InfoBreak(dbg);
-	else if (sub == "reg" || sub == "r")
-		InfoReg(dbg);
-	else if (sub == "traps")
-		InfoTraps(dbg, args);
-	else if (sub == "globals")
-		InfoGlobals(dbg, args);
-	else if (sub == "symbol")
-		InfoSymbol(dbg, args);
-	else if (sub == "insn")
-		InfoInsn(dbg);
-	else if (sub == "trace")
-		InfoTrace(dbg);
-	else if (sub == "types")
-		InfoTypes(dbg, args);
-	else if (sub == "via")
-		InfoVIA(dbg);
-	else if (sub == "scrap")
-		InfoScrap(dbg);
-	else if (sub == "console")
-		InfoConsole(dbg, args);
-	else if (sub == "script")
-		InfoScript(dbg);
-	else
-		ScriptError(dbg,
-					"Unknown info sub-command '%s'.\n"
-					"  Available: break, reg, trace, traps, globals, types, symbol, insn, via, "
-					"scrap, console, script, keys, text",
-					sub.c_str());
+	if (args.empty() || args[0].isEnd())
+	{
+		ScriptError(dbg, "Usage: info <%s>", InfoNames("|").c_str());
+		return;
+	}
+	const InfoTopic *topic = FindInfoTopic(args[0].text);
+	if (!topic)
+		ScriptError(dbg, "Unknown info sub-command '%s'.\n  Available: %s", args[0].text.c_str(),
+					InfoNames(", ").c_str());
+	else if (InfoWordsFit(dbg, topic->arg, args))
+		topic->run(dbg, args);
 }
 
 void CmdBacktrace(Debugger &dbg, const std::vector<Token> &args)

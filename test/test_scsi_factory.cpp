@@ -54,3 +54,18 @@ TEST_CASE("scsi factory: an unattended run without --eth gets no network, an exp
 	CHECK(std::string(asDayna(d)->backend().name()) == "slirp");
 #endif
 }
+
+TEST_CASE("scsi factory: a bad MAC or latency gives no adapter, not a default one")
+{
+	ScsiTargetOptions o;
+	o.unattended = true;
+	o.ethMac = "nonsense";
+	CHECK(CreateScsiTarget("daynaport", 4, o) == nullptr);
+	o.ethMac.clear();
+	o.clock = [] { return uint64_t{0}; };
+	o.clockUnitsPerSecond = 1'000'000;
+	o.ethLatency = "soon";
+	CHECK(CreateScsiTarget("daynaport", 4, o) == nullptr);
+	o.ethLatency = "1ms";
+	CHECK(CreateScsiTarget("daynaport", 4, o) != nullptr);
+}

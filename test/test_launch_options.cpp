@@ -140,6 +140,8 @@ TEST_CASE("options: a refused command line says why and exits 2")
 		{{"--model=bogus", "--headless"}, "unknown model 'bogus'"},
 		{{"x.mac", "--romdir=d"}, "--romdir cannot be used with a .mac file"},
 		{{"--eth=carrier-pigeon"}, "--eth=carrier-pigeon"},
+		{{"--eth=hub:h:0"}, "bad hub port"},
+		{{"--diag=scsi,bogus"}, "unknown diag subsystem 'bogus' (all, or extfs,clip,"},
 		{{"--eth-mac=zz"}, "bad --eth-mac 'zz'"},
 		{{"--eth-latency=soon"}, "soon"},
 		{{"--net-redir=nonsense"}, "bad --net-redir 'nonsense'"},
@@ -192,9 +194,9 @@ TEST_CASE("options: combinations that are not refused")
 		CHECK(o.status == 0);
 		CHECK(o.err.empty());
 	}
-	const Outcome o = inChild([] { parse({"--model=bogus"}); }); // someone is there to see it
-	CHECK(o.status == 0);
-	CHECK(has(o.err, "Warning: unknown model 'bogus'"));
+	const Outcome o = inChild([] { parse({"--model=bogus"}); }); // at the keyboard too
+	CHECK(o.status == 2);
+	CHECK(has(o.err, "unknown model 'bogus' (Twig43, Twiggy, Mac128K,"));
 }
 
 TEST_CASE("options: network options need what they act through")

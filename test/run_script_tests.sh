@@ -150,6 +150,7 @@ refused 2 'source' 'Usage: source <path>'
 refused 2 'print nosuchthing' "unknown symbol 'nosuchthing'"
 refused 2 'trace traps NoSuchTrap' 'unknown trap: NoSuchTrap'
 refused 2 'info nosuchthing' "Unknown info sub-command 'nosuchthing'"
+refused 2 'info nosuchthing' "Available: break, reg, trace, traps, globals, types, symbol, insn, via, scrap, console, script, keys, text"
 refused 2 'exit soon' 'Usage: exit [status]'
 refused 2 'wait ?' 'duration/timeout:'
 refused 2 'frobnicate now' "Unknown command 'frobnicate'"
@@ -446,7 +447,7 @@ OPTION_ROWS='
 --rom|x.rom|-
 --romdir|x|-
 --title|x|-
---diag|scsi|-
+--diag|scsi|bogus|unknown diag subsystem '\''bogus'\'' (all, or extfs,clip
 --serial-a|pty|lopback|unknown serial mode '\''lopback'\''
 --serial-b|pty|lopback|unknown serial mode '\''lopback'\''
 --trace|x|-
@@ -517,6 +518,8 @@ usage "(fixed; --ram cannot change it)" --model=Mac128K --ram=4M
 usage "does not have that size (2M, 8M, 32M, 128M)" --model=MacII --ram=4M
 usage "option 'key' is given twice" --scsi3=daynaport --eth=hub,key=a,key=b
 usage "--eth=hub,key=: " --scsi3=daynaport --eth=hub,key=
+usage "bad hub port" --scsi3=daynaport --eth=hub:127.0.0.1:0
+usage "needs HOST[:PORT]" --scsi3=daynaport --eth=hub::5555
 usage "takes no hostfwd" --scsi3=daynaport --eth=hub,hostfwd=tcp::8080-:80
 usage "bad serial mode 'file:tx='" --serial-a=file:tx=
 usage "bad serial mode 'file:tx=a,tx=b'" --serial-b=file:tx=a,tx=b

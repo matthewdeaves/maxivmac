@@ -34,6 +34,15 @@ static std::string toLower(const std::string &s)
 	return result;
 }
 
+/* "Twig43, Twiggy, ..." */
+static std::string ModelNames()
+{
+	std::string names;
+	for (const auto &def : kModelDefs)
+		names += (names.empty() ? "" : ", ") + std::string(def.name);
+	return names;
+}
+
 // Legacy aliases not covered by ModelDef slug or name fields.
 static constexpr struct
 {
@@ -139,12 +148,18 @@ template <int Id> bool SetScsi(LaunchConfig &lc, const std::string &v, std::stri
 	return true;
 }
 
-bool SetModel(LaunchConfig &lc, const std::string &v, std::string &)
+bool SetModel(LaunchConfig &lc, const std::string &v, std::string &err)
 {
-	if (ParseModelName(v, lc.model))
-		lc.modelExplicit = true;
-	else
-		lc.unknownModel = v; // fatal in a .mac file, and when unattended
+	if (ParseModelName(v, lc.model)) return lc.modelExplicit = true;
+	err = "unknown model '" + v + "' (" + ModelNames() + ")";
+	return false;
+}
+
+bool SetDiag(LaunchConfig &lc, const std::string &v, std::string &err)
+{
+	DiagConfig unused;
+	if (!ApplyDiagList(unused, v, err)) return false;
+	lc.diagSubsystems = v;
 	return true;
 }
 
@@ -185,10 +200,8 @@ using enum OptionKind;
 // clang-format off
 constexpr LaunchOption kLaunchOptions[] = {
 	{"--model", "model", Once, SetModel, "--model=MODEL",
-	 "Mac model (= ROM base name): MacPlus, MacSE, MacII, MacIIx,\n"
-	 "Classic, PB100, SEFDHD, Mac128K, Mac512Ke, MacPlusKanji,\n"
-	 "Twig43, Twiggy  (default: MacII; --headless has no default and\n"
-	 "needs --model or a .mac file)"},
+	 "Mac model (= ROM base name; default: MacII; --headless has no\n"
+	 "default and needs --model or a .mac file), one of:"},
 	{"--rom", nullptr, Once, SetText<&LaunchConfig::romPath>, "--rom=PATH",
 	 "Path to ROM file (auto-detected from model if omitted)"},
 	{"--romdir", nullptr, Once, SetText<&LaunchConfig::romDir>, "--romdir=DIR",
@@ -211,8 +224,8 @@ constexpr LaunchOption kLaunchOptions[] = {
 	 "Enable hierarchical A-line trap tracing to stderr"},
 	{"--report-odd-access", nullptr, Flag, SetFlag<&LaunchConfig::reportOddAccess>,
 	 "--report-odd-access", "Report word and long accesses at odd addresses (68000 models)"},
-	{"--diag", nullptr, Once, SetText<&LaunchConfig::diagSubsystems>, "--diag=LIST",
-	 "Enable diagnostic traces, comma-separated:"},
+	{"--diag", nullptr, Once, SetDiag, "--diag=LIST",
+	 "Enable diagnostic traces: all, or names with commas between:"},
 	{"--debugger", nullptr, Flag, SetDebugger, "--debugger",
 	 "Start with debugger prompt (paused at first instruction)"},
 	{"--dbg-script", nullptr, Repeated, AddText<&LaunchConfig::dbgScripts>, "--dbg-script=FILE",
@@ -239,8 +252,8 @@ constexpr LaunchOption kLaunchOptions[] = {
 	{"--log-count", nullptr, Once, SetNumber<uint32_t, &LaunchConfig::logCount, 1, UINT32_MAX>,
 	 "--log-count=N", "Number of instructions to log"},
 	{"--serial-a", "serial-a", Once, SetText<&LaunchConfig::serialA>, "--serial-a=MODE",
-	 "Modem port backend: loopback, file:tx=PATH[,rx=PATH], pty, slip\n"
-	 "(slip is the same slirp network: see the warning at --eth)"},
+	 "Modem port backend (slip is the same slirp network: see the\n"
+	 "warning at --eth), one of:"},
 	{"--serial-b", nullptr, Once, SetText<&LaunchConfig::serialB>, "--serial-b=MODE",
 	 "Printer port backend (same modes as --serial-a)"},
 	{"--scsi0", "scsi0", Once, SetScsi<0>, "--scsiN=TYPE",
@@ -254,10 +267,9 @@ constexpr LaunchOption kLaunchOptions[] = {
 	{"--scsi5", "scsi5", Once, SetScsi<5>, nullptr, nullptr},
 	{"--scsi6", "scsi6", Once, SetScsi<6>, nullptr, nullptr},
 	{"--eth", "eth", Once, SetText<&LaunchConfig::eth>, "--eth=SPEC",
-	 "Ethernet backend for a DaynaPORT: none, slirp[,hostfwd=FWD...] or\n"
-	 "hub[:HOST:PORT][,key=FILE] (join an ethhub virtual LAN over UDP; bare\n"
-	 "'hub' is 127.0.0.1:5555; key=FILE is the hub's shared secret, env\n"
-	 "MAXIVMAC_HUB_KEY_FILE).  FWD is tcp|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT\n"
+	 "Ethernet backend for a DaynaPORT (hub joins an ethhub virtual LAN\n"
+	 "over UDP, by default at 127.0.0.1 port 5555; key=FILE is the hub's\n"
+	 "shared secret, env MAXIVMAC_HUB_KEY_FILE).  FWD is tcp|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT\n"
 	 "(QEMU's spelling of --net-redir, e.g. tcp::2323-:23)\n"
 	 "WARNING: a slirp guest reaches services on this host's loopback, and hub\n"
 	 "traffic is not encrypted: use them with software and networks you trust.\n"
@@ -323,6 +335,22 @@ static std::string RamSizeList(const RamSizes &sizes)
 	return list.empty() ? "fixed; --ram cannot change it" : list;
 }
 
+/* The lists --help takes from the tables that also check the values. */
+static std::string OptionList(std::string_view name)
+{
+	std::string list;
+	if (name == "--model") return "\n  " + ModelNames();
+	if (name == "--diag") return "\n  " + DiagNames();
+	if (name == "--serial-a") return "\n  " + SerialModeForms();
+	if (name == "--ram")
+		for (const auto &sizes : kRamSizes)
+			list += std::string("\n  ") + ModelToString(sizes.model) + ": " + RamSizeList(sizes);
+	if (name == "--eth")
+		for (const auto &k : kEthKinds)
+			list += "\n  " + std::string(k.form);
+	return list;
+}
+
 /* One line of --help per option, plus the lists the program keeps elsewhere. */
 static std::string OptionHelp()
 {
@@ -333,17 +361,7 @@ static std::string OptionHelp()
 		if (!o.shown) continue;
 		std::string line = std::string("  ") + o.shown;
 		line.append(line.size() < kColumn ? kColumn - line.size() : 1, ' '); // mull-ignore: cxx_lt_to_le, no name ends on the column
-		std::string text = o.help;
-		if (std::string_view(o.name) == "--ram")
-			for (const auto &sizes : kRamSizes)
-				text += std::string("\n  ") + ModelToString(sizes.model) + ": " + RamSizeList(sizes);
-		if (std::string_view(o.name) == "--diag")
-		{
-			std::string tags;
-			for (size_t i = 0; i < DiagConfig::count(); ++i)
-				tags += (tags.empty() ? "" : ",") + toLower(DiagConfig::tag(static_cast<DiagSubsystem>(i)));
-			text += "\n  " + tags;
-		}
+		const std::string text = o.help + OptionList(o.name);
 		for (char c : text)
 		{
 			line += c;
@@ -391,6 +409,8 @@ static std::string CheckEthValues(const LaunchConfig &lc)
 		EthSpec spec;
 		if (!parseEthSpec(lc.eth, spec, err) || !checkEthSpec(spec, err))
 			return "--eth=" + lc.eth + ": " + err;
+		if (const char *missing = ethKindMissing(findEthKind(spec.kind)->kind); *missing)
+			return missing;
 	}
 	std::array<uint8_t, 6> mac;
 	if (!lc.ethMac.empty() && !parseMac(lc.ethMac, mac))
@@ -411,17 +431,15 @@ static std::string CheckPortValues(const LaunchConfig &lc)
 {
 	for (const std::string *mode : {&lc.serialA, &lc.serialB})
 	{
-		if (!mode->empty() && *mode != "loopback" && *mode != "pty" && *mode != "slip" &&
-			mode->compare(0, 5, "file:") != 0)
-			return "unknown serial mode '" + *mode +
-				   "' (loopback, file:tx=PATH[,rx=PATH], pty, slip)";
+		if (mode->empty()) continue;
+		const SerialMode *def = FindSerialMode(*mode);
+		if (!def) return "unknown serial mode '" + *mode + "' (" + SerialModeForms() + ")";
+		if (const char *missing = SerialModeMissing(def->kind); *missing)
+			return std::string("--serial: ") + missing;
 		std::string tx, rx, err;
-		if (mode->starts_with("file:") &&
-			!ParseSerialFileSpec(std::string_view(*mode).substr(5), tx, rx, err))
+		if (def->kind == SerialKind::File &&
+			!ParseSerialFileSpec(std::string_view(*mode).substr(def->name.size()), tx, rx, err))
 			return err;
-#if !HAVE_SLIRP
-		if (*mode == "slip") return "--serial: this build has no libslirp >= 4.9, so no SLIP";
-#endif
 	}
 	for (size_t id = 0; id < lc.scsiTargets.size(); ++id)
 	{
@@ -486,7 +504,7 @@ std::string CheckLaunchConfig(const LaunchConfig &lc)
 static void CheckMacFileCombination(const LaunchConfig &lc)
 {
 	if (lc.macFilePath.empty()) return;
-	if (lc.modelExplicit || !lc.unknownModel.empty())
+	if (lc.modelExplicit)
 		BadUsage("--model cannot be used with a .mac file (the file names the model)");
 	if (!lc.romDir.empty()) BadUsage("--romdir cannot be used with a .mac file (give --rom=PATH)");
 }
@@ -494,12 +512,6 @@ static void CheckMacFileCombination(const LaunchConfig &lc)
 // The checks and notes that need the whole command line.
 static void FinishLaunchConfig(LaunchConfig &lc)
 {
-	if (!lc.unknownModel.empty())
-	{
-		if (lc.unattended()) BadUsage("unknown model '" + lc.unknownModel + "'");
-		fprintf(stderr, "Warning: unknown model '%s', using default (MacII)\n", lc.unknownModel.c_str());
-	}
-
 	CheckMacFileCombination(lc);
 
 	/* What one option needs from another can only be judged once a .mac file

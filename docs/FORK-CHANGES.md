@@ -49,6 +49,7 @@ often carried on and exited 0 after an error.
 | `--ram` or `.mac` `ram=` of a size the model does not boot with | refused, naming the sizes; exit 2 | accepted; the guest saw less memory, or did not start |
 | `--model` or `--romdir` beside a `.mac` file; `hostfwd=` with a hub; a `--eth` key with no value | exit 2 | ignored |
 | a fault inside a `.mac` file (unknown key or model, bad value) | exit 2 (a file that cannot be opened: 3) | exit 1, or ignored |
+| an unknown `--model`, `--diag` name, `--eth` kind or `--serial-a` mode, or a backend this build lacks; a bad hub address, MAC or latency | exit 2 with the valid names, windowed runs too | a windowed run carried on with another model or no network |
 | `click button` with no dialog or no such button | exit 1 | carried on |
 | bad or unknown script command (including `build-init.sh` scripts in the GUI build) | names file, line and text; exit 2 | reported and the script carried on |
 | script asks for what is not there (a `source` file, a symbol, a setting, a reference picture, an untypable character, a failed screenshot or `drive mount`) | ends the run with 2 or 1; an interactive prompt only reports it | carried on |

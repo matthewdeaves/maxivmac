@@ -528,29 +528,8 @@ EmulatorConfig &GetEmulatorConfigMut()
 
 static void ApplyDiagFlags(const std::string &flags)
 {
-	if (flags.empty()) return;
-	if (flags == "all")
-	{
-		Diag().setAll(true);
-		return;
-	}
-	std::string list = flags;
-	size_t pos = 0;
-	while (pos < list.size())
-	{
-		size_t comma = list.find(',', pos);
-		if (comma == std::string::npos) comma = list.size();
-		std::string name = list.substr(pos, comma - pos);
-		DiagSubsystem s;
-		if (DiagConfig::fromName(name.c_str(), s))
-			Diag().set(s, true);
-		else
-		{
-			fprintf(stderr, "Error: unknown diag subsystem '%s'\n", name.c_str());
-			std::exit(kExitBadUsage);
-		}
-		pos = comma + 1;
-	}
+	std::string err; // the list was checked when the option was read
+	ApplyDiagList(Diag(), flags, err);
 }
 
 /*

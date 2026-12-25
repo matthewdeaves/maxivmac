@@ -4,6 +4,7 @@
 
 #include "devices/eth_hub.h"
 #include "devices/eth_hub_auth.h"
+#include "devices/eth_spec.h"
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -32,23 +33,9 @@ constexpr int kMaxReadsPerPoll = 128;
 
 std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string &err, Options opt)
 {
-	const size_t colon = hostPort.rfind(':');
-	if (colon == std::string::npos || colon == 0 || colon + 1 >= hostPort.size())
-	{
-		err = "--eth=hub needs HOST:PORT (e.g. hub:127.0.0.1:5555), got '" + hostPort + "'";
-		return nullptr;
-	}
-	const std::string host = hostPort.substr(0, colon);
-	unsigned port = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
-	{
-		const char *b = hostPort.data() + colon + 1, *e = hostPort.data() + hostPort.size();
-		auto [p, ec] = std::from_chars(b, e, port);
-		if (ec != std::errc() || p != e || port == 0 || port > 65535)
-		{
-			err = "bad hub port in '" + hostPort + "' (1..65535)";
-			return nullptr;
-		}
-	}
+	std::string host;
+	uint16_t port = 0; // mull-ignore: cxx_init_const, set by the parser or not used
+	if (!parseHubAddress(hostPort, host, port, err)) return nullptr;
 
 	addrinfo hints{};
 	hints.ai_family = AF_INET; // the hub socket is IPv4 only
@@ -64,7 +51,7 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 	h->peer_ = std::make_unique<Peer>();
 	std::memcpy(&h->peer_->addr, res->ai_addr, sizeof(sockaddr_in));
 	freeaddrinfo(res); // mull-ignore: cxx_remove_void_call, a leak, which no test here sees
-	h->peer_->addr.sin_port = htons(static_cast<uint16_t>(port));
+	h->peer_->addr.sin_port = htons(port);
 
 	const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
 	if (fd < 0) /* mull-ignore: cxx_lt_to_le differs only with stdin closed */

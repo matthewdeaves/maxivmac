@@ -50,6 +50,36 @@ bool parseMac(std::string_view s, std::array<uint8_t, 6> &out);
 // emulated clock's rate; `out` is in those units.  At most 1 s.
 bool parseEthLatency(std::string_view s, uint64_t unitsPerSecond, uint64_t &out, std::string &err);
 
+// The --eth kinds: names, what each takes, and their place in --help and errors.
+enum class EthKind
+{
+	None,
+	Slirp,
+	Hub
+};
+struct EthKindDef
+{
+	EthKind kind;
+	std::string_view name;
+	std::string_view form;	 // as --help shows it
+	bool takesAddress;
+	std::string_view option; // the key it takes; empty for none
+};
+inline constexpr EthKindDef kEthKinds[] = {
+	{EthKind::Slirp, "slirp", "slirp[,hostfwd=FWD...]", false, "hostfwd"},
+	{EthKind::Hub, "hub", "hub[:HOST[:PORT]][,key=FILE]", true, "key"},
+	{EthKind::None, "none", "none", false, ""},
+};
+const EthKindDef *findEthKind(std::string_view name);
+// Why this build has no such backend; empty if it has one.
+const char *ethKindMissing(EthKind kind);
+
+// ethhub's own default address.
+inline constexpr const char *kHubDefaultHost = "127.0.0.1";
+inline constexpr uint16_t kHubDefaultPort = 5555;
+// "", "HOST" or "HOST:PORT"; what is left out is the default.
+bool parseHubAddress(std::string_view arg, std::string &host, uint16_t &port, std::string &err);
+
 struct EthSpec
 {
 	std::string kind; // "slirp", "none", ...
@@ -61,7 +91,7 @@ struct EthSpec
 // Returns false and sets `err` on a malformed spec.  An empty string is an
 // error; callers decide what "no --eth" means.
 // Refuse what the backend would silently ignore: an unknown key, or an address
-// given to a kind that takes none.  Unknown kinds are left to CreateEthBackend.
+// given to a kind that takes none, a malformed hub address or an unknown kind.
 bool checkEthSpec(const EthSpec &spec, std::string &err);
 
 bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err);
