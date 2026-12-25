@@ -59,6 +59,7 @@ often carried on and exited 0 after an error.
 | bad or unknown script command (including `build-init.sh` scripts in the GUI build) | names file, line and text; exit 2 | reported and the script carried on |
 | script asks for what is not there (a `source` file, a symbol, a setting, a reference picture, an untypable character, a failed screenshot or `drive mount`) | ends the run with 2 or 1; an interactive prompt only reports it | carried on |
 | script that stops early (guest shut down with script left, or `launch`/`shutdown` not followed by a `wait`) | exit 1 | exit 0 |
+| an empty text pattern (`if`, `on`, `break text`, `click button`); port 0 in a forward | exit 2 | matched anything; accepted |
 | `commands` block in an unattended script | rejected, exit 2 | the lines after it ran at once |
 | missing or unusable ROM | named, exit 3; a ROM named with `--rom` has no fallback | silent, exit 0 |
 | disk, shared folder or network that was asked for and cannot be attached | exit 3 (a missing disk or folder only in unattended runs) | warning or nothing |
@@ -75,6 +76,8 @@ often carried on and exited 0 after an error.
 | `find` | pairs of hex digits (an odd count without `$` or `0x` is refused) and `"quoted text"` | |
 | `disas <start> +<len>`; `set *<addr>.b/.w/.l` | work | `+<len>` and the `.b` suffix were not understood |
 | `--trace=` or `--trace-cpu=` that cannot be written | exit 3 | wrote to stderr |
+| `step`, `stepi`, `next`, `finish`, `until` in a script | the script goes on with the next line when done | the run dropped to the prompt |
+| a bare number after `wait screen "ref.png"` | the match percentage | a timeout in units |
 | `source` inside a script | runs in place, then the script goes on; several `--dbg-script` files run in order | the lines after `source` were lost |
 | `wait text` | matches the drawn string itself, including bare Pascal strings | matched the trace formatting of it |
 | script lines | `# ...` after a command is a comment; inside quotes `\"` and `\\` stand for `"` and `\`; an unclosed quote or a stray character is refused | `#` and unknown characters were dropped or misread; no escapes |
@@ -106,8 +109,7 @@ resource fork parsers and the icon tool; a build no longer needs `xxd`.
 ## New optional build dependencies
 
 - libslirp >= 4.9: networking only; without it networking is compiled out.
-- python3: the ethhub tests (skipped without it).
-- a sanitizer runtime (ASan/UBSan): only the `ethhub_asan_build` ctest step;
+- a sanitizer runtime (ASan/UBSan): only the hub's tests (`ethhub-tests`);
   the default build no longer needs it.
 
 `ctest -LE net` skips the slow end-to-end ping tests (label `net`).
@@ -125,7 +127,7 @@ resource fork parsers and the icon tool; a build no longer needs `xxd`.
 
 ## How it was verified
 
-`ctest` (unit tests, ethhub tests against an ASan build, and
+`ctest` (unit tests, the hub's tests under ASan, and
 `test/run_script_tests.sh`; suites it cannot build show as disabled),
 `test/verify.sh` (the 6 golden files, unchanged),
 and end-to-end MacTCP ping on a Plus and an SE (`docs/features/NETWORKING_TESTING.md`).

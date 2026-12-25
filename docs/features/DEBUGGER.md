@@ -105,7 +105,7 @@ the entire trap handler and stop when it returns to the caller.
 
 A `<location>` is one of:
 
-- **Hex address**: `$4000`, `0x4000`, `4000` — break when PC == addr
+- **Address**: `$4000`, `0x4000` (a bare number is decimal) — break when PC == addr
 - **Trap name**: `GetResource`, `_GetResource`, `$A9A0` — break when
   the trap is dispatched (A-line handler, before the ROM code runs)
 - **Low-memory global**: `CurApName`, `ApplZone` — shorthand for the
@@ -805,10 +805,11 @@ line (which would run on until a breakpoint that is never set).
 set default-timeout 60s
 wait text "shared"
 launch "shared:Apps:THINK C 5:THINK Project Manager"
-wait text "THINK Project"
+wait text "THINK Project" recent 20s
 key cmd-o
 wait text "Open"
-type "MyProject.π"
+type "MyProject."
+key opt-p                   # the pi of .π, which `type` cannot
 key Return
 wait for 2s
 key cmd-k

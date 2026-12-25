@@ -613,7 +613,7 @@ command mix are the same as on the Plus.
 ## 2026-10: ethhub hardening
 
 Follow-up to F15 and the static-analysis review of `tools/ethhub/ethhub.c`.
-Each item has tests in `tools/ethhub/test/test_ethhub.py` (written first; they
+Each item has tests in `tools/ethhub/test/test_ethhub.c` (written first; they
 fail against the old hub) and `test/test_eth_hub.cpp`.
 
 ### F43. ethhub tables: linear scans, and a hello flood could lock the client table
@@ -691,7 +691,7 @@ fail against the old hub) and `test/test_eth_hub.cpp`.
 ### F47. ethhub review round: pinning bypass, trunks, replay, hellos on the emulation tick
 
 An independent review of F43 to F46 found these; all fixed, each with tests in
-`tools/ethhub/test/test_ethhub.py` and `test/test_eth_hub.cpp`.
+`tools/ethhub/test/test_ethhub.c` and `test/test_eth_hub.cpp`.
 
 - **MAC pinning could be bypassed and then used to lock a victim out.** A full
   MAC table evicted the LRU entry whatever its owner; ~1000 frames with random

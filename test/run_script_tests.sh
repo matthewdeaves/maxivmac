@@ -226,6 +226,66 @@ if [ -z "$bad" ] && [ "$shown" -ge 70 ]; then pass "every form help shows is tak
 else fail "every form help shows is taken" "$shown forms$bad"; fi
 }
 
+# ── Every example and key name in the two scripting documents is taken ──
+# Each script line of a fenced block (in a session, each `(dbg)` line) runs on
+# its own, with its times cut to 1ms; it may time out or fail, but must not be
+# refused (status 2).  Lines showing syntax (<x>, [x]) are `help`'s, above.
+doc_lines() {
+    awk '/^```/ { if (f) f = 0; else { f = 1; session = 0; n = 0 }; next }
+         f && /^\(dbg\) / { session = 1; print substr($0, 7); next }
+         f && !session { print }' "$1" |
+        sed 's/[[:space:]]*#[[:space:]].*$//' | grep -v '<\| \[' |
+        awk -v names=" $(echo $2) " '$1 != "" && index(names, " " $1 " ")'
+}
+doc_examples() {
+    bad=""
+    taken=0
+    : > "$WORK/other.dbg"
+    out_dir="$MAXIVMAC_OUT_DIR"
+    MAXIVMAC_OUT_DIR="$WORK"
+    keys=$(sed -n '/Special keys:/,/^$/p' "$DIR/docs/features/SCRIPTING.md" | grep -o '`[^`]*`' |
+        tr -d '`')
+    # `f1`–`f12`: a range stands for every key in it
+    last=$(echo "$keys" | sed -n 's/^f\([0-9]*\)$/\1/p' | tail -1)
+    i=1
+    while [ "$i" -le "${last:-0}" ]; do keys="$keys f$i"; i=$((i + 1)); done
+    for doc in SCRIPTING DEBUGGER; do
+        doc_lines "$DIR/docs/features/$doc.md" "$1" > "$WORK/doc.lines"
+        [ "$doc" != SCRIPTING ] || for k in $keys; do echo "key $k"; done >> "$WORK/doc.lines"
+        while IFS= read -r line; do
+            before=""
+            taken=$((taken + 1))
+            # A breakpoint's commands are typed, a script is refused them
+            case "$line" in
+            commands*)
+                OUT="$(cd "$WORK" && printf 'break $400100\nbreak $400102\n%s\nend\nquit\n' "$line" |
+                    $LIMIT_RUN "$EMU" --headless --silent --model=MacPlus --rom="$ROM" --debugger 2>&1)"
+                echo "$OUT" | grep -q "Enter commands for breakpoint" || bad="$bad
+  $doc.md: $line"
+                continue
+                ;;
+            esac
+            case "$line" in
+            # these name what an earlier line of the session made
+            delete* | disable* | enable* | ignore*)
+                before='break $400100\nbreak $400102\n' ;;
+            "wait screen"* | "expect screen"* | "break screen"*) before='screenshot reference.png\n' ;;
+            # without a stop of its own this would run for ever
+            run | continue | c | finish | "until "*) before='break #100000\n' ;;
+            esac
+            short=$(printf '%s\n' "$line" | sed 's/\([ ]\)[0-9][0-9]*s\( \|$\)/\11ms\2/g')
+            # a wait with no time of its own gives up at once, too
+            { printf 'set default-timeout 100ms\n'; printf "$before"; printf '%s\n' "$short" "exit 0"; } > "$WORK/doc.dbg"
+            run "$WORK/doc.dbg"
+            [ "$RC" -ne 2 ] || bad="$bad
+  $doc.md: $line -> $(echo "$OUT" | grep -m1 -B1 FAIL | head -1)"
+        done < "$WORK/doc.lines"
+    done
+    MAXIVMAC_OUT_DIR="$out_dir"
+    if [ -z "$bad" ] && [ "$taken" -ge 100 ]; then pass "every example of the scripting documents is taken ($taken)"
+    else fail "every example of the scripting documents is taken" "$taken lines$bad"; fi
+}
+
 summary() {
     echo ""
     echo "PASS: $PASS  FAIL: $FAIL  SKIP: $SKIP"
@@ -314,6 +374,7 @@ printf 'shutdown\nexittoshell\n' > "$WORK/guestcmd.dbg"
 expect "a second guest command before the first is taken fails" "$WORK/guestcmd.dbg" 1 "guest has not yet taken"
 printf 'shutdown\n' > "$WORK/guestcmd.dbg"
 expect "a guest command nobody took fails"  "$WORK/guestcmd.dbg" 1 "script did not finish"
+expect "and says which command it was"     "$WORK/guestcmd.dbg" 1 'at .*guestcmd.dbg:1: shutdown'
 
 # Typed at the prompt, the same mistake only prints: the session goes on.
 printf 'exit 7\n' > "$WORK/typed.in"
@@ -325,6 +386,16 @@ if [ "$RC" -eq 7 ] && echo "$OUT" | grep -q "Cannot resolve"; then pass "the pro
 # script has not run, and that is not a success.
 printf 'debugger\nfail "never reached"\n' > "$WORK/debugger.dbg"
 expect "lines left behind by debugger fail the run" "$WORK/debugger.dbg" 1 "script did not finish"
+expect "and names the first line not run"  "$WORK/debugger.dbg" 1 'at .*debugger.dbg:2: fail'
+# An empty pattern matches anything, so it is a mistake wherever one is read.
+for LINE in 'if text "" then exit 0' 'on text "" do exit 0' 'break text ""' 'wait text ""' \
+    'expect text ""' 'click button ""'; do
+    printf '%s\n' "$LINE" > "$WORK/empty.dbg"
+    expect "an empty pattern is refused: $LINE"  "$WORK/empty.dbg" 2 'bad script command\|Usage:'
+done
+printf 'on text "x" do wait for 1s\n' > "$WORK/handler.dbg"
+expect "a handler may not wait, and the error lists what it may" "$WORK/handler.dbg" 2 \
+    "'wait' cannot run from a handler; use one of .*key.*launch.*shutdown"
 printf 'log "all of it"\ndebugger\n' > "$WORK/debugger.dbg"
 expect "debugger on the last line leaves nothing behind" "$WORK/debugger.dbg" 0 "all of it"
 
@@ -382,7 +453,10 @@ if [ -f "$ROM_II" ]; then
     expect "a Mac that switches off before the script ends fails" shutdown_unfinished.dbg 1 "did not finish" disk
     RUN_MODEL=MacPlus RUN_ROM="$ROM"
 else
-    skip "a Mac that switches off before the script ends fails" "Mac II ROM not found"
+    for name in "a reset with the disk still in boots from it again" \
+        "a Mac that switches off before the script ends fails"; do
+        skip "$name" "Mac II ROM $ROM_II not found (set MAXIVMAC_TEST_ROM_II)"
+    done
 fi
 
 expect "open File menu" menu_open.dbg 0 "script completed" disk
@@ -400,6 +474,10 @@ if [ -f "$MAXIVMAC_OUT_DIR/menu_open.png" ] && [ -f "$MAXIVMAC_OUT_DIR/menu_desk
     else
         fail "identical runs give identical screenshots" "screenshots differ"
     fi
+else
+    for name in "menu screenshot differs from desktop" "identical runs give identical screenshots"; do
+        skip "$name" "no menu screenshots (they need the disk $DISK)"
+    done
 fi
 
 expect "key and type edit a new folder name" type_verify.dbg 0 "script completed" disk
@@ -426,7 +504,11 @@ if [ -f "$ROM_SE" ]; then
     fi
     RUN_MODEL=MacPlus; RUN_ROM="$ROM"
 else
-    skip "Mac SE: Restart boots from the same disk again" "SE ROM $ROM_SE not found (set MAXIVMAC_TEST_ROM_SE)"
+    for name in "Mac SE: Restart boots from the same disk again" \
+        "odd accesses are reported only when asked for (no option)" \
+        "odd accesses are reported only when asked for (--report-odd-access)"; do
+        skip "$name" "SE ROM $ROM_SE not found (set MAXIVMAC_TEST_ROM_SE)"
+    done
 fi
 
 # --disk-snapshot: the guest may write, the image on the host must not change.
@@ -561,10 +643,11 @@ boot "missing hub key file"                3 "start-up failed" --scsi3=daynaport
 
 # ── The recorder's options work however the machine was described ──
 printf 'name = t\nmodel = MacPlus\n' > "$WORK/plus.mac"
+printf 'wait for 500ms\nexit 0\n' > "$WORK/some.dbg" # something to record
 for opt in trace trace-cpu record; do
     name="--$opt beside a .mac file writes its file"
     rm -f "$WORK/mac.out"
-    OUT="$(cd "$WORK" && $LIMIT_RUN "$EMU" --headless --silent --rom="$ROM" --dbg-script="$WORK/noop.dbg" \
+    OUT="$(cd "$WORK" && $LIMIT_RUN "$EMU" --headless --silent --rom="$ROM" --dbg-script="$WORK/some.dbg" \
         --$opt="$WORK/mac.out" "$WORK/plus.mac" </dev/null 2>&1)"; RC=$?
     if [ "$RC" -eq 0 ] && [ -s "$WORK/mac.out" ]; then pass "$name"
     else fail "$name" "exit $RC, no file"; echo "$OUT" | tail -5; fi
@@ -662,7 +745,7 @@ for flag in $FLAGS; do
 done
 
 # The table above and the documents cover every option --help lists.
-ALL="$("$EMU" --help 2>&1 | sed -n 's/^  \(-h, \)\{0,1\}\(--[a-z][a-z-]*\).*/\2/p' | sed 's/^--scsi$/--scsi0/')"
+ALL="$("$EMU" --help 2>/dev/null | sed -n 's/^  \(-h, \)\{0,1\}\(--[a-z][a-z-]*\).*/\2/p' | sed 's/^--scsi$/--scsi0/')"
 untested=""; undocumented=""
 for opt in $ALL; do
     case " $FLAGS --debugserver " in *" $opt "*) ;; *) grep -q -e "^$opt|" "$WORK/options.txt" || untested="$untested $opt" ;; esac
@@ -850,4 +933,5 @@ debugger now|unexpected 'now'
 COMMANDS
 
 command_forms
+doc_examples "$names"
 summary

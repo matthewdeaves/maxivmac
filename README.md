@@ -75,7 +75,7 @@ line-ending translation) and **images** (PICT ↔ PNG with alpha compositing).
 
 Drag any host folder onto the emulator window and it instantly mounts as
 a read-write HFS volume on the Mac desktop — no disk image required.  Mount
-up to six drives simultaneously.  Unmount by dragging to the Trash. Add one by dragging a folder from the host onto the emulated mac.
+up to eight drives simultaneously.  Unmount by dragging to the Trash. Add one by dragging a folder from the host onto the emulated mac.
 
 ```sh
 maxivmac --model=MacPlus --shared ~/Documents --shared /tmp disk.img
@@ -269,7 +269,7 @@ be given with one.
 
 | Flag | Description |
 |------|-------------|
-| `--model=MODEL` | `MacPlus` `MacSE` `MacII` `MacIIx` `Classic` `PB100` `Mac128K` `Mac512Ke` … (default: `MacII`) |
+| `--model=MODEL` | `MacPlus` `MacSE` `MacII` `MacIIx` `Classic` `PB100` `Mac128K` `Mac512Ke` … (without it a window opens the launcher; `--headless` needs it or a `.mac` file) |
 | `--rom=PATH` | ROM file (auto-detected from model name if omitted) |
 | `--romdir=DIR` | Additional directory to search for ROMs |
 | `--ram=SIZE` | one the model boots with: `1M` `2M` `4M` (compact Macs and PB100), `2M` `8M` `32M` `128M` (Mac II, IIx); the 128K and Twiggy models are fixed (default: the model's own) |

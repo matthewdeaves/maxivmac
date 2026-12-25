@@ -508,7 +508,7 @@ of a second) auto-repeats in a text field, as on a real keyboard.
 **Modifiers:** `cmd`, `shift`, `opt`, `ctrl` — combined with `-`.
 
 **Special keys:** `return`, `enter`, `tab`, `escape`, `delete`, `space`,
-`left`, `right`, `up`, `down`, `f1`–`f15`.
+`left`, `right`, `up`, `down`, `f1`–`f12`.
 
 #### Key timing
 
@@ -558,17 +558,17 @@ guest runs when the script next waits, so follow them with `wait for` or
 
 **Timing.**  The emulated mouse takes one event per **guest** tick, and after
 a button event ignores input for 4 guest ticks.  The gestures space their
-events in units of 1/60 s of *script* time (the "ticks" below), which are guest
-ticks only at `--speed=0`; at the default speed events queued closer together
-are delivered on successive guest ticks, so a `hold` shorter than a few guest
-ticks (about 1 s of script time at 16x) is stretched.  `click x1 y1 x2 y2` is
-an older spelling of `drag`.
+events in **script** time (the table below), which passes faster than the
+guest's ticks above `--speed=0`: events queued closer together than a guest
+tick are delivered on successive guest ticks, so a `hold` shorter than a few
+guest ticks (about 1 s of script time at 16x) is stretched.
+`click x1 y1 x2 y2` is an older spelling of `drag`.
 
-| Gesture | Timeline |
+| Gesture | Timeline (script time) |
 |---|---|
-| `click x y` | legacy: move, press, release; the device stretches the press to ~4 ticks. Fine for buttons, too quick for pull-down menus |
-| `click x y hold D` | move, press 2 ticks later, release after `D` (at least 5 ticks) |
-| `drag x1 y1 x2 y2` | move, press, wait 6 ticks, 10 glide steps 0.1 s apart, dwell 0.3 s (`hold D` overrides; min 8 ticks), release |
+| `click x y` | legacy: move, press, release; the device stretches the press to about 4 guest ticks. Fine for buttons, too quick for pull-down menus |
+| `click x y hold D` | move, press 33 ms later, release after `D` (at least 83 ms) |
+| `drag x1 y1 x2 y2` | move, press, wait 100 ms, 10 glide steps 0.1 s apart, dwell 0.3 s (`hold D` overrides; min 133 ms), release |
 | `mousedown [x y]`, `mouseup`, `move x y` | one event each, queued after earlier gestures |
 
 To open a menu and look at it: `mousedown 52 9`, `wait for 1s`,
@@ -759,7 +759,7 @@ At the `(dbg)` prompt a persistent breakpoint can carry its own commands:
 
 ```
 (dbg) break text "Replace existing"
-(dbg) commands
+(dbg) commands 1
 > key return
 > continue
 > end

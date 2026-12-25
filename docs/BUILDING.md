@@ -46,16 +46,15 @@ This runs the unit tests, the ethhub tests and the scripting tests
 (`test/run_script_tests.sh`, which needs the ROMs in `data/roms` and
 `extras/disks/608.hfs`).  CTest ends with "The following tests did not
 run", naming what was left out: the slirp suite without libslirp 4.9 or
-later, the ethhub suite without python3, the network tests without their
-inputs.
+later, the network tests without their inputs.
 
 ## Running
 
 The emulator requires a ROM file and at least one disk image:
 
 ```bash
-# Mac II (default)
-./bld/macos/maxivmac --rom=MacII.ROM disk.hfs
+# Mac II
+./bld/macos/maxivmac --model=MacII --rom=MacII.ROM disk.hfs
 
 # Mac Plus
 ./bld/macos/maxivmac --model=MacPlus disk.img
@@ -80,7 +79,7 @@ directory.  If `traps.def` cannot be found the emulator prints a warning
 
 | Flag | Description |
 |------|-------------|
-| `--model=MODEL` | Mac model: `MacPlus`, `MacSE`, `MacII`, `MacIIx`, `Classic`, `PB100`, `SEFDHD`, `Mac128K`, `Mac512Ke`, `MacPlusKanji`, `Twig43`, `Twiggy` (default: `MacII`) |
+| `--model=MODEL` | Mac model: `MacPlus`, `MacSE`, `MacII`, `MacIIx`, `Classic`, `PB100`, `SEFDHD`, `Mac128K`, `Mac512Ke`, `MacPlusKanji`, `Twig43`, `Twiggy` (without it a window opens the launcher; `--headless` needs it or a `.mac` file) |
 | `--rom=PATH` | Path to ROM file (auto-detected from model if omitted) |
 | `--romdir=DIR` | Directory to search for ROM files |
 | `--ram=SIZE` | a size the model boots with; `--help` lists them per model (default: the model's own) |
