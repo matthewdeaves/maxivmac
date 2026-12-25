@@ -530,6 +530,7 @@ void StateRecorder::ioSlow(uint32_t instructionCount, uint32_t address, uint32_t
 		uint8_t dir;
 		uint8_t bs;
 	} rec;
+	std::memset(&rec, 0, sizeof(rec)); // the padding goes into the CRC too
 	rec.ic = instructionCount;
 	rec.addr = address;
 	rec.data = data;
