@@ -284,12 +284,13 @@ constexpr LaunchOption kLaunchOptions[] = {
 };
 // clang-format on
 
-// A name or .mac key in two rows would leave the second one dead.
+// A name or .mac key in two rows would leave the second one dead.  (`set` is not
+// tested for null: GCC with -fsanitize=undefined cannot do that at compile time.)
 constexpr bool OptionRowsSound()
 {
 	for (const auto &o : kLaunchOptions)
 	{
-		if (!std::string_view(o.name).starts_with("--") || !o.set || !o.shown != !o.help) return false;
+		if (!std::string_view(o.name).starts_with("--") || !o.shown != !o.help) return false;
 		for (const auto *p = &o + 1; p != std::end(kLaunchOptions); ++p)
 		{
 			if (std::string_view(o.name) == p->name) return false;

@@ -19,6 +19,10 @@ jobs:
   build-linux:
     if: ${{ vars.CI_ENABLED != 'false' && vars.CI_LINUX_ENABLED != 'false' }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false # one job's fault must not hide the other's
+      matrix:
+        sanitize: ['OFF', 'ON'] # ON: AddressSanitizer and UBSan, with GCC
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -57,7 +61,7 @@ jobs:
         sudo cmake --install /tmp/SDL3/build
 
     - name: Configure
-      run: cmake --preset linux
+      run: cmake --preset linux -DMAXIVMAC_SANITIZE=${{ matrix.sanitize }}
 
     - name: Build
       run: cmake --build --preset linux -- -k 0
@@ -66,6 +70,7 @@ jobs:
       run: ctest --test-dir bld/linux --output-on-failure
 
     - name: Golden tests
+      if: matrix.sanitize == 'OFF' # the same instructions, only many times slower
       run: EMU=./bld/linux/maxivmac ./test/verify.sh
 
   health:
