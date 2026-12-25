@@ -318,11 +318,27 @@ breakpoint_commands() {
     done
 }
 
+# A time too long to add to "now" must not wrap round into the past: the wait is
+# still going when the breakpoint, far later than the wrap, is reached.
+long_times() {
+    OUT="$(printf 'break $400050\nwait for 18446744073709551615\nquit\n' |
+        ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" --debugger 2>&1)"
+    RC=$?
+    if [ "$RC" -eq 0 ] && echo "$OUT" | grep -qE 'Waiting 1,?152,?921'; then
+        echo "PASS  a very long wait is cut short, not wrapped"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL  a very long wait is cut short, not wrapped (exit $RC): $OUT"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # MAXIVMAC_SCRIPT_PART=commands: only the above, each command of the debugger
 # once.  For builds too slow for the whole file (CI's sanitizer build).
 if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
     command_forms
     breakpoint_commands
+    long_times
     summary
     exit
 fi
@@ -963,5 +979,6 @@ COMMANDS
 
 command_forms
 breakpoint_commands
+long_times
 doc_examples "$names"
 summary

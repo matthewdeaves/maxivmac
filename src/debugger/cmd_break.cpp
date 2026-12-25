@@ -182,7 +182,7 @@ static bool AddCycleBreak(Debugger &dbg, const std::vector<Token> &args)
 	ScaledCycleCount target = 0;
 	if (args[1].isOperator("+") && args.size() >= 3 && args[2].isNumber())
 	{
-		target = g_ict.getCurrent() + args[2].numValue;
+		target = g_ict.getCurrent() + std::min(args[2].numValue, kLongestScriptTime);
 	}
 	else if (args[1].isNumber())
 	{

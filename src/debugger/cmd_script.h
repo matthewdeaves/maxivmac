@@ -40,6 +40,9 @@ ScaledCycleCount ScriptDefaultTimeout();
 struct Token;
 struct ScreenMatcher;
 
+// Longer times are read as this: decades, and "now plus this" cannot wrap round.
+inline constexpr uint64_t kLongestScriptTime = uint64_t{1} << 60;
+
 /* ParseDurationTokens() with this machine's second and guest tick. */
 bool ParseScriptTime(const std::vector<Token> &args, size_t idx, uint64_t &out, size_t &used);
 /* The same where 0 means nothing (`wait for`, `hold`, `recent`): 0, `off` and

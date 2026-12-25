@@ -125,8 +125,11 @@ bool NoMoreArgs(Debugger &dbg, const std::vector<Token> &args, size_t idx)
 
 bool ParseScriptTime(const std::vector<Token> &args, size_t idx, uint64_t &out, size_t &used)
 {
-	return ParseDurationTokens(args, idx, ScriptUnitsPerSecond(), out, used,
-							   ScriptUnitsPerGuestTick());
+	if (!ParseDurationTokens(args, idx, ScriptUnitsPerSecond(), out, used,
+							 ScriptUnitsPerGuestTick()))
+		return false;
+	out = std::min(out, kLongestScriptTime);
+	return true;
 }
 
 /* The message for a time that ParseScriptTime() would not take. */
