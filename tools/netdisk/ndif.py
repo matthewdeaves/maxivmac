@@ -22,7 +22,7 @@ def read_resource(rsrc, rtype, rid=None):
     data_off, map_off, _, _ = struct.unpack(">4I", rsrc[:16])
     tl_off = struct.unpack(">H", rsrc[map_off + 24:map_off + 26])[0]
     tl = map_off + tl_off
-    ntypes = struct.unpack(">H", rsrc[tl:tl + 2])[0] + 1
+    ntypes = (struct.unpack(">H", rsrc[tl:tl + 2])[0] + 1) & 0xFFFF  # 0xFFFF: none
     for i in range(ntypes):
         t, cnt, ref_off = struct.unpack(">4sHH", rsrc[tl + 2 + 8 * i:tl + 10 + 8 * i])
         if t != rtype:
@@ -75,7 +75,10 @@ def decode(data, bcem):
         if kind == 0x00:
             out += bytes(size)
         elif kind == 0x02:
-            out += data[off:off + length]
+            piece = data[off:off + length]
+            if len(piece) != size:
+                raise ValueError("chunk %d: %d raw bytes, wanted %d" % (k, len(piece), size))
+            out += piece
         elif kind == 0x83:
             piece = adc(data[off:off + length], size)
             if len(piece) != size:

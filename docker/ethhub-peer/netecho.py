@@ -23,9 +23,13 @@ def serve(port):
 
     def udp_loop():
         while True:
-            data, addr = u.recvfrom(2048)
-            print("UDP from %s:%d: %r" % (addr[0], addr[1], data), flush=True)
-            u.sendto(b"ack:" + data, addr)  # unicast reply
+            try:
+                data, addr = u.recvfrom(2048)
+                print("UDP from %s:%d: %r" % (addr[0], addr[1], data), flush=True)
+                if not data.startswith(b"ack:"):  # or two of us answer for ever
+                    u.sendto(b"ack:" + data, addr)  # unicast reply
+            except OSError as e:  # one bad datagram must not end the listener
+                print("UDP error: %s" % e, flush=True)
 
     def tcp_conn(c, addr):
         print("TCP connect from %s:%d" % addr, flush=True)

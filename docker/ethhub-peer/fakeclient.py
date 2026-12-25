@@ -65,7 +65,9 @@ class Client:
                 f = self.s.recv(2048)
             except socket.timeout:
                 return None
-            if len(f) >= 42 and f[12:14] == b"\x08\x06":
+            if len(f) < 42:
+                continue  # too short to hold anything read here
+            if f[12:14] == b"\x08\x06":
                 op = struct.unpack("!H", f[20:22])[0]
                 if op == 1 and f[38:42] == self.ip:
                     print("  [answered ARP who-has from %s]" % socket.inet_ntoa(f[28:32]))
