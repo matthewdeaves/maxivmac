@@ -883,10 +883,34 @@ TEST_CASE("ncr5380 irq: losing the bus with MONITOR BUSY ends the DMA")
 	b.h.sendByte(0x06); // ABORT
 	CHECK_FALSE(b.h.bsy());
 	CHECK(b.irqs == 1);
+	b.c.write(TCR, P_CMD, false); // before the target is back: a DMA still running would ask now
 	b.c.write(ODR, 0x90, false);
 	b.c.write(ICR, I_SEL | I_DATA, false); // select again, the mode register untouched
 	b.c.write(ICR, I_DATA, false);
-	b.c.write(TCR, P_CMD, false);
 	CHECK(b.h.phase() == P_CMD);
 	CHECK((b.bsr() & 0x40) == 0);
+}
+
+TEST_CASE("ncr5380 reset: a bus reset in DMA leaves no request and no DMA")
+{
+	Bus b;
+	b.command(0x08);
+	b.startDma(P_DATAIN, IDMARX);
+	b.c.write(ICR, 0x80, false); // RST
+	b.c.write(ICR, 0, false);
+	CHECK(b.c.read(CSR, false) == 0);
+	b.c.write(MR, 0x02, false); // DMA mode again, nothing started
+	CHECK(b.bsr() == 0x18); // the reset interrupt and the phase match of a free bus
+}
+
+TEST_CASE("ncr5380 reset: the interrupt line drops")
+{
+	ScriptedTarget t;
+	bool irq = false;
+	Ncr5380 c(Ncr5380::Lines{[&](bool on) { irq = on; }, {}, {}});
+	c.attach(4, &t);
+	c.write(ICR, 0x80, false); // RST raises it
+	CHECK(irq);
+	c.reset();
+	CHECK_FALSE(irq);
 }

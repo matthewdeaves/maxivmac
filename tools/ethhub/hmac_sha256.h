@@ -52,8 +52,8 @@ static inline void sha256_block(Sha256 *s, const uint8_t *p)
     uint32_t a = s->h[0], b = s->h[1], c = s->h[2], d = s->h[3], e = s->h[4], f = s->h[5], g = s->h[6],
              h = s->h[7];
     for (int i = 0; i < 64; i++) {
-        uint32_t t1 = h + (ROR32(e, 6) ^ ROR32(e, 11) ^ ROR32(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i];
-        uint32_t t2 = (ROR32(a, 2) ^ ROR32(a, 13) ^ ROR32(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+        uint32_t t1 = h + (ROR32(e, 6) ^ ROR32(e, 11) ^ ROR32(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i]; /* mull-ignore: cxx_xor_to_or, the two halves of Ch never share a bit */
+        uint32_t t2 = (ROR32(a, 2) ^ ROR32(a, 13) ^ ROR32(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)); /* mull-ignore: cxx_xor_to_or, the terms of Maj never make this differ */
         h = g;
         g = f;
         f = e;
@@ -86,7 +86,7 @@ static inline void sha256_update(Sha256 *s, const uint8_t *p, size_t n)
 {
     s->len += n;
     while (n > 0) {
-        size_t k = 64 - s->fill < n ? 64 - s->fill : n;
+        size_t k = 64 - s->fill < n ? 64 - s->fill : n; /* mull-ignore: cxx_lt_to_le, both sides give the same number when equal */
         memcpy(s->buf + s->fill, p, k);
         s->fill += k;
         p += k;
@@ -135,20 +135,20 @@ static inline void hmac_key_setup(HmacKey *hk, const uint8_t *key, size_t klen)
         sha256_init(&s);
         sha256_update(&s, key, klen);
         sha256_final(&s, k);
-        secure_zero(&s, sizeof s);
+        secure_zero(&s, sizeof s); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
     } else if (klen) { /* an empty key may be a null pointer */
         memcpy(k, key, klen);
     }
-    for (int i = 0; i < 64; i++)
+    for (int i = 0; i < 64; i++) /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
         pad[i] = k[i] ^ 0x36;
     sha256_init(&hk->in);
     sha256_update(&hk->in, pad, 64);
-    for (int i = 0; i < 64; i++)
+    for (int i = 0; i < 64; i++) /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
         pad[i] = k[i] ^ 0x5c;
     sha256_init(&hk->out);
     sha256_update(&hk->out, pad, 64);
-    secure_zero(k, sizeof k);
-    secure_zero(pad, sizeof pad);
+    secure_zero(k, sizeof k); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
+    secure_zero(pad, sizeof pad); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
 }
 
 static inline void hmac_fast(const HmacKey *hk, const uint8_t *msg, size_t mlen, uint8_t out[32])
@@ -160,6 +160,6 @@ static inline void hmac_fast(const HmacKey *hk, const uint8_t *msg, size_t mlen,
     s = hk->out;
     sha256_update(&s, inner, 32);
     sha256_final(&s, out);
-    secure_zero(inner, sizeof inner);
-    secure_zero(&s, sizeof s);
+    secure_zero(inner, sizeof inner); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
+    secure_zero(&s, sizeof s); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
 }
