@@ -113,6 +113,11 @@ TEST_CASE("eth spec: kind, argument and options")
 	CHECK(s.kind == "hub");
 	CHECK(s.arg == "example.org:9000");
 	CHECK(s.options.size() == 1);
+	CHECK(checkEthSpec(s = {}, err) == false); // no kind at all
+	REQUIRE(parseEthSpec("hub:example.org:9000", s, err));
+	CHECK(checkEthSpec(s, err)); // only a hub takes an address, and it may
+	REQUIRE(parseEthSpec("x,a=1,b=2", s, err)); // two different options are not one given twice
+	CHECK(s.options.size() == 2);
 }
 
 TEST_CASE("eth spec: bad specs report an error")

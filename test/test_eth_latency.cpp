@@ -191,6 +191,10 @@ TEST_CASE("eth latency: --eth-latency durations")
 	for (const char *bad : {"", "2", "ms", "-1ms", "2 ms", "2c", "2k", "1.5ms", "2h", "2s5", "2001ms", "2s1", "99999999s"})
 		CHECK_MESSAGE(!parseEthLatency(bad, hz, v, err), bad);
 	CHECK(err.find("--eth-latency") != std::string::npos);
+	// a clock so fast that the units do not fit is an error, not a wrapped number
+	err.clear();
+	CHECK_FALSE(parseEthLatency("2s", UINT64_MAX, v, err));
+	CHECK(err.find("expected a duration") != std::string::npos);
 }
 
 TEST_CASE("eth latency: the scsi factory wraps the backend (default 10 ms) only when given a clock")

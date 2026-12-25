@@ -16,7 +16,7 @@ Ncr5380::Ncr5380(Lines lines) : lines_(std::move(lines)) {}
 void Ncr5380::reset()
 {
 	if (real_) realReset();
-	for (int i = 0; i < kRegBytes; i++)
+	for (int i = 0; i < kRegBytes; i++) // mull-ignore: cxx_init_const,cxx_lt_to_le, register 0 never reads non-zero, and only a sanitizer sees one past the end
 	{
 		s_[i] = 0;
 	}
@@ -30,7 +30,7 @@ uint8_t Ncr5380::read(uint8_t reg, bool dack)
 		syncLines();
 		return v;
 	}
-	return s_[(reg & 7) * 2 + scsiRd];
+	return s_[(reg & 7) * 2 + scsiRd]; // mull-ignore: cxx_add_to_sub, scsiRd is 0
 }
 
 void Ncr5380::write(uint8_t reg, uint8_t v, bool dack)

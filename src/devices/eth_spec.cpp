@@ -127,7 +127,7 @@ bool parseMac(std::string_view s, std::array<uint8_t, 6> &out)
 	{
 		const std::string_view p = s.substr(size_t(i) * 3, 2);
 		if (i < 5 && s[size_t(i) * 3 + 2] != ':' && s[size_t(i) * 3 + 2] != '-') return false;
-		unsigned v = 0;
+		unsigned v = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
 		auto [e, ec] = std::from_chars(p.data(), p.data() + p.size(), v, 16);
 		if (ec != std::errc() || e != p.data() + p.size()) return false;
 		m[size_t(i)] = uint8_t(v);
@@ -152,7 +152,7 @@ bool parseEthLatency(std::string_view s, uint64_t unitsPerSecond, uint64_t &out,
 	while (digits < s.size() && s[digits] >= '0' && s[digits] <= '9') digits++;
 	const std::string_view unit = s.substr(digits);
 	if (digits == 0 || digits > 7) return fail("expected a duration");
-	uint64_t units = 0;
+	uint64_t units = 0; // mull-ignore: cxx_init_const, set on every path that uses it
 	if (unit == "us")
 		units = std::stoull(std::string(s.substr(0, digits))) * unitsPerSecond / 1'000'000;
 	else if (unit == "ms" || unit == "s")

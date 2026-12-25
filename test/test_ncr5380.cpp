@@ -39,6 +39,15 @@ TEST_CASE("ncr5380 legacy: all registers read zero after reset()")
 	for (uint8_t r = 0; r < 8; r++) CHECK(c.read(r, false) == 0);
 }
 
+TEST_CASE("ncr5380 legacy: reset() clears what a bus reset left behind")
+{
+	Ncr5380 c;
+	c.write(ICR, 0x80, false); // assert RST
+	CHECK(c.read(ICR, false) != 0);
+	c.reset();
+	CHECK(c.read(ICR, false) == 0);
+}
+
 TEST_CASE("ncr5380 legacy: write and read banks are separate")
 {
 	Ncr5380 c;
