@@ -39,7 +39,9 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 		FILE *copy = tmpfile();
 		if (!copy)
 		{
+			const int e = errno;
 			(void)fclose(src); // only read from
+			errno = e;
 			return fail("cannot create temporary file");
 		}
 		char buf[64 * 1024];
@@ -75,5 +77,9 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 		errno = e; // mull-ignore: cxx_assign_const
 		return fail("fdopen");
 	}
+	// The streams share one file offset and one set of bytes: none may keep
+	// its own buffer of either.  And the copy left the offset at its end.
+	(void)setvbuf(f, nullptr, _IONBF, 0);
+	rewind(f);
 	return f;
 }

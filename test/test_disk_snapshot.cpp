@@ -192,3 +192,28 @@ TEST_CASE("disk snapshot: an image that cannot be read is an error, not an empty
 	CHECK(err.find("cannot copy image") == 0);
 }
 #endif
+
+TEST_CASE("disk snapshot: two streams on one image do not move each other")
+{
+	// the same image inserted twice; both streams read and write one copy
+	TempImage img;
+	std::string err;
+	DiskSnapshots snaps;
+	FILE *f = snaps.open(img.path.string(), &err);
+	REQUIRE(f != nullptr);
+	CHECK(ftell(f) == 0);
+	FILE *g = snaps.open(img.path.string(), &err);
+	REQUIRE(g != nullptr);
+
+	char buf[2];
+	REQUIRE(fseek(f, 0, SEEK_SET) == 0);
+	REQUIRE(fread(buf, 1, 2, f) == 2); // reads the first two
+	REQUIRE(fseek(g, 2, SEEK_SET) == 0);
+	REQUIRE(fwrite("zz", 1, 2, g) == 2);
+	REQUIRE(fflush(g) == 0);
+	REQUIRE(fseek(f, 2, SEEK_SET) == 0);
+	REQUIRE(fread(buf, 1, 2, f) == 2);
+	CHECK(std::string(buf, 2) == "zz");
+	fclose(f);
+	fclose(g);
+}
