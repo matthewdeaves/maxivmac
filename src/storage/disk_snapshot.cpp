@@ -42,7 +42,7 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 		}
 		char buf[64 * 1024];
 		size_t n;
-		bool ok = true;
+		bool ok = true; // mull-ignore: cxx_init_const, the loop sets it before it is read
 		// a short read is the end of the file, or an error: no read after it
 		do
 		{
@@ -69,7 +69,7 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 	{
 		const int e = errno;
 		close(fd);
-		errno = e;
+		errno = e; // mull-ignore: cxx_assign_const, fdopen does not fail on a copy of our own open file
 		return fail("fdopen");
 	}
 	return f;

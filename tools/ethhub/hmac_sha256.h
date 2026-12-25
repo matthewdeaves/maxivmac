@@ -40,11 +40,11 @@ static const uint32_t K256[64] = {
 static inline void sha256_block(Sha256 *s, const uint8_t *p)
 {
     uint32_t w[64];
-    for (size_t i = 0; i < 16; i++) {
+    for (size_t i = 0; i < 16; i++) { /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
         const uint8_t *q = p + 4 * i;
         w[i] = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | (uint32_t)q[3];
     }
-    for (int i = 16; i < 64; i++) {
+    for (int i = 16; i < 64; i++) { /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
         uint32_t s0 = ROR32(w[i - 15], 7) ^ ROR32(w[i - 15], 18) ^ (w[i - 15] >> 3);
         uint32_t s1 = ROR32(w[i - 2], 17) ^ ROR32(w[i - 2], 19) ^ (w[i - 2] >> 10);
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;

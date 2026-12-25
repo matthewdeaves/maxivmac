@@ -1,7 +1,10 @@
 // DiskSnapshots: writes go to a throw-away copy, never to the image.
 #include <doctest/doctest.h>
 
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -9,6 +12,12 @@
 #include <string>
 
 #include "storage/disk_snapshot.h"
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 namespace
 {
@@ -132,6 +141,46 @@ TEST_CASE("disk snapshot: an image longer than one read is copied whole")
 	CHECK(got == whole);
 	fclose(f);
 }
+
+#ifndef _WIN32
+TEST_CASE("disk snapshot: inserting again makes no second copy")
+{
+	TempImage img;
+	std::string err;
+	DiskSnapshots snaps;
+	auto insert = [&] {
+		FILE *f = snaps.open(img.path.string(), &err);
+		REQUIRE(f != nullptr);
+		fclose(f);
+		int held = 0; // descriptors in use: a second copy would hold one more
+		for (int fd = 0; fd < 1024; fd++) held += fcntl(fd, F_GETFD) != -1;
+		return held;
+	};
+	const int first = insert();
+	CHECK(insert() == first);
+}
+
+TEST_CASE("disk snapshot: a copy that cannot be written is an error, not a short disk")
+{
+	TempImage img;
+	// a whole number of reads: the last one is empty, so a failed write is not
+	// found again by the flush after the loop
+	std::ofstream(img.path, std::ios::binary) << std::string(3 * 64 * 1024, 'x');
+	rlimit old{};
+	REQUIRE(getrlimit(RLIMIT_FSIZE, &old) == 0);
+	const auto before = std::signal(SIGXFSZ, SIG_IGN);
+	rlimit small = old;
+	small.rlim_cur = 100'000;
+	REQUIRE(setrlimit(RLIMIT_FSIZE, &small) == 0);
+	DiskSnapshots snaps;
+	std::string err;
+	FILE *f = snaps.open(img.path.string(), &err);
+	setrlimit(RLIMIT_FSIZE, &old);
+	std::signal(SIGXFSZ, before);
+	CHECK(f == nullptr);
+	CHECK(err == std::string("cannot copy image: ") + std::strerror(EFBIG));
+}
+#endif
 
 #ifndef _WIN32
 TEST_CASE("disk snapshot: an image that cannot be read is an error, not an empty disk")

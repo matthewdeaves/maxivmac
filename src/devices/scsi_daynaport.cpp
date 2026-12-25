@@ -132,7 +132,7 @@ scsi::Step DaynaPortTarget::command(uint8_t lun, std::span<const uint8_t> cdb)
 {
 	loseInFlight();
 	cdb_.fill(0); // mull-ignore: cxx_remove_void_call, every CDB has the six bytes that are read
-	std::copy_n(cdb.begin(), std::min(cdb.size(), cdb_.size()), cdb_.begin());
+	std::copy_n(cdb.begin(), std::min(cdb.size(), cdb_.size()), cdb_.begin()); // mull-ignore: cxx_replace_scalar_call, only a sanitizer sees the difference: the six bytes that are read stay the same
 	// Sense data lasts until the next command, except INQUIRY and REQUEST SENSE
 	// which leave it alone (SPC).
 	if (cdb_[0] != kRequestSense && cdb_[0] != kInquiry) sense_ = 0;
@@ -283,7 +283,7 @@ scsi::Step DaynaPortTarget::getMac()
 {
 	std::copy(mac_.begin(), mac_.end(), buf_.begin());
 	const uint32_t lost = rxDropped();
-	for (int i = 0; i < 4; i++) buf_[14 + i] = uint8_t(lost >> (24 - 8 * i));
+	for (int i = 0; i < 4; i++) buf_[14 + i] = uint8_t(lost >> (24 - 8 * i)); // mull-ignore: cxx_init_const,cxx_lt_to_le, byte 14 is zero below 16 million frames and byte 18 is not sent
 	// 18 = 6 (MAC) + 3 * 4 (counters): the record BlueSCSI-v2 calls
 	// RETRIEVE_STATS.  Hardware returns all of it even for the diagnostics'
 	// size-six CDB, and so does the donor.
@@ -313,7 +313,7 @@ scsi::Step DaynaPortTarget::setMulticast(size_t size)
 	if (size > kBufSize || size % 6) return error(kIllegalRequest); // mull-ignore: cxx_gt_to_ge, the limit is not a multiple of 6 and is refused either way
 	if (!size) // no data phase: an empty list
 	{
-		length_ = 0;
+		length_ = 0; // mull-ignore: cxx_assign_const, one byte is no address either
 		return dataOutDone();
 	}
 	return dataOut(size);

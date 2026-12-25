@@ -801,6 +801,16 @@ TEST_CASE("daynaport: raw WRITE accepts the shortest and the longest frame")
 	r.finish(0);
 }
 
+TEST_CASE("daynaport: GET MAC counts more than 255 frames lost")
+{
+	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
+	r.enable();
+	for (int i = 0; i < 364; i++) r.eth->inject(makeFrame(60, 1)); // 300 overflow the 64-frame queue
+	r.read(0x08, 1524, 0xC0, 21 * 70);
+	Bytes m = r.read(0x09, 6, 0, 18);
+	CHECK(Bytes(m.begin() + 14, m.end()) == Bytes({0, 0, 1, 44})); // big-endian 300
+}
+
 TEST_CASE("daynaport: the multicast list is what was sent, 64 addresses at most")
 {
 	const DaynaPortTarget::Mac first = {0x09, 0, 0, 0, 0, 1};
