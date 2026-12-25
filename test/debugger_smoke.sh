@@ -187,8 +187,10 @@ echo "=============================="
 SERVER_PID=""
 cleanup() {
     # only our own socket: a glob would delete the sockets of every other running emulator
-    [ -n "$SERVER_PID" ] && rm -f "/tmp/maxivmac-dbg-${SERVER_PID}.sock"
-    [ -n "$SERVER_PID" ] && kill $SERVER_PID 2>/dev/null || true
+    if [ -n "$SERVER_PID" ]; then
+        rm -f "/tmp/maxivmac-dbg-${SERVER_PID}.sock"
+        kill "$SERVER_PID" 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT
 
@@ -212,7 +214,7 @@ SERVER_PID=$!
 
 # Wait for socket to appear
 SOCK="/tmp/maxivmac-dbg-${SERVER_PID}.sock"
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
     [ -S "$SOCK" ] && break
     sleep 0.1
 done

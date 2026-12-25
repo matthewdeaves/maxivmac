@@ -1664,6 +1664,15 @@ static void drain(int fd, void (*handle)(uint8_t *), uint8_t *buf)
     }
 }
 
+/* What had arrived when SIGUSR1 did, so that it is counted; bounded, so a
+   flood cannot hold the counters back */
+static void drain_arrived(uint8_t *buf)
+{
+    struct pollfd in = {g_sock, POLLIN, 0};
+    for (int k = 0; k < 64 && poll(&in, 1, 0) > 0; k++)
+        drain(g_sock, handle_udp, buf);
+}
+
 /* False when a port has failed and the hub cannot go on. */
 static bool serve(const struct pollfd *pf, int npf, uint8_t *buf)
 {
@@ -1700,6 +1709,7 @@ static bool serve(const struct pollfd *pf, int npf, uint8_t *buf)
         }
         if (g_dump) {
             g_dump = 0;
+            drain_arrived(buf);
             print_stats(stderr);
         }
     }

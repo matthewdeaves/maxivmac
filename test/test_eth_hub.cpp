@@ -439,6 +439,14 @@ TEST_CASE("eth hub: keepalive hellos do not depend on poll() (the emulation tick
 	CHECK(h->stats().hellos >= 4);
 }
 
+/* Time passes in these as hellos arrive: one every keepaliveMs. */
+static void awaitHellos(FakeHub &hub, int n)
+{
+	std::vector<uint8_t> d;
+	for (int i = 0; i < n; i++)
+		REQUIRE(hub.recv(d));
+}
+
 TEST_CASE("eth hub: the keyed hello thread stops with the backend")
 {
 	FakeHub hub;
@@ -447,9 +455,13 @@ TEST_CASE("eth hub: the keyed hello thread stops with the backend")
 		o.keepaliveMs = 20;
 		o.key = bytes("correct horse battery staple");
 		auto h = make(hub, o);
-		std::this_thread::sleep_for(std::chrono::milliseconds(80));
-	} // destructor joins the thread; a hang or a crash here fails the test
-	CHECK(true);
+		awaitHellos(hub, 3);
+	} // destructor joins the thread
+	std::vector<uint8_t> d;
+	while (::recv(hub.fd, nullptr, 0, 0) >= 0)
+	{
+	}						  // what was already on its way
+	CHECK_FALSE(hub.recv(d)); // and nothing after it
 }
 
 TEST_CASE("eth hub: stopping does not wait for the next keepalive")
@@ -460,7 +472,7 @@ TEST_CASE("eth hub: stopping does not wait for the next keepalive")
 		EthHub::Options o;
 		o.keepaliveMs = 20000;
 		auto h = make(hub, o);
-		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		awaitHellos(hub, 1);
 	}
 	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 }
@@ -474,7 +486,8 @@ TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an an
 		o.hintAfterMs = 100;
 		o.key = bytes("correct horse battery staple");
 		auto h = make(hub, o);
-		for (int i = 0; i < 40 && !h->stats().keyHint; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		for (int i = 0; i < 100 && !h->stats().keyHint; i++)
+			awaitHellos(hub, 1);
 		CHECK(h->stats().keyHint);
 	}
 	{
@@ -484,13 +497,12 @@ TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an an
 		o.hintAfterMs = 100;
 		o.key = bytes("correct horse battery staple");
 		auto h = make(hub, o);
-		std::vector<uint8_t> d;
-		REQUIRE(hub.recv(d));
+		awaitHellos(hub, 1);
 		hub.sendTo(hub.lastFrom, {});
-		for (int i = 0; i < 40; i++)
+		for (int i = 0; i < 8; i++) // past hintAfterMs
 		{
+			awaitHellos(hub, 1);
 			h->poll();
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
 		CHECK_FALSE(h->stats().keyHint);
 	}
@@ -500,7 +512,7 @@ TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an an
 		o.keepaliveMs = 20;
 		o.hintAfterMs = 50;
 		auto h = make(hub, o);
-		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		awaitHellos(hub, 6);
 		CHECK_FALSE(h->stats().keyHint);
 	}
 }
@@ -529,10 +541,9 @@ TEST_CASE("eth hub: an answer that arrives while poll() is not being called stil
 	o.hintAfterMs = 150;
 	o.key = bytes("correct horse battery staple");
 	auto h = make(hub, o);
-	std::vector<uint8_t> d;
-	REQUIRE(hub.recv(d));
+	awaitHellos(hub, 1);
 	hub.sendTo(hub.lastFrom, {});
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	awaitHellos(hub, 12); // past hintAfterMs
 	CHECK_FALSE(h->stats().keyHint);
 }
 

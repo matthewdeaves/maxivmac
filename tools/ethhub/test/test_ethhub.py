@@ -55,6 +55,7 @@ class Hub:
             raise RuntimeError("hub did not start: %r" % line)
         self.addr = ("127.0.0.1", int(m.group(1)))
         self.socks = []
+        RUNNING.append(self)
 
     def _write_clock(self):
         with open(self.clockpath + ".new", "w") as f:
@@ -98,6 +99,7 @@ class Hub:
         raise RuntimeError("no stats")
 
     def stop(self):
+        RUNNING.remove(self)
         for s in self.socks:
             s.close()
         self.p.send_signal(signal.SIGTERM)
@@ -131,9 +133,18 @@ def drain(*socks):
             pass
 
 
-def settle(*socks):
-    """Wait until the hub has processed everything sent so far (loopback FIFO)."""
-    time.sleep(0.15)
+RUNNING = []  # the hubs of the current test, for settle()
+
+
+def settle():
+    """Wait until the hubs have processed everything sent so far: a hub reads
+    what has arrived before it answers SIGUSR1.  Twice, for what one hub
+    passes on to another."""
+    for h in [h for h in RUNNING if h.p.poll() is None] * 2:
+        if h.p.stderr:  # its counters cannot be read
+            time.sleep(0.15)
+        else:
+            h.stats()
 
 
 class HubBase(unittest.TestCase):
@@ -370,7 +381,7 @@ class HubTest(HubBase):
                 time.sleep(0.02)
         self.assertGreater(sent, 5000)
         # still alive and sane
-        time.sleep(0.2)
+        settle()
         drain(a, b, c)
         f = frame(BCAST, mac(100))  # a MAC the fuzz never used (mac-move=deny is the default)
         h.send(a, f)
@@ -428,11 +439,13 @@ class HubTest(HubBase):
         h1 = self.start()
         a = h1.client()
         h1.send(a, b"")
-        h2 = Hub("--connect", "127.0.0.1:%d" % h1.addr[1], "--client-timeout", "2")
+        h2 = Hub("--connect", "127.0.0.1:%d" % h1.addr[1], "--client-timeout", "2", clock=True)
         self.addCleanup(lambda: self.assertEqual(h2.stop()[0], 0))
         b = h2.client()
         h2.send(b, b"")
-        time.sleep(1.0)  # uplink hello registers h2 at h1
+        deadline = time.time() + 15
+        while h1.stats()["clients"] < 2 and time.time() < deadline:  # h2's uplink hello
+            pass
         f = frame(BCAST, mac(1))
         h1.send(a, f)
         self.assertEqual(recv(b), f)
@@ -440,7 +453,7 @@ class HubTest(HubBase):
         h2.send(b, g)
         self.assertEqual(recv(a), g)
         # the pinned uplink survives longer than h2's client timeout
-        time.sleep(3.5)
+        h2.advance(4)
         h2.send(b, b"")
         settle()
         h1.send(a, f)
@@ -713,11 +726,11 @@ class HardeningTest(HubBase):
     # -- client table ---------------------------------------------------------------
 
     def test_full_table_evicts_idle_client(self):
-        h = self.start("--max-clients", "2", "--live-window", "1")
+        h = self.start("--max-clients", "2", "--live-window", "1", clock=True)
         a, b, c = h.client(), h.client(), h.client()
         h.send(a, frame(BCAST, mac(1)))
         h.send(b, b"")
-        time.sleep(2.2)
+        h.advance(3)
         h.send(b, b"")  # b is live, a idle: a is the victim
         h.send(c, b"")
         settle()
@@ -1131,7 +1144,7 @@ class HardeningTest(HubBase):
         settle()
         for i in range(300):  # macof from the TAP side
             t.sendto(frame(BCAST, b"\x02\x09\x00\x00" + struct.pack(">H", i)), h.addr)
-        time.sleep(0.5)
+        settle()
         drain(a, c, t)
         st = h.stats()
         self.assertEqual(st["macs"], 3 + 16)
@@ -1144,7 +1157,7 @@ class HardeningTest(HubBase):
     def test_guests_can_evict_quiet_trunk_entries_but_not_fresh_ones(self):
         p2 = free_port()
         h = self.start("--max-macs", "8", "--max-macs-per-trunk", "8", "--live-window", "2",
-                       "--trunk", "127.0.0.1:%d" % p2)
+                       "--trunk", "127.0.0.1:%d" % p2, clock=True)
         a = h.client()
         h.send(a, b"")
         t = self.trunk(h, p2)
@@ -1154,7 +1167,7 @@ class HardeningTest(HubBase):
         h.send(a, frame(BCAST, mac(1)))  # the table is full of fresh trunk entries
         settle()
         self.assertEqual(h.stats()["dropped_macfull"], 1)
-        time.sleep(3.5)
+        h.advance(4)
         h.send(a, frame(BCAST, mac(1)))
         settle()
         st = h.stats()

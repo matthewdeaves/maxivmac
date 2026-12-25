@@ -22,7 +22,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NET="$HERE/../net"
 . "$NET/lib.sh"
 OUT="${1:-${E2E_DISK:-$PWD/e2e-guest.hfs}}"
-[ -n "${BOMBERTALK_68K:-}" ] && [ -f "$BOMBERTALK_68K" ] || skip "BomberTalk 68k MacBinary not found (set \$BOMBERTALK_68K)"
+{ [ -n "${BOMBERTALK_68K:-}" ] && [ -f "$BOMBERTALK_68K" ]; } || skip "BomberTalk 68k MacBinary not found (set \$BOMBERTALK_68K)"
 mkdir -p "$CACHE"
 [ -f "$NET_DISK" ] || "$NET/prep-disk.sh" "$NET_DISK" || exit $?   # reused when it exists (delete it to rebuild)
 APPS="$CACHE/e2e-apps"

@@ -57,7 +57,8 @@ if [ "$MODEL" != MacPlus ]; then
 fi
 
 cp "$NET_DISK" "$WORK/disk.hfs"
-"$EMU" --headless --silent --model=$MODEL --rom="$ROM" \
+# shellcheck disable=SC2086 # several options in one variable
+"$EMU" --headless --silent --model="$MODEL" --rom="$ROM" \
     --scsi4=daynaport --eth=slirp --diag=scsi $SPEED ${MAXIVMAC_ARGS:-} \
     --dbg-script="$WORK/ping.dbg" "$WORK/disk.hfs" \
     > "$MAXIVMAC_OUT_DIR/ping.out" 2> "$MAXIVMAC_OUT_DIR/ping.err"

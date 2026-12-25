@@ -12,6 +12,8 @@ if(DEFINED ENV{MUTANTS_SINCE})
 endif()
 file(WRITE ${BIN}/mull.yml "${config}")
 set(ENV{MULL_CONFIG} ${BIN}/mull.yml)
+# Mull looks through all files that git does not ignore, and finds no change at all, without a word, when one vanishes meanwhile: hide the build
+file(WRITE ${BIN}/.gitignore "*\n")
 file(REMOVE ${BIN}/mutants.sqlite ${BIN}/cache.sqlite)
 file(WRITE ${BIN}/settings.cmake "
 set(CMAKE_C_COMPILER clang-19 CACHE STRING \"\")

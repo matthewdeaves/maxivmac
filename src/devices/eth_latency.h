@@ -86,7 +86,6 @@ public:
 
 	uint64_t latency() const { return latency_; }
 	size_t held() const { return held_.size(); }
-	EthernetBackend &inner() { return *inner_; }
 
 private:
 	struct Held

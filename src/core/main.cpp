@@ -551,12 +551,6 @@ void ProgramEarlyInit(int argc, char *argv[])
 	/* Apply --diag= early so device init can log */
 	ApplyDiagFlags(s_launchConfig.diagSubsystems);
 
-	if (s_launchConfig.modelExplicit && !s_launchConfig.macFilePath.empty())
-	{
-		fprintf(stderr, "Error: --model and a .mac file cannot be used together\n");
-		std::exit(kExitBadUsage);
-	}
-
 	if (s_launchConfig.help)
 	{
 		PrintUsage(argv[0]);

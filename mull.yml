@@ -4,10 +4,13 @@
 # script_cond.cpp is not here: only test/scripts reach it, and those need a ROM and take
 # minutes, which is too slow to run once a mutant.  Its `once`, its `recent` window and its
 # check of a handler's command were each broken by hand once, and the script tests failed.
+# tools/ethhub/ethhub.c is not here either: its tests are Python driving the built program,
+# and Mull only sees the mutants of the test program it runs itself.
 mutators: [cxx_all, cxx_logical]
 includePaths:
   - src/core/option_parse\.h
   - src/core/config_loader\.cpp
+  - src/core/guest_log_format\.cpp
   - src/devices/eth_spec\.cpp
   - src/devices/eth_hub\.cpp
   - src/devices/eth_hub_auth\.cpp

@@ -63,7 +63,7 @@ check_prep() {
     need_tool hmount "hfsutils; set MAXIVMAC_HFSUTILS"
     need_tool hcopy; need_tool hls; need_tool humount; need_tool unar; need_tool xattr
     need_file "base System 6.0.8 disk" "$BASE_DISK" MAXIVMAC_BASE_DISK
-    [ -n "${MAXIVMAC_DAYNA_INSTALLER:-}" ] && [ -f "$MAXIVMAC_DAYNA_INSTALLER" ] || skip "Dayna installer not found (set \$MAXIVMAC_DAYNA_INSTALLER)"
-    [ -n "${MAXIVMAC_MACTCP:-}" ] && [ -f "$MAXIVMAC_MACTCP" ] || skip "MacTCP not found (set \$MAXIVMAC_MACTCP)"
-    [ -n "${MAXIVMAC_PING:-}" ] && [ -f "$MAXIVMAC_PING" ] || skip "MacTCP Ping not found (set \$MAXIVMAC_PING)"
+    { [ -n "${MAXIVMAC_DAYNA_INSTALLER:-}" ] && [ -f "$MAXIVMAC_DAYNA_INSTALLER" ]; } || skip "Dayna installer not found (set \$MAXIVMAC_DAYNA_INSTALLER)"
+    { [ -n "${MAXIVMAC_MACTCP:-}" ] && [ -f "$MAXIVMAC_MACTCP" ]; } || skip "MacTCP not found (set \$MAXIVMAC_MACTCP)"
+    { [ -n "${MAXIVMAC_PING:-}" ] && [ -f "$MAXIVMAC_PING" ]; } || skip "MacTCP Ping not found (set \$MAXIVMAC_PING)"
 }

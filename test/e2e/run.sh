@@ -39,20 +39,20 @@ die() { echo "ERROR $*" >&2; exit 1; }
 
 ROM="${MAXIVMAC_ROM:-}"
 [ -z "$ROM" ] && for c in "$REPO/data/roms/MacPlus.ROM" "$REPO/extras/roms/vMac.ROM"; do [ -f "$c" ] && ROM="$c" && break; done
-[ -n "$ROM" ] && [ -f "$ROM" ] || skip "Mac Plus ROM not found (set \$MAXIVMAC_ROM)"
-[ -n "${E2E_DISK:-}" ] && [ -f "$E2E_DISK" ] || skip "guest disk not found (set \$E2E_DISK; see docs/features/NETWORKING_E2E.md)"
+{ [ -n "$ROM" ] && [ -f "$ROM" ]; } || skip "Mac Plus ROM not found (set \$MAXIVMAC_ROM)"
+{ [ -n "${E2E_DISK:-}" ] && [ -f "$E2E_DISK" ]; } || skip "guest disk not found (set \$E2E_DISK; see docs/features/NETWORKING_E2E.md)"
 command -v docker >/dev/null 2>&1 || skip "docker not found"
 docker info >/dev/null 2>&1 || skip "docker daemon not reachable"
 RUNGS=("$@"); [ ${#RUNGS[@]} -gt 0 ] || RUNGS=(r1 r2 r3)
 NEEDS_IMAGE=1; [ -n "${E2E_IMAGE:-}" ] && NEEDS_IMAGE=0
 if [ $NEEDS_IMAGE = 1 ]; then
-    [ -n "${PEERTALK_DIR:-}" ] && [ -f "$PEERTALK_DIR/CMakeLists.txt" ] || skip "PeerTalk checkout not found (set \$PEERTALK_DIR)"
-    [ -n "${CLOG_DIR:-}" ] && [ -f "$CLOG_DIR/CMakeLists.txt" ] || skip "clog not found (set \$CLOG_DIR)"
+    { [ -n "${PEERTALK_DIR:-}" ] && [ -f "$PEERTALK_DIR/CMakeLists.txt" ]; } || skip "PeerTalk checkout not found (set \$PEERTALK_DIR)"
+    { [ -n "${CLOG_DIR:-}" ] && [ -f "$CLOG_DIR/CMakeLists.txt" ]; } || skip "clog not found (set \$CLOG_DIR)"
     command -v rsync >/dev/null 2>&1 || skip "rsync not found"
 fi
 
 OUT="${E2E_OUT:-$PWD/e2e-out/$(date +%Y%m%d-%H%M%S)}"
-mkdir -p "$OUT" && chmod 777 "$OUT" || die "cannot create $OUT"
+{ mkdir -p "$OUT" && chmod 777 "$OUT"; } || die "cannot create $OUT"
 # Staging lives under the output directory, not $TMPDIR: with Colima/Docker Desktop only
 # some host paths (the home directory) are visible to the Docker VM, and bind mounts of
 # anything else silently turn into empty directories.
