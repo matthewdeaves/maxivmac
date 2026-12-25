@@ -346,6 +346,21 @@ untypable() {
     fi
 }
 
+# Numbers at the edge of 32 bits: none may be cut short or send a loop round.
+big_numbers() {
+    OUT="$(printf 'find $FFFFFFF0 $FFFFFFFF DEADBEEF\nbreak #5000000000\ndelete 4294967297\nquit\n' |
+        ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" --debugger 2>&1)"
+    RC=$?
+    if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'instruction #5000000000' &&
+        echo "$OUT" | grep -q 'with id 4294967297'; then
+        echo "PASS  numbers past 32 bits are taken as written"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL  numbers past 32 bits are taken as written (exit $RC): $OUT"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # MAXIVMAC_SCRIPT_PART=commands: only the above, each command of the debugger
 # once.  For builds too slow for the whole file (CI's sanitizer build).
 if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
@@ -353,6 +368,7 @@ if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
     breakpoint_commands
     long_times
     untypable
+    big_numbers
     summary
     exit
 fi
@@ -997,5 +1013,6 @@ command_forms
 breakpoint_commands
 long_times
 untypable
+big_numbers
 doc_examples "$names"
 summary

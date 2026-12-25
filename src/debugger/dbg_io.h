@@ -13,6 +13,14 @@
 #include <memory>
 #include <string>
 
+/* The compiler checks the arguments against the format (member functions
+   count `this` as the first). */
+#if defined(__GNUC__)
+#define DBG_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
+#else
+#define DBG_PRINTF(fmt, args)
+#endif
+
 class DbgIO
 {
 public:
@@ -22,7 +30,7 @@ public:
 	virtual bool readLine(char *buf, size_t len) = 0;
 
 	/* Formatted write — printf semantics. */
-	virtual void write(const char *fmt, ...) = 0;
+	virtual void write(const char *fmt, ...) DBG_PRINTF(2, 3) = 0;
 
 	/* va_list variant of write(). */
 	virtual void vwrite(const char *fmt, std::va_list ap) = 0;

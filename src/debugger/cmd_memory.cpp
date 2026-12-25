@@ -543,8 +543,10 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 	int maxFound = 64;
 	uint32_t patLen = static_cast<uint32_t>(pattern.size());
 
-	for (uint32_t addr = start; addr + patLen <= end && found < maxFound; ++addr)
+	/* 64 bits: at the top of the address space addr + patLen does not wrap */
+	for (uint64_t at = start; at + patLen <= end && found < maxFound; ++at)
 	{
+		const uint32_t addr = static_cast<uint32_t>(at);
 		bool match = true;
 		for (uint32_t j = 0; j < patLen; ++j)
 		{

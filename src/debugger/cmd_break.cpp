@@ -159,20 +159,20 @@ static bool AddInsnBreak(Debugger &dbg, const std::vector<Token> &args)
 	}
 
 	if (!NoMoreArgs(dbg, args, numIdx + 1)) return false;
-	uint32_t n = args[numIdx].numValue;
+	InstructionCount n = args[numIdx].numValue;
 	if (negative)
 	{
 		if (n > g_instructionCount)
 		{
-			ScriptFailure(dbg, "Error: offset %u exceeds current insn count %" PRIu64, n,
+			ScriptFailure(dbg, "Error: offset %" PRIu64 " exceeds current insn count %" PRIu64, n,
 						  g_instructionCount);
 			return false;
 		}
-		n = static_cast<uint32_t>(g_instructionCount - n);
-		dbg.io().write("(resolved to instruction #%u)\n", n);
+		n = g_instructionCount - n;
+		dbg.io().write("(resolved to instruction #%" PRIu64 ")\n", n);
 	}
 	uint32_t id = dbg.setInsnBreak(n);
-	dbg.io().write("Breakpoint %u at instruction #%u\n", id, n);
+	dbg.io().write("Breakpoint %u at instruction #%" PRIu64 "\n", id, n);
 	return false;
 }
 
@@ -364,6 +364,12 @@ void CmdAwatch(Debugger &dbg, const std::vector<Token> &args)
 	DoWatch(dbg, args, 'A');
 }
 
+/* The id a command names; 0, which nothing has, when it is too large for one. */
+static uint32_t IdOf(const Token &t)
+{
+	return t.numValue > UINT32_MAX ? 0 : static_cast<uint32_t>(t.numValue);
+}
+
 void CmdDelete(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
@@ -402,10 +408,10 @@ void CmdDelete(Debugger &dbg, const std::vector<Token> &args)
 	if (args[0].isNumber())
 	{
 		if (!NoMoreArgs(dbg, args, 1)) return;
-		if (dbg.deleteById(args[0].numValue))
-			dbg.io().write("Deleted %u\n", args[0].numValue);
+		if (dbg.deleteById(IdOf(args[0])))
+			dbg.io().write("Deleted %" PRIu64 "\n", args[0].numValue);
 		else
-			ScriptFailure(dbg, "No breakpoint/watchpoint with id %u", args[0].numValue);
+			ScriptFailure(dbg, "No breakpoint/watchpoint with id %" PRIu64, args[0].numValue);
 		return;
 	}
 	ScriptError(dbg, "Usage: delete [<id>]");
@@ -419,10 +425,10 @@ void CmdDisable(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 	if (!NoMoreArgs(dbg, args, 1)) return;
-	if (dbg.enableById(args[0].numValue, false))
-		dbg.io().write("Disabled %u\n", args[0].numValue);
+	if (dbg.enableById(IdOf(args[0]), false))
+		dbg.io().write("Disabled %" PRIu64 "\n", args[0].numValue);
 	else
-		ScriptFailure(dbg, "No breakpoint/watchpoint with id %u", args[0].numValue);
+		ScriptFailure(dbg, "No breakpoint/watchpoint with id %" PRIu64, args[0].numValue);
 }
 
 void CmdEnable(Debugger &dbg, const std::vector<Token> &args)
@@ -433,10 +439,10 @@ void CmdEnable(Debugger &dbg, const std::vector<Token> &args)
 		return;
 	}
 	if (!NoMoreArgs(dbg, args, 1)) return;
-	if (dbg.enableById(args[0].numValue, true))
-		dbg.io().write("Enabled %u\n", args[0].numValue);
+	if (dbg.enableById(IdOf(args[0]), true))
+		dbg.io().write("Enabled %" PRIu64 "\n", args[0].numValue);
 	else
-		ScriptFailure(dbg, "No breakpoint/watchpoint with id %u", args[0].numValue);
+		ScriptFailure(dbg, "No breakpoint/watchpoint with id %" PRIu64, args[0].numValue);
 }
 
 void CmdCommands(Debugger &dbg, const std::vector<Token> &args)

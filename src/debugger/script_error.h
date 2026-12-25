@@ -8,6 +8,8 @@
 */
 #pragma once
 
+#include "debugger/dbg_io.h"
+
 #include <cstddef>
 #include <vector>
 
@@ -15,11 +17,11 @@ class Debugger;
 struct Token;
 
 /* The command is written wrongly or cannot be understood (kExitBadUsage). */
-void ScriptError(Debugger &dbg, const char *fmt, ...);
+void ScriptError(Debugger &dbg, const char *fmt, ...) DBG_PRINTF(2, 3);
 
 /* The command is fine but what it asked for did not happen
    (kExitScriptFailed). */
-void ScriptFailure(Debugger &dbg, const char *fmt, ...);
+void ScriptFailure(Debugger &dbg, const char *fmt, ...) DBG_PRINTF(2, 3);
 
 /* True when nothing follows args[idx - 1]; otherwise a ScriptError naming the
    word the command has no use for. */
