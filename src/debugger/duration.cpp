@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <optional>
 
 /* a * b without wrap-around; false on overflow. */
 static bool MulFits(uint64_t a, uint64_t b, uint64_t &out)
@@ -106,6 +107,16 @@ bool IsDurationUnit(std::string_view u)
 	return u == "s" || u == "ms" || u == "t" || u == "M" || u == "k" || u == "K" || u == "c";
 }
 
+/* A number followed by a unit word: nothing when the word is no unit.  A unit
+   was given, so an overflowing value is an error, not "number, then junk". */
+static std::optional<bool> ParseUnit(uint64_t n, const std::string &u, uint64_t unitsPerSecond,
+									 uint64_t unitsPerTick, uint64_t &out)
+{
+	if (u == "t") return unitsPerTick != 0 && MulFits(n, unitsPerTick, out);
+	if (!IsDurationUnit(u)) return std::nullopt;
+	return ParseDuration(std::to_string(n) + u, unitsPerSecond, out);
+}
+
 bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 						 uint64_t unitsPerSecond, uint64_t &out, size_t &used,
 						 uint64_t unitsPerTick)
@@ -125,19 +136,10 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 	const Token *next = idx + 1 < toks.size() ? &toks[idx + 1] : nullptr; // mull-ignore: one past the end, only a sanitizer sees it
 	if (next && next->isWord()) // mull-ignore: cxx_replace_scalar_call, no other kind of token spells a unit
 	{
-		const std::string &u = next->text;
-		if (u == "t")
+		if (const auto ok = ParseUnit(t.numValue, next->text, unitsPerSecond, unitsPerTick, out))
 		{
-			if (unitsPerTick == 0 || !MulFits(t.numValue, unitsPerTick, out)) return false;
-			used = 2;
-			return true;
-		}
-		if (IsDurationUnit(u))
-		{
-			/* a unit was given: an overflowing value is an error, not "number, then junk" */
-			if (!ParseDuration(std::to_string(t.numValue) + u, unitsPerSecond, out)) return false;
-			used = 2;
-			return true;
+			used = *ok ? 2 : 0;
+			return *ok;
 		}
 	}
 	/* "5x" is a mistyped unit, not 5 units followed by a word */

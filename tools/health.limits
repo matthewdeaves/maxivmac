@@ -3,7 +3,7 @@
 
 src/config/mac_file.cpp ParseMacFileFromString 24 112 # upstream's code
 src/core/config_loader.cpp BuildMachineConfig 15 86 # upstream's code
-src/core/config_loader.cpp ParseCommandLine 24 43 # upstream's code
+src/core/config_loader.cpp ParseCommandLine 23 43 # upstream's code
 src/core/extfs_log.cpp extfsLogTrap 17 63 # upstream's code
 src/core/extfs_log.cpp flatPBType 25 34 # upstream's code
 src/core/extfs_log.cpp flatTrapName 23 56 # upstream's code
