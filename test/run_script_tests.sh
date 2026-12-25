@@ -21,6 +21,8 @@ set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DIR" || exit 1
 EMU="${1:-$DIR/bld/macos/maxivmac}"
+# run() starts it from another directory
+case "$EMU" in /*) ;; *) EMU="$DIR/$EMU" ;; esac
 ROM="${MAXIVMAC_TEST_ROM:-$DIR/data/roms/MacPlus.ROM}"
 ROM_SE="${MAXIVMAC_TEST_ROM_SE:-$DIR/data/roms/MacSE.ROM}"
 RUN_MODEL=MacPlus  # model and ROM of run()/run_many(); the SE test switches them
