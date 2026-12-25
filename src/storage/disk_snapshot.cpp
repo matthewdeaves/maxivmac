@@ -80,6 +80,11 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 	// The streams share one file offset and one set of bytes: none may keep
 	// its own buffer of either.  And the copy left the offset at its end.
 	(void)setvbuf(f, nullptr, _IONBF, 0);
-	rewind(f);
+	// Mutant let through: a seek to the start of an open regular file does not fail
+	if (fseek(f, 0, SEEK_SET) != 0) // mull-ignore: cxx_ne_to_eq
+	{
+		(void)fclose(f);
+		return fail("fseek");
+	}
 	return f;
 }
