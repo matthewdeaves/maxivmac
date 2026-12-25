@@ -103,13 +103,9 @@
 /* Keyed hello: 13 bytes (inside the 1..13 range no Ethernet frame can use, so it
  * can never be mistaken for a frame): magic, uint32 BE unix seconds, then the
  * first 8 bytes of HMAC-SHA256(key, "ethhub-hello-v1" || magic || seconds). */
-#define AUTH_MAGIC 0xE7
-#define AUTH_HELLO_LEN 13
-#define AUTH_TAG_LEN 8
-#define AUTH_CTX "ethhub-hello-v1"
+#define AUTH_HELLO_LEN HUB_HELLO_LEN
+#define AUTH_TAG_LEN HUB_HELLO_TAG_LEN
 #define DEF_AUTH_WINDOW 60
-#define KEY_MIN 16
-#define KEY_MAX 1024
 
 typedef struct {
     double tok;
@@ -310,34 +306,18 @@ static void pcap_write(const uint8_t *f, size_t len)
     pcap_flush();
 }
 
-#include "hmac_sha256.h"
+#include "hub_key.h"
 
 static HmacKey g_hkey, g_upkey; /* the hub's key; the key for --connect hellos (--connect-key) */
 static bool g_have_upkey;
 
 /* ---- authentication (keyed hello) ------------------------------------------ */
 
-static void auth_tag(const HmacKey *hk, const uint8_t hdr[5], uint8_t tag[AUTH_TAG_LEN])
-{
-    uint8_t msg[sizeof AUTH_CTX - 1 + 5], full[32];
-    memcpy(msg, AUTH_CTX, sizeof AUTH_CTX - 1);
-    memcpy(msg + sizeof AUTH_CTX - 1, hdr, 5);
-    hmac_fast(hk, msg, sizeof msg, full);
-    memcpy(tag, full, AUTH_TAG_LEN);
-    secure_zero(full, sizeof full);
-}
-
 static void auth_hello_make(const HmacKey *hk, uint8_t out[AUTH_HELLO_LEN])
 {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    uint32_t t = (uint32_t)ts.tv_sec;
-    out[0] = AUTH_MAGIC;
-    out[1] = (uint8_t)(t >> 24);
-    out[2] = (uint8_t)(t >> 16);
-    out[3] = (uint8_t)(t >> 8);
-    out[4] = (uint8_t)t;
-    auth_tag(hk, out, out + 5);
+    hub_hello_fill(hk, (uint32_t)ts.tv_sec, out);
 }
 
 static bool auth_hello_ok(const uint8_t *p)
@@ -349,7 +329,7 @@ static bool auth_hello_ok(const uint8_t *p)
     if (d < -g_auth_window || d > g_auth_window)
         return false;
     uint8_t tag[AUTH_TAG_LEN];
-    auth_tag(&g_hkey, p, tag);
+    hub_hello_tag(&g_hkey, p, tag);
     uint8_t diff = 0;
     for (int i = 0; i < AUTH_TAG_LEN; i++)
         diff |= (uint8_t)(tag[i] ^ p[5 + i]);
@@ -358,73 +338,27 @@ static bool auth_hello_ok(const uint8_t *p)
 
 static bool is_auth_hello_shape(const uint8_t *p, ssize_t n)
 {
-    return n == AUTH_HELLO_LEN && p[0] == AUTH_MAGIC;
+    return n == AUTH_HELLO_LEN && p[0] == HUB_HELLO_MAGIC;
 }
 
-/* The key file must be private to its owner (like an ssh key) and owned by the
- * user running the hub: the secret is all there is, so refuse to run with one
- * that others can read or write.  Opened non-blocking so a FIFO cannot hang us.
- * Rules shared with the emulator (eth_hub_auth.cpp): at most KEY_MAX + 2 bytes in
- * the file (a CR LF may follow the key), trailing CR/LF stripped, KEY_MIN..KEY_MAX
- * bytes left, nothing silently cut off. */
-static int key_check_file(int fd, const char *path, struct stat *st)
+/* `opt` is the option that named the file.  The rules are hub_key.h's. */
+static int load_key(const char *opt, const char *path, HmacKey *dst, size_t *len_out)
 {
-    if (fstat(fd, st) != 0 || !S_ISREG(st->st_mode))
-        fprintf(stderr, "--key-file %s: not a regular file\n", path);
-    else if (st->st_uid != geteuid())
-        fprintf(stderr,
-                "--key-file %s: owned by uid %u, not by the user running ethhub (uid %u); in a "
-                "container run "
-                "ethhub as the file's owner\n",
-                path, (unsigned)st->st_uid, (unsigned)geteuid());
-    else if (st->st_mode & 077)
-        fprintf(
-            stderr,
-            "--key-file %s: permissions %04o are too open (group/other can access it); chmod 600\n",
-            path, (unsigned)(st->st_mode & 0777));
-    else if (st->st_size > KEY_MAX + 2)
-        fprintf(stderr, "--key-file %s: longer than %d bytes\n", path, KEY_MAX);
-    else
-        return 0;
-    return -1;
-}
-
-static int load_key(const char *path, HmacKey *dst, size_t *len_out)
-{
-    uint8_t buf[KEY_MAX + 3];
-    int rc = -1;
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) {
-        perror(path);
+    uint8_t buf[HUB_KEY_BUF];
+    size_t len;
+    const char *fault = hub_key_load(path, geteuid(), buf, &len);
+    if (fault) {
+        fprintf(stderr, "%s %s: %s%s%s\n", opt, path, fault, errno ? ": " : "",
+                errno ? strerror(errno) : "");
         return -1;
     }
-    struct stat st;
-    if (key_check_file(fd, path, &st) == 0) {
-        ssize_t n = read(fd, buf, sizeof buf);
-        size_t len = n < 0 ? 0 : (size_t)n;
-        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-            len--;
-        if (n < 0)
-            perror(path);
-        else if (len > KEY_MAX)
-            fprintf(stderr, "--key-file %s: longer than %d bytes\n", path, KEY_MAX);
-        else if (len < KEY_MIN)
-            fprintf(stderr, "--key-file %s: key is %zu bytes, need at least %d\n", path, len,
-                    KEY_MIN);
-        else {
-            if (memcmp(buf, buf + 1, len - 1) == 0)
-                fprintf(stderr,
-                        "ethhub: WARNING: --key-file %s is the same byte repeated: anyone can "
-                        "guess it\n",
-                        path);
-            hmac_key_setup(dst, buf, len);
-            *len_out = len;
-            rc = 0;
-        }
-    }
-    close(fd);
-    secure_zero(buf, sizeof buf); /* the whole buffer: the key and whatever was trimmed */
-    return rc;
+    if (hub_key_is_one_byte_repeated(buf, len))
+        fprintf(stderr, "ethhub: WARNING: %s %s is the same byte repeated: anyone can guess it\n",
+                opt, path);
+    hmac_key_setup(dst, buf, len);
+    *len_out = len;
+    secure_zero(buf, sizeof buf);
+    return 0;
 }
 
 /* ---- hashing, LRU lists ---------------------------------------------------- */
@@ -1405,7 +1339,7 @@ static void usage(const char *p)
         "Wire format: one raw Ethernet frame (14..1514 bytes) per UDP datagram;\n"
         "empty datagram = hello/keepalive (13-byte keyed hello with --key-file).\n"
         "SIGUSR1 prints counters; SIGINT/SIGTERM prints them and exits.\n",
-        p, DEF_PORT, DEF_PORT, DEF_MAX_MACS_PER_TRUNK, DEF_MAX_PER_HELLO, KEY_MIN, KEY_MAX,
+        p, DEF_PORT, DEF_PORT, DEF_MAX_MACS_PER_TRUNK, DEF_MAX_PER_HELLO, HUB_KEY_MIN, HUB_KEY_MAX,
         DEF_AUTH_WINDOW, DEF_CLIENT_TIMEOUT, DEF_MAC_TIMEOUT, DEF_MAX_CLIENTS, HARD_MAX_CLIENTS,
         DEF_MAX_MACS, HARD_MAX_MACS, DEF_MAX_PER_IP, DEF_MAX_MACS_PER_CLIENT, DEF_LIVE_WINDOW,
         DEF_HINT_AFTER, DEF_RATE_FPS, DEF_RATE_BPS, DEF_FLOOD_BPS);
@@ -1803,7 +1737,7 @@ static int attach_ports(const Opts *o)
 /* Read the key files; false (and said why) if that cannot be done. */
 static bool load_keys(const Opts *o)
 {
-    if (o->key_path && load_key(o->key_path, &g_hkey, &g_key_len) < 0)
+    if (o->key_path && load_key("--key-file", o->key_path, &g_hkey, &g_key_len) < 0)
         return false;
     if (!o->connect_key_path)
         return true;
@@ -1812,7 +1746,7 @@ static bool load_keys(const Opts *o)
         return false;
     }
     g_have_upkey = true;
-    return load_key(o->connect_key_path, &g_upkey, &(size_t){0}) >= 0;
+    return load_key("--connect-key", o->connect_key_path, &g_upkey, &(size_t){0}) >= 0;
 }
 
 static void install_signals(void)

@@ -14,6 +14,7 @@
 #include "devices/eth_hub.h"
 #include "devices/eth_factory.h"
 #include "devices/scsi_daynaport.h"
+#include "../tools/ethhub/hub_key.h"
 #include "devices/scsi_factory.h"
 #include "eth_fake.h"
 
@@ -418,8 +419,35 @@ TEST_CASE("eth hub auth: --eth=hub:...,key=FILE reads the key; a bad key file me
 	CHECK(d.empty());
 }
 
-TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking, and a missing owner match is "
-		  "checked")
+TEST_CASE("eth hub auth: a key file must belong to the user who runs this")
+{
+	struct stat st = {};
+	st.st_mode = S_IFREG | 0600;
+	st.st_uid = 501;
+	st.st_size = 32;
+	CHECK(hub_key_file_fault(&st, 501) == nullptr);
+	const char *fault = hub_key_file_fault(&st, 502);
+	REQUIRE(fault != nullptr);
+	CHECK(std::string(fault).find("owned by another user") != std::string::npos);
+	st.st_uid = 0; // not even root's file, for anyone but root
+	CHECK(hub_key_file_fault(&st, 501) != nullptr);
+}
+
+/* and the loader asks about the user it is given: the hub and the emulator give
+   geteuid() */
+TEST_CASE("eth hub auth: a file of one's own is refused when asked for another user")
+{
+	const std::string path = writeKey("0123456789abcdef-secret", 0600, "owner");
+	uint8_t buf[HUB_KEY_BUF];
+	size_t len = 0;
+	CHECK(hub_key_load(path.c_str(), geteuid(), buf, &len) == nullptr);
+	CHECK(hub_key_load(path.c_str(), geteuid() + 1, buf, &len) != nullptr);
+	CHECK(len == 0);
+	CHECK(buf[0] == 0);
+	::unlink(path.c_str());
+}
+
+TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking")
 {
 	const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") +
 							 "/maxivmac_hubkey_fifo_" + std::to_string(::getpid());
@@ -481,6 +509,8 @@ TEST_CASE("eth hub: stopping does not wait for the next keepalive")
 		o.keepaliveMs = 20000;
 		auto h = make(hub, o);
 		awaitHellos(hub, 1);
+		// the keepalive thread has to be waiting, or there is nothing to wake
+		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 	}
 	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 }

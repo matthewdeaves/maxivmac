@@ -17,7 +17,7 @@ bool parsePort(std::string_view s, uint16_t &out)
 {
 	unsigned v = 0; // mull-ignore: cxx_init_const, an empty text leaves from_chars with an error
 	auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-	if (ec != std::errc() || p != s.data() + s.size() || v > 65535) return false;
+	if (ec != std::errc() || p != s.data() + s.size() || v == 0 || v > 65535) return false;
 	out = uint16_t(v);
 	return true;
 }
@@ -39,7 +39,7 @@ bool validIpv4(std::string_view s)
 	{
 		size_t j = s.find('.', i);
 		// Mutant let through: substr stops at the end, and a part has 3 characters at most
-		if (j == std::string_view::npos) j = s.size(); // mull-ignore: see above
+		if (j == std::string_view::npos) j = s.size(); // mull-ignore: cxx_assign_const, cxx_replace_scalar_call
 		unsigned v = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
 		std::string_view p = s.substr(i, j - i);
 		if (p.size() > 3) return false;

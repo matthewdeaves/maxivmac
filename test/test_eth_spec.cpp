@@ -132,6 +132,18 @@ TEST_CASE("eth spec: bad specs report an error")
 	CHECK(err.find("hostfwd") != std::string::npos);
 }
 
+TEST_CASE("eth spec: port 0 is no port, on either end of a forward")
+{
+	EthSpec s;
+	std::string err;
+	for (const char *bad : {"slirp,hostfwd=tcp::0-:80", "slirp,hostfwd=tcp::8080-:0",
+							"slirp,hostfwd=udp::0-10.0.2.15:53"})
+	{
+		CAPTURE(bad);
+		CHECK_FALSE(parseEthSpec(bad, s, err));
+	}
+}
+
 TEST_CASE("eth spec: nothing is silently dropped")
 {
 	EthSpec s;
@@ -286,4 +298,12 @@ TEST_CASE("config: a .mac file and the command line pass one validator")
 		spoil(bad);
 		CHECK_FALSE(CheckLaunchConfig(bad).empty());
 	}
+}
+
+TEST_CASE("eth spec: an address is read from its own characters only")
+{
+	std::array<uint8_t, 6> mac{};
+	const std::string_view longer = "02:00:00:00:00:012";
+	REQUIRE(parseMac(longer.substr(0, 17), mac));
+	CHECK(mac[5] == 1);
 }

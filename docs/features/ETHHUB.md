@@ -223,7 +223,7 @@ endpoints (with `--allow`, on loopback or a trusted segment) that joins the keye
 hub K: `ethhub --connect K:5555 --connect-key FILE` (U sends K a keyed hello with
 that key; K sends U frames as to any client). K lists U with `--trunk U:port` if
 U carries many MACs or a lot of traffic; U's endpoints are then as exposed as
-U is. Tested in `test_ethhub.py` (`test_unkeyed_hub_reaches_keyed_hub_with_connect_key`).
+U is. Tested in `test_ethhub.c` (`unkeyed_hub_reaches_keyed_hub_with_connect_key`).
 
 ### Security
 
@@ -243,14 +243,15 @@ macOS and Linux.
 ## Build and test
 
 - CMake: `-DMAXIVMAC_ETHHUB=ON` (default on UNIX) adds targets `ethhub` and
-  `ethhub-asan`; `ctest -R ethhub` runs `tools/ethhub/test/test_ethhub.py`
-  against the ASan/UBSan binary (about 45 s; includes registration, flooding,
+  `ethhub-tests`; `ctest -R ethhub` builds and runs it: `tools/ethhub/test/test_ethhub.c`
+  compiles the hub into the test program, under ASan/UBSan, and runs eight tests
+  at a time (includes includes registration, flooding,
   unicast, ageing, size limits, table bounds and LRU, MAC pinning, rate and
   flood caps, client eviction, the per-IP cap, authentication, pcap, uplink,
   the loopback default and `--allow`, a 6000-datagram random fuzz).
 - Standalone: `make -C tools/ethhub` (add `SAN=1` for sanitizers), or just
   `cc -std=c11 -O2 -o ethhub tools/ethhub/ethhub.c`.
-- Manual: `python3 -I tools/ethhub/test/test_ethhub.py ./ethhub`.
+- One test or a few: `bld/linux/ethhub-tests keyed` runs those whose name holds `keyed`.
 
 ## Docker peer (`docker/ethhub-peer/`)
 
@@ -291,7 +292,7 @@ out, e.g. for a peer that needs raw sockets; `docker exec` still gives root).
 ## Limits and caveats
 
 - **Abuse limits** (measured against the hub on loopback with scripts before
-  the hardening; each is now covered by a test in `test_ethhub.py`):
+  the hardening; each is now covered by a test in `test_ethhub.c`):
   - *Client table exhaustion* (64 hellos from 64 source ports filled the table
     until `--client-timeout`): idle clients are evicted, one IP is capped at
     `--max-per-ip`. Still possible: a flood of hellos from many *source IPs*

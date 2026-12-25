@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-constexpr size_t kHubHelloLen = 13;
+constexpr size_t kHubHelloLen = 13; // the same numbers as tools/ethhub/hub_key.h
 constexpr size_t kHubKeyMin = 16;
 constexpr size_t kHubKeyMax = 1024;
 

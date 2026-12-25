@@ -131,7 +131,7 @@ maxivmac --model=MacPlus --scsi4=daynaport --eth=hub:127.0.0.1:5555 disk2.hfs   
   RFC 4231 HMAC vectors, key files) and the
   ctest `eth_hub_ethhub`, which (plain, then with a key) starts the real `ethhub` and runs three
   `EthHub` backends through broadcast, unicast and unknown-unicast flooding
-  (`test/eth_hub_it.cpp`, driver `test/eth_hub_it.py`; needs `MAXIVMAC_ETHHUB`).
+  (`test/eth_hub_it.cpp`; needs `MAXIVMAC_ETHHUB`).
 - `--eth-latency` applies to hub frames too (default 10 ms of emulated time).
   Frames are collected once per emulated tick, so a hub frame reaches the
   guest up to one tick (1/60 s) after it arrives at the socket.

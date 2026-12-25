@@ -6,7 +6,7 @@ CFLAGS += -std=c11 -Wall -Wextra -Werror
 ifdef SAN
 CFLAGS += -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined
 endif
-ethhub: ethhub.c hmac_sha256.h
+ethhub: ethhub.c hub_key.h hmac_sha256.h
 	$(CC) $(CFLAGS) -o $@ ethhub.c
 clean:
 	rm -f ethhub

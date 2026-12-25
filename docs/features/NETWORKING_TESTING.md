@@ -147,7 +147,7 @@ and the cursor lags).
 ### Control runs
 
 `MAXIVMAC_ARGS=--eth-latency=0 test/net/run-ping.sh` fails: Ping shows
-`success` for echo 1 and `timeout` for the rest, and the final `wait text` times
+`success` for echo 1 and `timeout` for the rest, and the final `expect text` times
 out (exit 1). The 2-4 ms the guest takes to come back for a reply is too short;
 see "Receive latency" in `NETWORKING_DAYNAPORT.md` for the measured table
 (fails below 6 ms, default 10 ms).

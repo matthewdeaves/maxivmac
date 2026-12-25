@@ -9,7 +9,6 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <algorithm>
-#include <charconv>
 #include <system_error>
 #include <chrono>
 #include <cstdio>
@@ -55,7 +54,7 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 	h->peer_->addr.sin_port = htons(port);
 
 	const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-	if (fd < 0) /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
+	if (fd < 0) /* mull-ignore: cxx_lt_to_le, differs only with stdin closed */
 	{
 		err = std::string("cannot create UDP socket: ") + strerror(errno);
 		return nullptr;
@@ -91,7 +90,7 @@ EthHub::~EthHub()
 	// Mutant let through: wiping freed memory cannot be observed
 	if (!opt_.key.empty()) /* mull-ignore: cxx_replace_scalar_call */
 		secureZero(opt_.key.data(), opt_.key.size()); /* mull-ignore: cxx_replace_scalar_call */
-	if (fd_ >= 0) ::close(fd_); // mull-ignore: cxx_ge_to_gt differs only with stdin closed
+	if (fd_ >= 0) ::close(fd_); // mull-ignore: cxx_ge_to_gt, differs only with stdin closed
 	if (stats_.txDropped || stats_.rxBadSize || stats_.rxForeign || rx_.dropped())
 		// Mutant let through: only a log line
 		fprintf(stderr, /* mull-ignore: cxx_replace_scalar_call */
@@ -111,7 +110,7 @@ int64_t EthHub::now() const
 
 uint16_t EthHub::localPort() const
 {
-	if (fd_ < 0) return 0; /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
+	if (fd_ < 0) return 0; /* mull-ignore: cxx_lt_to_le, differs only with stdin closed */
 	sockaddr_in a{};
 	// Mutant let through: any length of at least the address is the same
 	socklen_t l = sizeof a; // mull-ignore: cxx_init_const
@@ -242,7 +241,7 @@ bool EthHub::send(std::span<const uint8_t> frame)
 
 void EthHub::poll()
 {
-	if (fd_ < 0) return; /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
+	if (fd_ < 0) return; /* mull-ignore: cxx_lt_to_le, differs only with stdin closed */
 	// Mutant let through: at worst poll() sends one hello more
 	if (!kaThread_.joinable()) // mull-ignore: cxx_replace_scalar_call
 	{

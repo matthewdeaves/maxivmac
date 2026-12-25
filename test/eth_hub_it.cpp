@@ -1,6 +1,12 @@
-// Integration helper for ctest "eth_hub_ethhub": three EthHub backends on one
-// real ethhub (HOST:PORT on the command line) check unicast and broadcast
-// delivery in both directions.  Exit 0 = all good.  Driven by eth_hub_it.py.
+// ctest "eth_hub_ethhub": starts the real ethhub (its path is the argument) on a
+// free loopback port and checks unicast and broadcast delivery between three
+// EthHub backends, first on a plain hub, then on one that wants a key (the
+// keyed hello).  Exit 0 = all good.
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -62,24 +68,17 @@ std::vector<std::vector<std::vector<uint8_t>>> pump(std::vector<Node> &nodes, in
 	}
 	return got;
 }
-} // namespace
 
-int main(int argc, char **argv)
+// Three backends on the hub at `addr`.
+void exchange(const char *addr, const char *keyFile)
 {
-	if (argc != 2 && argc != 3)
-	{
-		fprintf(stderr, "usage: eth-hub-it HOST:PORT [KEYFILE]\n");
-		return 2;
-	}
 	EthHub::Options opt;
-	if (argc == 3)
+	if (keyFile)
 	{
 		std::string kerr;
-		if (!loadHubKey(argv[2], opt.key, kerr))
-		{
-			fprintf(stderr, "%s\n", kerr.c_str());
-			return 2;
-		}
+		const bool loaded = loadHubKey(keyFile, opt.key, kerr);
+		check(loaded, "the key file is read");
+		if (!loaded) return;
 	}
 	std::vector<Node> n;
 	const Mac macs[3] = {
@@ -88,11 +87,12 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 3; i++)
 	{
 		std::string err;
-		auto h = EthHub::create(argv[1], err, opt);
+		auto h = EthHub::create(addr, err, opt);
+		check(h != nullptr, "a backend connects");
 		if (!h)
 		{
 			fprintf(stderr, "%s\n", err.c_str());
-			return 2;
+			return;
 		}
 		n.push_back({names[i], macs[i], std::move(h)});
 	}
@@ -140,6 +140,65 @@ int main(int argc, char **argv)
 		auto g = pump(n, 400);
 		check(g[0].size() == 1 && g[1].size() == 1 && g[2].empty(),
 			  "unknown unicast from C floods to A and B");
+	}
+}
+
+// Starts the hub, hands `exchange` the port it says it listens on, stops it.
+void onHub(const char *hubBin, const char *keyFile)
+{
+	int out[2];
+	if (pipe(out) != 0)
+	{
+		check(false, "a pipe for the hub's output");
+		return;
+	}
+	const pid_t pid = fork();
+	if (pid == 0)
+	{
+		dup2(out[1], STDOUT_FILENO);
+		close(out[0]);
+		close(out[1]);
+		alarm(60); // a test that dies must not leave the hub running
+		execl(hubBin, hubBin, "--listen", "127.0.0.1:0", keyFile ? "--key-file" : nullptr, keyFile,
+			  static_cast<char *>(nullptr));
+		_exit(127);
+	}
+	close(out[1]);
+	std::string line;
+	for (char c = 0; line.size() < 200 && read(out[0], &c, 1) == 1 && c != '\n';)
+		line += c;
+	unsigned port = 0;
+	const bool started = sscanf(line.c_str(), "ethhub listening on %u", &port) == 1;
+	check(started, "the hub starts");
+	if (started) exchange(("127.0.0.1:" + std::to_string(port)).c_str(), keyFile);
+	if (pid > 0)
+	{
+		kill(pid, SIGTERM);
+		waitpid(pid, nullptr, 0);
+	}
+	close(out[0]);
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+	if (argc != 2)
+	{
+		fprintf(stderr, "usage: eth-hub-it /path/to/ethhub\n");
+		return 2;
+	}
+	onHub(argv[1], nullptr);
+
+	char path[] = "/tmp/eth-hub-it-key-XXXXXX";
+	const int fd = mkstemp(path); // mode 0600, as the hub requires
+	const char key[] = "integration-test-shared-secret\n";
+	const bool written = fd >= 0 && write(fd, key, sizeof key - 1) == sizeof key - 1;
+	check(written, "a key file is written");
+	if (written) onHub(argv[1], path);
+	if (fd >= 0)
+	{
+		close(fd);
+		unlink(path);
 	}
 	printf("%s\n", failures ? "FAILED" : "ALL OK");
 	return failures ? 1 : 0;

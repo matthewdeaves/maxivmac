@@ -404,37 +404,28 @@ if(MAXIVMAC_ETHHUB AND UNIX)
     add_executable(ethhub tools/ethhub/ethhub.c)
     set_target_properties(ethhub PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     target_compile_options(ethhub PRIVATE -Wall -Wextra -Werror)
-    # Sanitized copy used by the ctest run.  Not part of the default build, so a
-    # host without a sanitizer runtime still builds; the ethhub test builds it on demand.
-    add_executable(ethhub-asan EXCLUDE_FROM_ALL tools/ethhub/ethhub.c)
-    set_target_properties(ethhub-asan PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-    target_compile_options(ethhub-asan PRIVATE -Wall -Wextra -Werror -g -O1
+    # The tests compile the hub into themselves and run it in child processes, so
+    # that the sanitizers and the mutation run see its code.  Not part of the
+    # default build: a host without a sanitizer runtime still builds; the test
+    # run builds it on demand.
+    add_executable(ethhub-tests EXCLUDE_FROM_ALL tools/ethhub/test/test_ethhub.c)
+    set_target_properties(ethhub-tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    target_compile_options(ethhub-tests PRIVATE -Wall -Wextra -Werror -g -O1
         -fsanitize=address,undefined -fno-sanitize-recover=undefined)
-    target_link_options(ethhub-asan PRIVATE -fsanitize=address,undefined)
-    # The hub is tested from Python (tools/ethhub/test): many clients at once, faked time and
-    # process control, which the C++ test program would only make longer.
-    find_package(Python3 COMPONENTS Interpreter)
-    if(Python3_Interpreter_FOUND)
-        add_test(NAME ethhub_asan_build
-            COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ethhub-asan --config $<CONFIG>)
-        set_tests_properties(ethhub_asan_build PROPERTIES FIXTURES_SETUP ethhub_asan RESOURCE_LOCK ethhub_asan_build
-            TIMEOUT 600)
-        add_test(NAME ethhub
-            COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tools/ethhub/test/test_ethhub.py"
-                    "$<TARGET_FILE:ethhub-asan>")
-        set_tests_properties(ethhub PROPERTIES FIXTURES_REQUIRED ethhub_asan TIMEOUT 600)
-    endif()
+    target_link_options(ethhub-tests PRIVATE -fsanitize=address,undefined)
+    add_test(NAME ethhub_tests_build
+        COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ethhub-tests --config $<CONFIG>)
+    set_tests_properties(ethhub_tests_build PROPERTIES FIXTURES_SETUP ethhub_tests TIMEOUT 600)
+    add_test(NAME ethhub COMMAND ethhub-tests)
+    # about 55 s of waiting spread over eight processes; the mutation run needs more than its 2 s
+    set_tests_properties(ethhub PROPERTIES FIXTURES_REQUIRED ethhub_tests TIMEOUT 600)
     # EthHub backend against the real hub: three backends, unicast + broadcast.
-    if(Python3_Interpreter_FOUND)
-        add_executable(eth-hub-it test/eth_hub_it.cpp src/devices/eth_hub.cpp src/devices/eth_hub_auth.cpp
-            src/devices/eth_spec.cpp src/debugger/duration.cpp)
-        target_include_directories(eth-hub-it PRIVATE "${CMAKE_SOURCE_DIR}/src")
-        target_compile_options(eth-hub-it PRIVATE -Wall -Wextra -Werror)
-        add_test(NAME eth_hub_ethhub
-            COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/test/eth_hub_it.py"
-                    "$<TARGET_FILE:ethhub>" "$<TARGET_FILE:eth-hub-it>")
-        set_tests_properties(eth_hub_ethhub PROPERTIES TIMEOUT 120)
-    endif()
+    add_executable(eth-hub-it test/eth_hub_it.cpp src/devices/eth_hub.cpp src/devices/eth_hub_auth.cpp
+        src/devices/eth_spec.cpp src/debugger/duration.cpp)
+    target_include_directories(eth-hub-it PRIVATE "${CMAKE_SOURCE_DIR}/src")
+    target_compile_options(eth-hub-it PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME eth_hub_ethhub COMMAND eth-hub-it "$<TARGET_FILE:ethhub>")
+    set_tests_properties(eth_hub_ethhub PROPERTIES TIMEOUT 120)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -452,8 +443,8 @@ endfunction()
 if(NOT SLIRP_FOUND)
     maxivmac_suite_left_out(slirp_tests_need_libslirp_4_9 "libslirp >= 4.9 not found")
 endif()
-if(NOT (MAXIVMAC_ETHHUB AND UNIX AND Python3_Interpreter_FOUND))
-    maxivmac_suite_left_out(ethhub_tests_need_unix_and_python3 "needs a POSIX host, python3 and MAXIVMAC_ETHHUB")
+if(NOT (MAXIVMAC_ETHHUB AND UNIX))
+    maxivmac_suite_left_out(ethhub_tests_need_unix "needs a POSIX host and MAXIVMAC_ETHHUB")
 endif()
 add_executable(tests
     test/test_main.cpp
