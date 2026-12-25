@@ -528,6 +528,9 @@ add_executable(tests
     test/test_guest_log_format.cpp
     test/test_extfs_limits.cpp
     src/core/extn_extfs.cpp
+    src/core/extn_clip.cpp
+    src/core/extn_clip_pict.cpp
+    test/test_extn_clip.cpp
 )
 target_include_directories(tests PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/libs" "${CMAKE_SOURCE_DIR}/libs/stb" "${CMAKE_SOURCE_DIR}/tools/icon_extract")
 target_compile_options(tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)

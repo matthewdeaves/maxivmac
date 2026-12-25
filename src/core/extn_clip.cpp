@@ -191,6 +191,11 @@ void ExtnClipDispatch(uint16_t cmd, uint32_t regParam[], uint16_t &regResult)
 			uint32_t guestAddr = regParam[0];
 			uint32_t count = regParam[1];
 			DIAG(CLIP, "ClipExport: %u bytes from guest $%08X\n", count, guestAddr);
+			if (count > kClipMaxBytes)
+			{
+				regResult = 1;
+				break;
+			}
 			std::vector<uint8_t> buf(count);
 			for (uint32_t i = 0; i < count; i++)
 			{

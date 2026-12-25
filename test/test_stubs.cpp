@@ -52,11 +52,6 @@ void put_vm_byte(uint32_t addr, uint8_t v)
 /* The rest of what extn_extfs.cpp needs from the running emulator */
 void DumpRecentDisasm() {}
 void extfsLogTrap(uint16_t, uint32_t, uint16_t, int16_t, uint16_t) {}
-void guestConsoleAppend(const std::string &) {}
-std::string guestFormatLog(uint32_t, uint32_t[7])
-{
-	return {};
-}
 void Debugger::stop(std::string_view) {}
 Debugger *Debugger::instance()
 {

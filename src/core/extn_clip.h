@@ -11,6 +11,9 @@
 */
 void ExtnClipDispatch(uint16_t cmd, uint32_t regParam[], uint16_t &regResult);
 
+/* The most one clipboard command takes from the guest, whatever it says. */
+inline constexpr uint32_t kClipMaxBytes = 64u << 20;
+
 /* Reset clipboard state on guest reboot. */
 void ExtnClipReset();
 
