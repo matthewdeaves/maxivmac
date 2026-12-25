@@ -69,6 +69,7 @@ constexpr uint8_t kBitIO = 1, kBitCD = 2, kBitMSG = 4;
 void Ncr5380::attach(int id, scsi::ScsiTarget *t)
 {
 	if (id < 0 || id > 6) return;
+	const bool dropped = sel_ == id && targets_[id] != t;
 	targets_[id] = t;
 	bool any = false;
 	for (const auto *p : targets_) any = any || p != nullptr;
@@ -76,6 +77,16 @@ void Ncr5380::attach(int id, scsi::ScsiTarget *t)
 	{
 		real_ = any;
 		realReset();
+	}
+	else if (dropped)
+	{
+		// the transfer's views are into the target that is going
+		req_ = ackPending_ = dmaActive_ = false;
+		sel_ = -1;
+		in_ = {};
+		out_ = {};
+		setPhase(Phase::Free, false);
+		syncLines();
 	}
 }
 

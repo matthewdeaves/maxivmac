@@ -968,3 +968,18 @@ TEST_CASE("ncr5380 bus: ATN during DATA OUT goes to MESSAGE OUT")
 	r.h.sendByte(0xAA, I_ATN);
 	CHECK(r.h.phase() == P_MSGOUT);
 }
+
+TEST_CASE("ncr5380: taking away the selected target frees the bus")
+{
+	Rig r;
+	ScriptedTarget other;
+	r.c.attach(0, &other);
+	r.connect();
+	CHECK(r.c.read(CSR, false) != 0);
+
+	r.c.attach(4, nullptr); // the chip held the target, and views of its buffers
+	CHECK(r.c.read(CSR, false) == 0);
+	r.h.c.write(ICR, I_DATA | I_ACK, false);
+	r.h.c.write(ICR, 0, false);
+	CHECK(r.c.read(CSR, false) == 0);
+}
