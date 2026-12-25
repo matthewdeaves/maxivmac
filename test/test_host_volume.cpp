@@ -1536,3 +1536,27 @@ TEST_CASE("HostVolume: removing a directory takes that one, when the listing has
 	CHECK(fs::exists(td.path / "g"));
 	CHECK(vol.findByName(storage::HostVolume::kRootDirID, "g") != nullptr);
 }
+
+#ifdef __linux__
+TEST_CASE("HostVolume: open forks are closed when the volume goes or is mounted again")
+{
+	const auto openFiles = [] {
+		return std::distance(std::filesystem::directory_iterator("/proc/self/fd"), {});
+	};
+	TempDir td;
+	storage::OSErr err;
+	uint32_t size = 0;
+	const auto before = openFiles();
+	{
+		storage::HostVolume vol;
+		vol.mount(td.path);
+		uint32_t cnid = vol.createFile(storage::HostVolume::kRootDirID, "left.bin", err);
+		REQUIRE(vol.openFork(cnid, storage::ForkType::Data, size, err, 0) > 0);
+		vol.mount(td.path);
+		CHECK(openFiles() == before);
+		cnid = vol.createFile(storage::HostVolume::kRootDirID, "right.bin", err);
+		REQUIRE(vol.openFork(cnid, storage::ForkType::Data, size, err, 0) > 0);
+	}
+	CHECK(openFiles() == before);
+}
+#endif

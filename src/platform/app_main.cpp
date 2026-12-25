@@ -25,7 +25,8 @@ static int LoadMacLaunch(const LaunchConfig &lc)
 	{
 		fprintf(stderr, "Error: %s\n", err.c_str());
 		// a file that is there but cannot be read is a mistake in it
-		return std::filesystem::exists(lc.macFilePath) ? kExitBadUsage : kExitStartupFailed;
+		std::error_code ec; // a name the system refuses must not throw here
+		return std::filesystem::exists(lc.macFilePath, ec) ? kExitBadUsage : kExitStartupFailed;
 	}
 	std::string dataDir = ResolveDataDir("");
 	ValidateMacEntry(entry, dataDir);

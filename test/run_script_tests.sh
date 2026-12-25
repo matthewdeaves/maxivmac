@@ -883,6 +883,9 @@ mac name=t model=MacPlus colour=red
 usage "unknown key 'colour'" "$boot_mac"
 OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent "$WORK/no-such.mac" </dev/null 2>&1)"; RC=$?
 if [ "$RC" -eq 3 ] && echo "$OUT" | grep -q "no-such.mac"; then pass "a .mac file that is not there exits 3"; else fail "a .mac file that is not there exits 3" "exit $RC"; fi
+long="$(printf '%0300d' 0).mac"
+OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent "$long" </dev/null 2>&1)"; RC=$?
+if [ "$RC" -eq 3 ] && echo "$OUT" | grep -q "^Error: "; then pass "a .mac name the system refuses exits 3"; else fail "a .mac name the system refuses exits 3" "exit $RC"; fi
 
 # The default timeout is 60 s of the guest's clock, whatever the model and speed.
 # default_timeout <model> <rom> <speed> <text of the "Waiting" line>

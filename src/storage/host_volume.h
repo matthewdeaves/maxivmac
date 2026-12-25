@@ -208,6 +208,7 @@ public:
 	// previous mount state.  Returns false if hostDir does not exist.
 	bool mount(const std::filesystem::path &hostDir);
 	bool isMounted() const;
+	~HostVolume() { closeAllForks(); }
 
 	// Inject a virtual Icon\r entry into the catalog with the given
 	// resource fork data.  Called after mount if no real Icon\r exists.
