@@ -3,33 +3,42 @@
 */
 #include "core/guest_log_format.h"
 
+#include <algorithm>
 #include <string_view>
 #include <cstdio>
 
 namespace
 {
-/* Copies the flags, width and precision at fmt[i] into fmtspec, leaving i on
-   what follows them; returns the length written */
+/* Copies the digits at fmt[i], three at most (guest-controlled:
+   "%.2000000000x" stalls the host for seconds) */
+void CopyDigits(const std::string &fmt, size_t &i, char (&fmtspec)[16], int &fpos)
+{
+	for (int n = 0; i < fmt.size() && fmt[i] >= '0' && fmt[i] <= '9'; i++)
+		if (n++ < 3) fmtspec[fpos++] = fmt[i];
+}
+
+/* Copies flags, width and precision, in that order as C has them, leaving i on
+   what follows; returns the length written.  A flag counts once. */
 int CopySpec(const std::string &fmt, size_t &i, char (&fmtspec)[16])
 {
-	/* consume optional flags/width/precision (e.g. "02", "-8") */
 	int fpos = 0;
-	int digitRun = 0; /* guest-controlled: "%.2000000000x" stalls the host for seconds */
 	fmtspec[fpos++] = '%';
-	// Mutant let through: at the end stands a 0, which is in no list
-	while (i < fmt.size() && /* mull-ignore: cxx_lt_to_le */
-		   std::string_view("-+ #.0123456789").find(fmt[i]) != std::string_view::npos)
+	for (; i < fmt.size() && std::string_view("-+ #0").find(fmt[i]) != std::string_view::npos; i++)
+		if (std::string_view(fmtspec, fpos).find(fmt[i]) == std::string_view::npos)
+			fmtspec[fpos++] = fmt[i];
+	CopyDigits(fmt, i, fmtspec, fpos);
+	if (i < fmt.size() && fmt[i] == '.')
 	{
-		/* A '0' before any width digit is the zero-pad flag, not part of the
-		   number ("%010x" is width 10); a number may have up to 3 digits (<=999). */
-		const bool isDigit = fmt[i] >= '0' && fmt[i] <= '9';
-		const bool isFlag = fmt[i] == '0' && digitRun == 0;
-		if (isDigit && !isFlag) digitRun++;
-		else if (!isDigit) digitRun = 0;
-		if (fpos < 12 && digitRun <= 3) fmtspec[fpos++] = fmt[i];
-		i++;
+		fmtspec[fpos++] = fmt[i++];
+		CopyDigits(fmt, i, fmtspec, fpos);
 	}
 	return fpos;
+}
+
+/* '#' is for x and X only */
+void DropAlternateForm(char (&fmtspec)[16], int &fpos)
+{
+	fpos = static_cast<int>(std::remove(fmtspec, fmtspec + fpos, '#') - fmtspec);
 }
 } // namespace
 
@@ -81,6 +90,8 @@ std::string formatGuestLog(const std::string &fmt, const uint32_t args[7],
 			case 'X':
 			case 'u':
 			case 'd':
+				if (fmt[i] == 'u' || fmt[i] == 'd') DropAlternateForm(fmtspec, fpos);
+				numbuf[0] = '\0';
 				fmtspec[fpos++] = fmt[i];
 				fmtspec[fpos] = '\0';
 				if (fmt[i] == 'd') // mull-ignore: cxx_eq_to_ne, a variadic call passes the same bits

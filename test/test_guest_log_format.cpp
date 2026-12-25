@@ -45,7 +45,7 @@ TEST_CASE("guest log: flags, width and precision reach the number")
 	CHECK(fmt("%#x", 255) == "0xff");
 	CHECK(fmt("%.3d", 7) == "007");
 	CHECK(fmt("%d %u", 0xFFFFFFFF, 0xFFFFFFFF) == "-1 4294967295");
-	CHECK(fmt("%-----------5x|", 1) == "1|"); // only the first 11 characters are kept
+	CHECK(fmt("%-----------5x|", 1) == "1    |"); // a flag counts once
 }
 
 TEST_CASE("guest log: a number in a specification keeps three digits")
@@ -72,4 +72,13 @@ TEST_CASE("guest log: there are six arguments")
 {
 	const uint32_t args[7] = {0, 1, 2, 3, 4, 5, 6};
 	CHECK(formatGuestLog("%u%u%u%u%u%u%u", args, GuestStringReader{}) == "123456<?>");
+}
+
+TEST_CASE("guest log: only a well formed specification reaches the number")
+{
+	CHECK(fmt("%#d", 5) == "5"); // '#' with d or u is undefined in C
+	CHECK(fmt("%#u", 5) == "5");
+	CHECK(fmt("%1.2.3x", 5) == "%.3x");
+	CHECK(fmt("%5-x", 5) == "%-x");
+	CHECK(fmt("%..x", 5) == "%.x");
 }
