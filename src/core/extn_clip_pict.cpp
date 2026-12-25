@@ -31,8 +31,6 @@ static std::vector<uint8_t> s_passWhite;
 /* Metadata from the first pass. */
 static int s_passWidth = 0;
 static int s_passHeight = 0;
-static int s_passDepth = 0; /* 1 or 32 */
-static int s_passRowBytes = 0;
 static bool s_haveWhitePass = false;
 
 /* Feedback suppression: dimensions of the last imported image. */
@@ -109,8 +107,6 @@ void HandlePictExport(uint32_t regParam[], uint16_t &regResult)
 		s_passWhite = std::move(pixels);
 		s_passWidth = width;
 		s_passHeight = height;
-		s_passDepth = depth;
-		s_passRowBytes = rowBytes;
 		s_haveWhitePass = true;
 		regResult = 0;
 		return;
@@ -241,8 +237,6 @@ void ExtnPictReset()
 	s_passWhite.clear();
 	s_passWidth = 0;
 	s_passHeight = 0;
-	s_passDepth = 0;
-	s_passRowBytes = 0;
 	s_haveWhitePass = false;
 	s_justImported = false;
 	s_importedW = 0;

@@ -554,7 +554,8 @@ class HardeningTest(HubBase):
         self.assertEqual(recv(a), f)
         oldest = b"\x02\x00\x00\x00" + struct.pack(">H", 0)  # evicted: floods
         h.send(b, frame(oldest, mac(1)))
-        self.assertEqual(h.stats()["unknown_unicast"] >= 1, True)
+        self.assertEqual(recv(a), frame(oldest, mac(1)))  # flooded: the hub has counted it
+        self.assertGreaterEqual(h.stats()["unknown_unicast"], 1)
 
     def test_mac_eviction_is_least_recently_seen(self):
         h, a, b, c = self.three("--max-macs", "4", "--max-macs-per-client", "0", "--no-rate")

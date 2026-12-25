@@ -223,6 +223,7 @@ TEST_CASE("values: --eth specs say what is wrong")
 	CHECK(why("hub:h:1,key=f").empty());
 }
 
+#if HAVE_ETH_HUB // the hub is POSIX only
 TEST_CASE("values: a hub address is HOST:PORT")
 {
 	std::string err;
@@ -236,6 +237,7 @@ TEST_CASE("values: a hub address is HOST:PORT")
 	CHECK(err.find("bad hub port") != std::string::npos);
 	CHECK(EthHub::create("127.0.0.1:65535", err) != nullptr);
 }
+#endif
 
 TEST_CASE("values: the shared SHA-256 takes its input in any pieces")
 {
@@ -257,6 +259,7 @@ TEST_CASE("values: the shared SHA-256 takes its input in any pieces")
 	CHECK(std::memcmp(whole, pieces, 32) == 0);
 }
 
+#if HAVE_ETH_HUB
 TEST_CASE("values: a key of one block is used as it is; wiping wipes")
 {
 	std::vector<uint8_t> key(64, 'k');
@@ -267,8 +270,9 @@ TEST_CASE("values: a key of one block is used as it is; wiping wipes")
 	secureZero(key.data(), key.size());
 	CHECK(key == std::vector<uint8_t>(64, 0));
 }
+#endif
 
-#ifndef _WIN32
+#if HAVE_ETH_HUB
 TEST_CASE("values: the hub key loader, at its limits")
 {
 	char path[] = "/tmp/maxivmac_hubkey_XXXXXX";
