@@ -579,6 +579,14 @@ if [ -f "$ROM_SE" ]; then
     else
         skip "odd accesses are reported only when asked for" "disk $DISK not found"
     fi
+    # The debugger's own read of an odd address is not the guest's.
+    name="the debugger's odd reads are not reported"
+    printf 'x/1w $400001\nx/1l $400001\nexit 0\n' > "$WORK/oddx.dbg"
+    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent --model=MacSE --rom="$ROM_SE" \
+        --report-odd-access --dbg-script="$WORK/oddx.dbg" 2>&1)"; RC=$?
+    if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^\$00400001:' && ! echo "$OUT" | grep -q '^odd access: '; then
+        pass "$name"
+    else fail "$name" "exit $RC: $(echo "$OUT" | grep -m2 'odd access')"; fi
     RUN_MODEL=MacPlus; RUN_ROM="$ROM"
 else
     for name in "Mac SE: Restart boots from the same disk again" \
