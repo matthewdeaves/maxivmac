@@ -34,6 +34,10 @@ std::vector<Resource> ParseResourceFork(std::span<const uint8_t> fork)
     // Number of resource types (stored as count-1)
     uint16_t numTypes = ReadBE16(typeList) + 1;
 
+    // Each resource's bytes are its own in a well made fork, so together they
+    // are no more than the fork.  Entries may name the same bytes again and again.
+    uint64_t left = fork.size();
+
     // Iterate through each resource type
     for (uint16_t i = 0; i < numTypes; ++i) {
         const size_t entryOff = size_t(mapOff) + typeListOff + 2 + size_t(i) * 8;
@@ -62,12 +66,14 @@ std::vector<Resource> ParseResourceFork(std::span<const uint8_t> fork)
                                 static_cast<uint32_t>(ref[7]);
 
             // Calculate absolute data offset within data section
-            size_t absDataOff = size_t(dataOff) + dataOff3;
+            uint64_t absDataOff = uint64_t(dataOff) + dataOff3;
             if (absDataOff + 4 > fork.size()) continue;
 
             // Resource data header: 4-byte length
             uint32_t len = ReadBE32(fork.data() + absDataOff);
             if (absDataOff + 4 + len > fork.size()) continue;
+            if (len > left) return result;
+            left -= len;
 
             // Extract resource data (skip the 4-byte length header)
             Resource r;
