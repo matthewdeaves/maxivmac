@@ -149,6 +149,9 @@ TEST_CASE("values: times as tokens")
 	CHECK(used == 1);
 	CHECK_FALSE(parse("wait 5x", 1));
 	CHECK_FALSE(parse("5x"));
+	CHECK(parse("5+1")); // what is stuck on but is no word starts something else
+	CHECK(out == 5);
+	CHECK(used == 1);
 }
 
 TEST_CASE("values: a setting that is a number is shown as that number")

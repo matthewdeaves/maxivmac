@@ -447,6 +447,19 @@ TEST_CASE("eth hub: the keyed hello thread stops with the backend")
 	CHECK(true);
 }
 
+TEST_CASE("eth hub: stopping does not wait for the next keepalive")
+{
+	FakeHub hub;
+	const auto start = std::chrono::steady_clock::now();
+	{
+		EthHub::Options o;
+		o.keepaliveMs = 20000;
+		auto h = make(hub, o);
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
+}
+
 TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an answer cancels it")
 {
 	{

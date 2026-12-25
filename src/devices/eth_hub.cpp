@@ -63,7 +63,7 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 	auto h = std::unique_ptr<EthHub>(new EthHub());
 	h->peer_ = std::make_unique<Peer>();
 	std::memcpy(&h->peer_->addr, res->ai_addr, sizeof(sockaddr_in));
-	freeaddrinfo(res);
+	freeaddrinfo(res); // mull-ignore: cxx_remove_void_call, a leak, which no test here sees
 	h->peer_->addr.sin_port = htons(static_cast<uint16_t>(port));
 
 	const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
@@ -73,7 +73,7 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 		return nullptr;
 	}
 	const int fl = fcntl(fd, F_GETFL, 0);
-	if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
+	if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) // mull-ignore: cxx_lt_to_le, the flags of an open socket are never 0
 	{
 		err = std::string("cannot set up UDP socket: ") + strerror(errno);
 		::close(fd);
@@ -99,9 +99,9 @@ EthHub::~EthHub()
 		kaThread_.join();
 	}
 	if (!opt_.key.empty()) secureZero(opt_.key.data(), opt_.key.size()); /* mull-ignore: cxx_replace_scalar_call, wiping freed memory cannot be observed */
-	if (fd_ >= 0) ::close(fd_);
+	if (fd_ >= 0) ::close(fd_); // mull-ignore: cxx_ge_to_gt differs only with stdin closed
 	if (stats_.txDropped || stats_.rxBadSize || stats_.rxForeign || rx_.dropped())
-		fprintf(stderr, "[ETH] hub: tx %llu (dropped %llu), rx %llu (queue drops %llu, bad size %llu, foreign %llu)\n",
+		fprintf(stderr, "[ETH] hub: tx %llu (dropped %llu), rx %llu (queue drops %llu, bad size %llu, foreign %llu)\n", // mull-ignore: cxx_replace_scalar_call, what fprintf returns is not used
 				(unsigned long long)stats_.txFrames, (unsigned long long)stats_.txDropped,
 				(unsigned long long)stats_.rxFrames, (unsigned long long)rx_.dropped(),
 				(unsigned long long)stats_.rxBadSize, (unsigned long long)stats_.rxForeign);

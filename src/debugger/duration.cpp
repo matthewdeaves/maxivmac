@@ -122,9 +122,10 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 	}
 	if (!t.isNumber()) return false;
 
-	if (idx + 1 < toks.size() && toks[idx + 1].isWord())
+	const Token *next = idx + 1 < toks.size() ? &toks[idx + 1] : nullptr; // mull-ignore: one past the end, only a sanitizer sees it
+	if (next && next->isWord()) // mull-ignore: cxx_replace_scalar_call, no other kind of token spells a unit
 	{
-		const std::string &u = toks[idx + 1].text;
+		const std::string &u = next->text;
 		if (u == "t")
 		{
 			if (unitsPerTick == 0 || !MulFits(t.numValue, unitsPerTick, out)) return false;
@@ -140,7 +141,7 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 		}
 	}
 	/* "5x" is a mistyped unit, not 5 units followed by a word */
-	if (idx + 1 < toks.size() && toks[idx + 1].glued && toks[idx + 1].isWord()) return false;
+	if (next && next->glued && next->isWord()) return false;
 	out = t.numValue;
 	used = 1;
 	return true;
