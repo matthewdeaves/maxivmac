@@ -582,7 +582,7 @@ if [ -f "$ROM_SE" ]; then
     # The debugger's own read of an odd address is not the guest's.
     name="the debugger's odd reads are not reported"
     printf 'x/1w $400001\nx/1l $400001\nexit 0\n' > "$WORK/oddx.dbg"
-    OUT="$(cd "$WORK" && $LIMIT "$EMU" --headless --silent --model=MacSE --rom="$ROM_SE" \
+    OUT="$(cd "$WORK" && ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacSE --rom="$ROM_SE" \
         --report-odd-access --dbg-script="$WORK/oddx.dbg" 2>&1)"; RC=$?
     if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^\$00400001:' && ! echo "$OUT" | grep -q '^odd access: '; then
         pass "$name"
