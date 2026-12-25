@@ -61,8 +61,11 @@ static inline const char *hub_key_load(const char *path, uid_t user, uint8_t buf
         fault = "cannot be examined";
     else
         fault = hub_key_file_fault(&st, user);
-    if (!fault && (n = read(fd, buf, HUB_KEY_BUF)) < 0)
-        fault = "cannot be read";
+    if (!fault) {
+        n = read(fd, buf, HUB_KEY_BUF);
+        if (n < 0)
+            fault = "cannot be read";
+    }
     saved = errno;
     close(fd);
     if (!fault) {

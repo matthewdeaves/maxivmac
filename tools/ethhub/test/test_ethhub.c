@@ -1,11 +1,11 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-only
+ * Part of maxivmac (GPL v2, see LICENSE).
+ *
  * ethhub tests.  Run: ethhub-tests [name-part]  (ctest -R ethhub)
  *
  * The hub is compiled into this program and each test runs it in a child
  * process, so that the sanitizers and the mutation run see the hub's code.
- *
- * SPDX-License-Identifier: GPL-2.0-only
- * Part of maxivmac (GPL v2, see LICENSE).
  */
 /* first: the hub says which parts of POSIX the system headers must give */
 #ifdef __APPLE__
@@ -216,6 +216,8 @@ static pid_t t_spawn(const THow *how, const char *const *args, const char *clock
             close(e[1]);
         } else {
             int fd = open(errfile, O_WRONLY | O_CREAT | O_APPEND, 0600);
+            if (fd < 0)
+                _exit(126);
             dup2(fd, 2);
             close(fd);
         }
@@ -250,9 +252,11 @@ static THub *t_start_how(THow how, const char *const *args)
         how.listen = "127.0.0.1:0";
     h->pid = t_spawn(&how, args, h->clock, h->err, &h->out, how.small_disk ? &h->errpipe : NULL);
     char line[128];
-    unsigned port = 0;
+    static const char said[] = "ethhub listening on ";
     CHECK(t_read_line(h->out, line, sizeof line, 20));
-    CHECK(sscanf(line, "ethhub listening on %u", &port) == 1);
+    CHECK(strncmp(line, said, sizeof said - 1) == 0);
+    unsigned long port = strtoul(line + sizeof said - 1, NULL, 10);
+    CHECK(port > 0 && port <= 65535);
     h->addr.sin_family = AF_INET;
     h->addr.sin_addr.s_addr = htonl(0x7F000001u);
     h->addr.sin_port = htons((uint16_t)port);
@@ -368,7 +372,8 @@ static const char *t_stats(const THub *h)
         }
         t_sleep(0.005);
     }
-    CHECK(!"the hub printed no stats");
+    const bool hub_printed_stats = false;
+    CHECK(hub_printed_stats);
     return "";
 }
 
@@ -378,7 +383,7 @@ static long long t_stat(const THub *h, const char *name)
     snprintf(key, sizeof key, " %s=", name);
     const char *p = strstr(t_stats(h), key);
     CHECK(p != NULL);
-    return atoll(p + strlen(key));
+    return strtoll(p + strlen(key), NULL, 10);
 }
 
 /* Waits until the hubs have processed everything sent so far: a hub reads what
@@ -429,7 +434,7 @@ static int t_client(void)
 
 static int t_port_of(int s)
 {
-    struct sockaddr_in a;
+    struct sockaddr_in a = {0};
     socklen_t n = sizeof a;
     CHECK(getsockname(s, (struct sockaddr *)&a, &n) == 0);
     return ntohs(a.sin_port);
@@ -557,17 +562,14 @@ static void t_join_n(const THub *h, int *s, int n)
  * taken from hub_key.h, so that a change to the wire format is noticed. */
 static void t_key_hello(const char *key, uint32_t t, uint8_t out[13])
 {
-    static const char ctx[] = "ethhub-hello-v1";
+    uint8_t msg[20] = "ethhub-hello-v1"; /* then the first 5 bytes of the hello */
+    uint8_t tag[32];
     HmacKey hk;
-    uint8_t msg[sizeof ctx - 1 + 5], tag[32];
     out[0] = 0xE7;
-    out[1] = (uint8_t)(t >> 24);
-    out[2] = (uint8_t)(t >> 16);
-    out[3] = (uint8_t)(t >> 8);
-    out[4] = (uint8_t)t;
+    for (int k = 0; k < 4; k++) /* big-endian */
+        out[1 + k] = (uint8_t)(t >> (24 - 8 * k));
     hmac_key_setup(&hk, (const uint8_t *)key, strlen(key));
-    memcpy(msg, ctx, sizeof ctx - 1);
-    memcpy(msg + sizeof ctx - 1, out, 5);
+    memcpy(msg + 15, out, 5);
     hmac_fast(&hk, msg, sizeof msg, tag);
     memcpy(out + 5, tag, 8);
 }
@@ -887,7 +889,7 @@ static size_t fuzz_frame(uint8_t *d)
         else if (kind == 1)
             t_mac((int)t_rand(8), d);
         else
-            memcpy(d, "\x01\x00\x5e", 3);
+            memcpy(d, (const uint8_t[]){0x01, 0x00, 0x5e}, 3);
         t_mac(1 + (int)t_rand(11), d + 6);
     }
     return n;
@@ -1200,6 +1202,18 @@ static void default_rate_is_generous(void)
     CHECK_EQ(t_stat(h, "dropped_rate"), 0);
 }
 
+/* Ten clients flood at once, each inside its own budget; the hub after it */
+static THub *t_ten_flooders(void)
+{
+    THub *h = START("--flood-rate", "100000"); /* 50 KB a client, 200 KB the hub */
+    int s[10];
+    t_join_n(h, s, 10);
+    for (int k = 0; k < 10; k++)
+        t_repeat(h, s[k], t_sized(BC, k + 1, 1500, 'b'), 3);
+    t_settle();
+    return h;
+}
+
 static void flood_cap_per_client(void)
 {
     THub *h = START("--flood-rate", "100000"); /* 50 KB deep */
@@ -1208,21 +1222,16 @@ static void flood_cap_per_client(void)
     t_repeat(h, s[0], t_sized(BC, 1, 1500, 'b'), 20); /* 9 copies are 13.6 KB a flood */
     t_settle();
     CHECK(t_stat(h, "dropped_flood") >= 14);
-    CHECK(t_stat(h, "tx_frames") <= 6 * 9);
+    CHECK(t_stat(h, "tx_frames") <= 6LL * 9);
     t_put(h, s[1], t_frame(BC, 2)); /* another client can still flood */
     CHECK(t_some(s[2]));
 }
 
 static void flood_cap_global(void)
 {
-    THub *h = START("--flood-rate", "100000"); /* 50 KB a client, 200 KB the hub */
-    int s[10];
-    t_join_n(h, s, 10);
-    for (int k = 0; k < 10; k++) /* each stays inside its own budget */
-        t_repeat(h, s[k], t_sized(BC, k + 1, 1500, 'b'), 3);
-    t_settle();
+    THub *h = t_ten_flooders();
     CHECK(t_stat(h, "dropped_flood") >= 3);
-    CHECK(t_stat(h, "tx_frames") < 30 * 9);
+    CHECK(t_stat(h, "tx_frames") < 30LL * 9);
 }
 
 static void flood_cap_off(void)
@@ -1751,14 +1760,9 @@ static void trunk_refused_on_open_listen_without_key(void)
 
 static void flood_budget_is_always_charged_to_the_hub(void)
 {
-    THub *h = START("--flood-rate", "100000"); /* 50 KB a client, 200 KB the hub */
-    int s[10];
-    t_join_n(h, s, 10);
-    for (int k = 0; k < 10; k++)
-        t_repeat(h, s[k], t_sized(BC, k + 1, 1500, 'b'), 3);
-    t_settle();
+    THub *h = t_ten_flooders();
     CHECK(t_stat(h, "dropped_flood") >= 12);
-    CHECK(t_stat(h, "tx_frames") <= 18 * 9);
+    CHECK(t_stat(h, "tx_frames") <= 18LL * 9);
 }
 
 static void unkeyed_hub_reaches_keyed_hub_with_connect_key(void)
@@ -2024,9 +2028,10 @@ static int t_reap(void)
         char text[4096];
         size_t n;
         printf("%s  %s\n", ok ? "PASS" : "FAIL", t_tests[t_jobs[k].test].name);
-        rewind(t_jobs[k].log);
-        while ((n = fread(text, 1, sizeof text, t_jobs[k].log)) > 0)
-            fwrite(text, 1, n, stdout);
+        if (fseek(t_jobs[k].log, 0, SEEK_SET) == 0) {
+            while ((n = fread(text, 1, sizeof text, t_jobs[k].log)) > 0)
+                fwrite(text, 1, n, stdout);
+        }
         fclose(t_jobs[k].log);
         t_jobs[k].pid = 0;
         return !ok;

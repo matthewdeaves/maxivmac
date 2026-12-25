@@ -167,8 +167,10 @@ void onHub(const char *hubBin, const char *keyFile)
 	std::string line;
 	for (char c = 0; line.size() < 200 && read(out[0], &c, 1) == 1 && c != '\n';)
 		line += c;
-	unsigned port = 0;
-	const bool started = sscanf(line.c_str(), "ethhub listening on %u", &port) == 1;
+	const std::string said = "ethhub listening on ";
+	const unsigned long port =
+		line.rfind(said, 0) == 0 ? std::strtoul(line.c_str() + said.size(), nullptr, 10) : 0;
+	const bool started = port > 0 && port <= 65535;
 	check(started, "the hub starts");
 	if (started) exchange(("127.0.0.1:" + std::to_string(port)).c_str(), keyFile);
 	if (pid > 0)
