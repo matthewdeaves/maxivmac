@@ -38,6 +38,13 @@ echo "== function limits"
 "$LIZARD" src tools/ethhub -l cpp -x '*/libs/*' -x '*/stb_*' --csv >"$OUT/lizard.csv"
 python3 -I tools/health_limits.py "$OUT/lizard.csv" tools/health.limits || failed=1
 
+echo "== calls macOS lacks"
+# The C sources are built as strict C11, where Apple's headers hide these.
+if grep -nE 'MSG_(DONTWAIT|NOSIGNAL)|SOCK_(NONBLOCK|CLOEXEC)|accept4|pipe2' tools/*/*.c; then
+    echo "not on macOS: set the flag with fcntl or setsockopt"
+    failed=1
+fi
+
 echo "== duplicated code"
 clones() {
     "$JSCPD" --format cpp --formats-exts "cpp:cpp,c,h" --ignore "**/libs/**,**/stb_*" \

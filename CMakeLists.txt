@@ -265,8 +265,9 @@ target_compile_options(maxivmac PRIVATE
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(maxivmac PRIVATE -Wconditional-uninitialized)
 endif()
+# Every target that prints: %zu and %lld as C99 has them, not as msvcrt does
 if(MINGW)
-    target_compile_definitions(maxivmac PRIVATE __USE_MINGW_ANSI_STDIO=1)
+    add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
 endif()
 
 # Third-party code: suppress warnings-as-errors

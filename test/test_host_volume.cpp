@@ -1524,10 +1524,11 @@ TEST_CASE("HostVolume: removing a directory takes that one, when the listing has
 	REQUIRE(f != nullptr);
 	uint32_t size = 0;
 	storage::OSErr err;
-	vol.openFork(f->cnid, storage::ForkType::Data, size, err, 0); // keeps f listed
+	const uint32_t fork = vol.openFork(f->cnid, storage::ForkType::Data, size, err, 0);
 
 	// The host's side changes under us: f goes, g comes, and all is listed anew.
-	vol.invalidateAll();
+	vol.invalidateAll(); // f stays listed, its fork being open
+	vol.closeFork(fork); // Windows removes no file that is open
 	fs::remove(td.path / "d" / "f");
 	fs::create_directory(td.path / "g");
 

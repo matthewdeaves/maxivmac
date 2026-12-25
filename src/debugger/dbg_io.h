@@ -7,6 +7,8 @@
 */
 #pragma once
 
+#include "core/diag.h" // MAXIVMAC_PRINTF_FORMAT_STYLE
+
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
@@ -16,7 +18,7 @@
 /* The compiler checks the arguments against the format (member functions
    count `this` as the first). */
 #if defined(__GNUC__)
-#define DBG_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
+#define DBG_PRINTF(fmt, args) __attribute__((format(MAXIVMAC_PRINTF_FORMAT_STYLE, fmt, args)))
 #else
 #define DBG_PRINTF(fmt, args)
 #endif

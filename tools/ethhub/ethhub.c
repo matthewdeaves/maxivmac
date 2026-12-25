@@ -1105,8 +1105,7 @@ static void handle_udp(uint8_t *buf)
 {
     struct sockaddr_in from;
     socklen_t fl = sizeof from;
-    /* MSG_DONTWAIT: nothing to read must never stop the hub */
-    ssize_t n = recvfrom(g_sock, buf, BUF_SIZE, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
+    ssize_t n = recvfrom(g_sock, buf, BUF_SIZE, 0, (struct sockaddr *)&from, &fl);
     if (n < 0)
         return;
     time_t now = now_s();
@@ -1711,6 +1710,12 @@ static int open_socket(struct sockaddr_in *la)
     g_sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (g_sock < 0 || bind(g_sock, (struct sockaddr *)la, sizeof *la) < 0) {
         perror("bind");
+        return -1;
+    }
+    /* nothing to read, or a full send buffer, must never stop the hub */
+    int fl = fcntl(g_sock, F_GETFL);
+    if (fl < 0 || fcntl(g_sock, F_SETFL, fl | O_NONBLOCK) < 0) {
+        perror("fcntl");
         return -1;
     }
     socklen_t ll = sizeof *la;
