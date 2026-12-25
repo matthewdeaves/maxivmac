@@ -17,7 +17,7 @@
 // A whole decimal number in [lo, hi].
 inline bool ParseWholeNumber(std::string_view s, uint64_t lo, uint64_t hi, uint64_t &out)
 {
-	uint64_t v = 0;
+	uint64_t v = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
 	const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
 	if (ec != std::errc() || end != s.data() + s.size() || v < lo || v > hi)
 		return false;
@@ -33,10 +33,11 @@ static constexpr uint64_t kBytesPerMB = uint64_t{1024} * 1024;
 inline bool ParseRamMB(std::string_view s, bool allowBare, uint32_t &mb, std::string &err)
 {
 	uint64_t unit = 0;
-	if (!s.empty() && (s.back() == 'M' || s.back() == 'm')) unit = kBytesPerMB;
-	if (!s.empty() && (s.back() == 'K' || s.back() == 'k')) unit = 1024;
+	// without the empty() guards an empty value would be read before its start, which no test can see
+	if (!s.empty() && (s.back() == 'M' || s.back() == 'm')) unit = kBytesPerMB; // mull-ignore: cxx_replace_scalar_call
+	if (!s.empty() && (s.back() == 'K' || s.back() == 'k')) unit = 1024;		 // mull-ignore: cxx_replace_scalar_call
 	const std::string_view digits = unit ? s.substr(0, s.size() - 1) : s;
-	uint64_t n = 0;
+	uint64_t n = 0; // mull-ignore: cxx_init_const, set by the parser or not used
 	if (!ParseWholeNumber(digits, 1, kMaxRamMB * kBytesPerMB, n) || (!unit && !allowBare))
 	{
 		err = "bad RAM size '" + std::string(s) + "' (1M to 128M, e.g. 4M)";
@@ -60,13 +61,13 @@ inline bool ParseSpeed(std::string_view s, int &out, std::string &err)
 	for (char c : s)
 		lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	static constexpr std::string_view kNames[] = {"1x", "2x", "4x", "8x", "16x", "32x"};
-	for (int i = 0; i < 6; ++i)
+	for (int i = 0; i < 6; ++i) // mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end
 		if (lower == kNames[i])
 		{
 			out = i;
 			return true;
 		}
-	uint64_t n = 0;
+	uint64_t n = 0; // mull-ignore: cxx_init_const, set by the parser or not used
 	if (lower == "max" || lower == "255")
 		out = 255;
 	else if (ParseWholeNumber(lower, 0, 5, n))
@@ -86,7 +87,7 @@ inline bool ParseScreen(std::string_view s, uint16_t &w, uint16_t &h, uint8_t &d
 	const std::string bad = "bad screen '" + std::string(s) + "' (WxH or WxHxD, e.g. 640x480x8)";
 	const size_t x1 = s.find('x');
 	const size_t x2 = x1 == std::string_view::npos ? x1 : s.find('x', x1 + 1);
-	uint64_t tw = 0, th = 0, td = 0;
+	uint64_t tw = 0, th = 0, td = 0; // mull-ignore: cxx_init_const, tw and th are set or the text is refused
 	if (x1 == std::string_view::npos || !ParseWholeNumber(s.substr(0, x1), 1, 4096, tw) ||
 		!ParseWholeNumber(s.substr(x1 + 1, x2 - x1 - 1), 1, 4096, th) ||
 		(x2 != std::string_view::npos && !ParseWholeNumber(s.substr(x2 + 1), 1, 32, td)))

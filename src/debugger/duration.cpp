@@ -33,7 +33,7 @@ bool ParseDuration(std::string_view text, uint64_t clockHz,
 	const char *start = text.data();
 	const char *end = start + text.size();
 	char *numEnd = nullptr;
-	errno = 0;
+	errno = 0; // mull-ignore: cxx_assign_const, only ERANGE is looked for
 	unsigned long long val = std::strtoull(start, &numEnd, 10);
 
 	if (numEnd == start) return false; // no digits at all

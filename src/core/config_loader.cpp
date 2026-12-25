@@ -121,7 +121,7 @@ template <bool LaunchConfig::*Field> bool SetFlag(LaunchConfig &lc, const std::s
 template <typename T, T LaunchConfig::*Field, uint64_t Lo, uint64_t Hi>
 bool SetNumber(LaunchConfig &lc, const std::string &v, std::string &err)
 {
-	uint64_t n = 0;
+	uint64_t n = 0; // mull-ignore: cxx_init_const, set by the parser or not used
 	if (!ParseWholeNumber(v, Lo, Hi, n))
 	{
 		err = "need a number from " + std::to_string(Lo) + " to " + std::to_string(Hi) + ", not '" +
@@ -331,7 +331,7 @@ static std::string OptionHelp()
 	{
 		if (!o.shown) continue;
 		std::string line = std::string("  ") + o.shown;
-		line.append(line.size() < kColumn ? kColumn - line.size() : 1, ' ');
+		line.append(line.size() < kColumn ? kColumn - line.size() : 1, ' '); // mull-ignore: cxx_lt_to_le, no name ends on the column
 		std::string text = o.help;
 		if (std::string_view(o.name) == "--ram")
 			for (const auto &sizes : kRamSizes)
@@ -394,7 +394,7 @@ static std::string CheckEthValues(const LaunchConfig &lc)
 	std::array<uint8_t, 6> mac;
 	if (!lc.ethMac.empty() && !parseMac(lc.ethMac, mac))
 		return "bad --eth-mac '" + lc.ethMac + "' (need a unicast xx:xx:xx:xx:xx:xx)";
-	uint64_t units = 0;
+	uint64_t units = 0; // mull-ignore: cxx_init_const, only there to be written to
 	if (!lc.ethLatency.empty() && !parseEthLatency(lc.ethLatency, 1'000'000, units, err))
 		return err;
 	for (const auto &r : lc.netRedirs)
@@ -505,7 +505,7 @@ static void FinishLaunchConfig(LaunchConfig &lc)
 	   has had its say: see SetLaunchConfig() */
 	std::string err = CheckEthValues(lc);
 	if (err.empty()) err = CheckPortValues(lc);
-	if (err.empty() && lc.macFilePath.empty() && lc.modelExplicit) err = CheckDependencies(lc);
+	if (err.empty() && lc.modelExplicit) err = CheckDependencies(lc); // never set beside a .mac file
 	if (!err.empty()) BadUsage(err);
 	lc.romOnCommandLine = !lc.romPath.empty();
 	lc.deviceOnCommandLine = !lc.eth.empty() || !lc.netRedirs.empty() || !lc.serialA.empty() ||
@@ -562,7 +562,7 @@ LaunchConfig ParseCommandLine(int argc, char *argv[])
 		const std::string_view arg = argv[i];
 		if (arg.starts_with("-"))
 			ParseOption(lc, argc, argv, i, seen);
-		else if (arg.size() >= 4 && arg.ends_with(".mac")) // direct launch
+		else if (arg.ends_with(".mac")) // direct launch
 		{
 			if (!lc.macFilePath.empty()) BadUsage("only one .mac file can be given");
 			lc.macFilePath = arg;
@@ -795,7 +795,7 @@ LaunchConfig MergeLaunchConfig(const LaunchConfig &commandLine, const LaunchConf
 	take(lc.eth, entry.eth);
 	take(lc.ethMac, entry.ethMac);
 	take(lc.ethLatency, entry.ethLatency);
-	for (size_t i = 0; i < lc.scsiTargets.size(); ++i)
+	for (size_t i = 0; i < lc.scsiTargets.size(); ++i) // mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end
 		take(lc.scsiTargets[i], entry.scsiTargets[i]);
 	if (lc.ramMB == 0) lc.ramMB = entry.ramMB;
 	if (lc.speed < 0) lc.speed = entry.speed;

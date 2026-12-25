@@ -145,7 +145,9 @@ TEST_CASE("options: a refused command line says why and exits 2")
 		{{"--net-redir=nonsense"}, "bad --net-redir 'nonsense'"},
 		{{"--serial-a=modem"}, "unknown serial mode 'modem'"},
 		{{"--serial-b=file:"}, "tx="},
+		{{"--scsi0=disk"}, "--scsi0: "},
 		{{"--scsi2=disk"}, "--scsi2: "},
+		{{"--model=MacSE", "--scsi4=daynaport", "--eth-mac=zz"}, "bad --eth-mac 'zz'"},
 		{{"--model=MacPlus", "--ram=8M"},
 		 "--ram=8M: the MacPlus does not have that size (1M, 2M, 4M)"},
 		{{"--model=Mac128K", "--ram=1M"}, "(fixed; --ram cannot change it)"},
@@ -178,6 +180,7 @@ TEST_CASE("options: combinations that are not refused")
 		{"x.mac", "--eth=slirp"},		   // the file may bring the adapter
 		{"--eth=slirp"},				   // and so may a model chosen later
 		{"--model=MacII"},
+		{"--model=MacSE", "--ram=4M"},
 		{"--model=MacPlus", "--report-odd-access"},
 		{"--report-odd-access"},
 		{"--eth=none", "--eth-mac=02:00:00:00:00:01", "--eth-latency=1ms"},
@@ -198,6 +201,9 @@ TEST_CASE("options: network options need what they act through")
 {
 	LaunchConfig lc;
 	lc.model = MacModel::SE;
+	lc.ethMac = "zz"; // a bad value is not lost behind the later checks
+	CHECK(has(CheckLaunchConfig(lc), "bad --eth-mac"));
+	lc.ethMac.clear();
 	lc.eth = "none"; // asks for nothing
 	CHECK(CheckLaunchConfig(lc).empty());
 	lc.eth.clear();
@@ -244,6 +250,8 @@ TEST_CASE("options: --help lists the sizes and the diagnostic names")
 	CHECK(has(help, "MacPlus: 1M, 2M, 4M\n"));
 	CHECK(has(help, "MacII: 2M, 8M, 32M, 128M\n"));
 	CHECK(has(help, "Mac128K: fixed; --ram cannot change it\n"));
+	CHECK(help.find("MacPlus: 1M") == help.rfind("MacPlus: 1M"));		// under --ram only
+	CHECK(help.find("extfs,clip,ser,") == help.rfind("extfs,clip,ser,")); // under --diag only
 	CHECK(has(help, "\n                     extfs,clip,ser,"));
 	// every text starts in the same column, a long name one blank after it
 	CHECK(has(help, "\n  --rom=PATH       Path to ROM file"));
@@ -286,6 +294,8 @@ TEST_CASE("options: a .mac file cannot override the command line")
 	CHECK(all.screenW == 640);
 	CHECK(all.screenH == 480);
 	CHECK(all.screenDepth == 1);
+
+	CHECK_FALSE(MergeLaunchConfig(all, {}).modelExplicit); // the file says, not the command line
 
 	LaunchConfig cmd;
 	cmd.romPath = "c.rom";
