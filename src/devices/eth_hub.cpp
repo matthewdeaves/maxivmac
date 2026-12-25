@@ -245,7 +245,7 @@ void EthHub::poll()
 	// Mutant let through: at worst poll() sends one hello more
 	if (!kaThread_.joinable()) // mull-ignore: cxx_replace_scalar_call
 	{
-		if (now() - lastHelloMs_ >= opt_.keepaliveMs) hello();
+		if (opt_.keepaliveMs > 0 && now() - lastHelloMs_ >= opt_.keepaliveMs) hello();
 		checkKeyHint();
 	}
 

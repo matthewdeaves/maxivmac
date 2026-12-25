@@ -459,6 +459,16 @@ TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking")
 	::unlink(path.c_str());
 }
 
+TEST_CASE("eth hub: no keepalive interval means no keepalives")
+{
+	FakeHub hub;
+	EthHub::Options o;
+	o.keepaliveMs = 0;
+	auto h = make(hub, o);
+	for (int i = 0; i < 5; i++) h->poll();
+	CHECK(h->stats().hellos == 1); // the start hello
+}
+
 TEST_CASE("eth hub: keepalive hellos do not depend on poll() (the emulation tick)")
 {
 	FakeHub hub;
