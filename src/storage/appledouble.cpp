@@ -409,7 +409,7 @@ std::vector<uint8_t> ReadResourceFork(const std::filesystem::path &hostPath, uin
 void WriteResourceFork(const std::filesystem::path &hostPath, uint32_t offset,
 					   std::span<const uint8_t> data)
 {
-	if (data.empty()) return;
+	if (data.empty() || uint64_t{offset} + data.size() > kMaxForkBytes) return;
 
 	auto sidecarPath = SidecarPathFor(hostPath);
 	auto sc = detail::ParseSidecar(sidecarPath);
@@ -442,6 +442,7 @@ void WriteResourceFork(const std::filesystem::path &hostPath, uint32_t offset,
 void SetResourceForkSize(const std::filesystem::path &hostPath, uint32_t newSize,
 						 const TypeMap &typeMap)
 {
+	if (newSize > kMaxForkBytes) return;
 	auto sidecarPath = SidecarPathFor(hostPath);
 	auto sc = detail::ParseSidecar(sidecarPath);
 

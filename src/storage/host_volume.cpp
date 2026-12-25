@@ -481,18 +481,22 @@ OSErr HostVolume::remove(uint32_t parentDirID, std::string_view macName)
 	const CatalogEntry *e = findByName(parentDirID, macName);
 	if (!e) return kFnfErr;
 
-	if (e->isDirectory)
+	// by value: counting the children can list anew, and move the entries
+	const uint32_t cnid = e->cnid;
+	const bool isDirectory = e->isDirectory;
+	const std::string hostPath = e->hostPath;
+
+	if (isDirectory)
 	{
-		if (childCount(e->cnid) > 0) return kFBsyErr;
+		if (childCount(cnid) > 0) return kFBsyErr;
 		std::error_code ec;
-		fs::remove(e->hostPath, ec);
+		fs::remove(hostPath, ec);
 	}
 	else
 	{
-		appledouble::DeleteWithSidecar(e->hostPath);
+		appledouble::DeleteWithSidecar(hostPath);
 	}
 
-	uint32_t cnid = e->cnid;
 	for (auto it = catalog_.begin(); it != catalog_.end(); ++it)
 	{
 		if (it->cnid == cnid)
@@ -855,6 +859,11 @@ OSErr HostVolume::readFork(uint32_t handle, uint32_t offset, std::span<uint8_t> 
 
 	/* Non-TEXT data fork */
 	FILE *fp = of.fp;
+	if (!fp) // the made-up Icon file: empty
+	{
+		outRead = 0;
+		return kNoErr;
+	}
 	fseek(fp, static_cast<long>(offset), SEEK_SET);
 	size_t got = fread(buf.data(), 1, buf.size(), fp);
 	outRead = static_cast<uint32_t>(got);
@@ -882,6 +891,14 @@ OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const ui
 
 	if (!e && !of.hostPath.empty())
 		CACHE_LOG("writeFork: cnid=%u evicted, using of.hostPath", of.cnid);
+
+	// these two are built up whole in memory
+	if ((of.fork == ForkType::Resource || isText) &&
+		uint64_t{offset} + data.size() > appledouble::kMaxForkBytes)
+	{
+		outWritten = 0;
+		return kDskFulErr;
+	}
 
 	if (of.fork == ForkType::Resource)
 	{
@@ -918,6 +935,11 @@ OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const ui
 
 	/* Non-TEXT data fork */
 	FILE *fp = of.fp;
+	if (!fp) // the made-up Icon file
+	{
+		outWritten = 0;
+		return kWPrErr;
+	}
 	fseek(fp, static_cast<long>(offset), SEEK_SET);
 	size_t wrote = fwrite(data.data(), 1, data.size(), fp);
 	fflush(fp);
@@ -950,10 +972,13 @@ OSErr HostVolume::setEOF(uint32_t handle, uint32_t newSize)
 	if (of.fork == ForkType::Resource)
 	{
 		if (isVirtual) return kWPrErr;
+		if (newSize > appledouble::kMaxForkBytes) return kDskFulErr;
 
 		appledouble::SetResourceForkSize(hostPath, newSize, typeMap_);
 		if (e) e->rsrcForkSize = newSize;
 	}
+	else if (isVirtual)
+		return kWPrErr;
 	else if (of.fp)
 	{
 		fflush(of.fp);

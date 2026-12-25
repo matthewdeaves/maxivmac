@@ -110,6 +110,10 @@ uint32_t ResourceForkSize(const std::filesystem::path &hostPath);
 std::vector<uint8_t> ReadResourceFork(const std::filesystem::path &hostPath, uint32_t offset,
 									  uint32_t count);
 
+// The most a fork that is built up in memory may hold.  Offsets and sizes come
+// from the guest; a write past this changes nothing.
+inline constexpr uint64_t kMaxForkBytes = 64u << 20;
+
 void WriteResourceFork(const std::filesystem::path &hostPath, uint32_t offset,
 					   std::span<const uint8_t> data);
 

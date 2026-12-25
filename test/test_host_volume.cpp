@@ -1485,3 +1485,54 @@ TEST_CASE("HostVolume: move preserves CNID after invalidation")
 	CHECK(e2->cnid == cnid);
 	CHECK(e2->parentDirID == dirBCnid);
 }
+TEST_CASE("HostVolume: the data fork of the made-up Icon file is empty and read only")
+{
+	TempDir td;
+	storage::HostVolume vol;
+	vol.mount(td.path);
+	vol.setVirtualIcon({1, 2, 3});
+	const auto *icon = vol.findByName(storage::HostVolume::kRootDirID, "Icon\r");
+	REQUIRE(icon != nullptr);
+
+	uint32_t size = 9, count = 9;
+	storage::OSErr err;
+	const uint32_t handle = vol.openFork(icon->cnid, storage::ForkType::Data, size, err, 0);
+	REQUIRE(err == storage::kNoErr);
+	CHECK(size == 0);
+
+	uint8_t buf[4] = {};
+	CHECK(vol.readFork(handle, 0, buf, count) == storage::kNoErr);
+	CHECK(count == 0);
+	CHECK(vol.writeFork(handle, 0, buf, count) == storage::kWPrErr);
+	CHECK(count == 0);
+	CHECK(vol.setEOF(handle, 10) == storage::kWPrErr);
+	vol.closeFork(handle);
+}
+
+TEST_CASE("HostVolume: removing a directory takes that one, when the listing has moved")
+{
+	TempDir td;
+	fs::create_directory(td.path / "d");
+	writeFile(td.path / "d" / "f", "x");
+
+	storage::HostVolume vol;
+	vol.mount(td.path);
+	const auto *d = vol.findByName(storage::HostVolume::kRootDirID, "d");
+	REQUIRE(d != nullptr);
+	const uint32_t dirID = d->cnid;
+	const auto *f = vol.findByName(dirID, "f");
+	REQUIRE(f != nullptr);
+	uint32_t size = 0;
+	storage::OSErr err;
+	vol.openFork(f->cnid, storage::ForkType::Data, size, err, 0); // keeps f listed
+
+	// The host's side changes under us: f goes, g comes, and all is listed anew.
+	vol.invalidateAll();
+	fs::remove(td.path / "d" / "f");
+	fs::create_directory(td.path / "g");
+
+	CHECK(vol.remove(storage::HostVolume::kRootDirID, "d") == storage::kNoErr);
+	CHECK_FALSE(fs::exists(td.path / "d"));
+	CHECK(fs::exists(td.path / "g"));
+	CHECK(vol.findByName(storage::HostVolume::kRootDirID, "g") != nullptr);
+}

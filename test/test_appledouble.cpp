@@ -899,3 +899,14 @@ TEST_CASE("GetFileInfo with sidecar")
 	CHECK(info.isText == false);
 	DeleteWithSidecar(p);
 }
+
+TEST_CASE("WriteResourceFork refuses a place no resource fork reaches")
+{
+	auto p = writeTempFile("data", "rf_far.txt");
+	std::vector<uint8_t> data(32, 0x55);
+	WriteResourceFork(p, 0, data);
+	WriteResourceFork(p, 0xFFFFFFF0u, data); // wraps to 16 in 32 bits
+	WriteResourceFork(p, 0x7FFFFFFFu, data);
+	CHECK(ResourceForkSize(p) == 32);
+	cleanup(p);
+}

@@ -40,6 +40,7 @@ using OSErr = int16_t;
 
 inline constexpr OSErr kNoErr = 0;
 inline constexpr OSErr kNsvErr = -35;	 /* no such volume */
+inline constexpr OSErr kDskFulErr = -34;	 /* disk full */
 inline constexpr OSErr kIoErr = -36;	 /* I/O error */
 inline constexpr OSErr kFnfErr = -43;	 /* file not found */
 inline constexpr OSErr kWPrErr = -44;	 /* volume is write-protected */
