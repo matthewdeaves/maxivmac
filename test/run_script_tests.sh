@@ -103,11 +103,18 @@ expect() {
 
 # ── Needs only a ROM ───────────────────────────────────
 # Every form `help` shows, one short run each.
+# not_taken: the run in $RC and $OUT refused its line, or did not end of itself
+# (a timeout, a signal, a sanitizer's stop, which may exit 1)
+not_taken() {
+    [ "$RC" -eq 2 ] || [ "$RC" -eq 124 ] || [ "$RC" -ge 128 ] ||
+        echo "$OUT" | grep -q -e 'Sanitizer:' -e 'runtime error:'
+}
+
 command_forms() {
 # ── Every form `help` shows is one the debugger takes ──
 # Each usage line of each `help <command>` has an example here; a new or changed
 # line fails until it has one.  An example is run as a script of its own and
-# must not be refused (status 2).  No example: run by test/debugger_smoke.sh.
+# must not be refused (status 2) or crash.  No example: run by test/debugger_smoke.sh.
 cat > "$WORK/forms" <<'FORMS'
 run|
 continue|
@@ -214,8 +221,8 @@ for c in $names; do
         printf '%b\nexit 0\n' "$entry" > "$WORK/form.dbg"
         saved="$OUT"
         run "$WORK/form.dbg"
-        [ "$RC" -ne 2 ] || bad="$bad
-  refused: $line -> $(echo "$OUT" | tail -2)"
+        ! not_taken || bad="$bad
+  refused or broke ($RC): $line -> $(echo "$OUT" | tail -2)"
         OUT="$saved"
     done <<LINES
 $lines
@@ -277,8 +284,8 @@ doc_examples() {
             # a wait with no time of its own gives up at once, too
             { printf 'set default-timeout 100ms\n'; printf "$before"; printf '%s\n' "$short" "exit 0"; } > "$WORK/doc.dbg"
             run "$WORK/doc.dbg"
-            [ "$RC" -ne 2 ] || bad="$bad
-  $doc.md: $line -> $(echo "$OUT" | grep -m1 -B1 FAIL | head -1)"
+            ! not_taken || bad="$bad
+  $doc.md: $line ($RC) -> $(echo "$OUT" | grep -m1 -B1 FAIL | head -1)"
         done < "$WORK/doc.lines"
     done
     MAXIVMAC_OUT_DIR="$out_dir"
