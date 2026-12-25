@@ -38,9 +38,9 @@ TEST_CASE("eth spec: hostfwd carries an optional host address, default loopback"
 TEST_CASE("eth spec: malformed hostfwd is rejected")
 {
 	HostFwdSpec f;
-	for (const char *bad : {"", "tcp", "tcp:8080-10.0.2.15:80", "tcp::8080:10.0.2.15:80", "tcp::x-10.0.2.15:80",
-							"tcp::70000-10.0.2.15:80", "tcp::8080-10.0.2:80", "tcp::8080-10.0.2.15:", "sctp::1-:2",
-							"tcp::8080-10.0.2.256:80"})
+	for (const char *bad : {"", "tcp", "tcp:8080-10.0.2.15:80", "tcp::8080:10.0.2.15:80",
+							"tcp::x-10.0.2.15:80", "tcp::70000-10.0.2.15:80", "tcp::8080-10.0.2:80",
+							"tcp::8080-10.0.2.15:", "sctp::1-:2", "tcp::8080-10.0.2.256:80"})
 		CHECK_MESSAGE(!parseHostFwd(bad, f), bad);
 }
 
@@ -79,7 +79,8 @@ TEST_CASE("eth spec: --slip-redir keeps upstream's all-interfaces binding")
 {
 	CHECK(legacyRedirAllInterfaces("tcp:8080:10.0.2.15:80") == "tcp:0.0.0.0:8080:10.0.2.15:80");
 	CHECK(legacyRedirAllInterfaces("udp:53:10.0.2.15:53") == "udp:0.0.0.0:53:10.0.2.15:53");
-	CHECK(legacyRedirAllInterfaces("tcp:127.0.0.1:8080:10.0.2.15:80") == "tcp:127.0.0.1:8080:10.0.2.15:80");
+	CHECK(legacyRedirAllInterfaces("tcp:127.0.0.1:8080:10.0.2.15:80") ==
+		  "tcp:127.0.0.1:8080:10.0.2.15:80");
 	CHECK(legacyRedirAllInterfaces("garbage") == "garbage");
 	HostFwdSpec f;
 	REQUIRE(parseNetRedir(legacyRedirAllInterfaces("tcp:8080:10.0.2.15:80"), f));
@@ -226,10 +227,12 @@ TEST_CASE("cli: --eth-latency")
 
 TEST_CASE("cli: --net-redir and its former name --slip-redir feed the same list")
 {
-	LaunchConfig lc = parseArgs({"--net-redir=tcp:8080:10.0.2.15:80", "--slip-redir=udp:53:10.0.2.15:53"});
+	LaunchConfig lc =
+		parseArgs({"--net-redir=tcp:8080:10.0.2.15:80", "--slip-redir=udp:53:10.0.2.15:53"});
 	REQUIRE(lc.netRedirs.size() == 2);
 	CHECK(lc.netRedirs[0] == "tcp:8080:10.0.2.15:80");		   // loopback only
-	CHECK(lc.netRedirs[1] == "udp:0.0.0.0:53:10.0.2.15:53");	   // --slip-redir: upstream's all interfaces
+	CHECK(lc.netRedirs[1] ==
+		  "udp:0.0.0.0:53:10.0.2.15:53"); // --slip-redir: upstream's all interfaces
 }
 
 TEST_CASE("config: --speed accepts upstream's 255 and max")

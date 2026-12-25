@@ -258,7 +258,8 @@ bool InitEmulation()
 
 	/* Load low-memory global definitions (must follow type registry) */
 	{
-		int n = g_globalRegistry().load(ResolveDataPath("data/debug/globals.def"), g_typeRegistry());
+		int n =
+			g_globalRegistry().load(ResolveDataPath("data/debug/globals.def"), g_typeRegistry());
 		if (n > 0) std::fprintf(stderr, "global_registry: loaded %d globals\n", n);
 	}
 

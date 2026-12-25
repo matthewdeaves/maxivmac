@@ -69,7 +69,8 @@ uint32_t blockLength(Memory &m, uint32_t data)
 {
 	if (data < 8) return 0;
 	const uint32_t header = m.get(data - 8, 4);
-	const uint32_t tag = header >> 30, correction = (header >> 24) & 0x0F, physical = header & kAddrMask;
+	const uint32_t tag = header >> 30, correction = (header >> 24) & 0x0F,
+				   physical = header & kAddrMask;
 	if (!m.ok || tag != 2 || physical < 8 + correction) return 0;
 	return physical - 8 - correction;
 }
@@ -116,8 +117,8 @@ Segment findSegment(uint32_t pc, const ByteReader &read)
 
 bool isNameChar(uint32_t c)
 {
-	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '%' ||
-		   c == '.' || c == ':';
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
+		   c == '%' || c == '.' || c == ':';
 }
 
 // A name in MacsBug's variable-length form, `first` being its first byte.

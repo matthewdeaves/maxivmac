@@ -82,7 +82,8 @@
 #define DEF_LIVE_WINDOW 15 /* three 5 s keepalives */
 #define DEF_MAX_CLIENTS 64
 #define DEF_MAX_MACS 1024
-#define DEF_MAX_PER_IP 16 /* non-loopback sources; loopback is unlimited unless --max-per-ip is given */
+#define DEF_MAX_PER_IP                                                                             \
+    16 /* non-loopback sources; loopback is unlimited unless --max-per-ip is given */
 #define DEF_MAX_MACS_PER_CLIENT 8
 #define MAC_EVICT_SCAN 32 /* how far from the LRU end to look for an evictable MAC */
 #define DEF_HINT_AFTER 30
@@ -127,7 +128,8 @@ typedef struct {
     bool used;
     bool is_tap;
     bool pinned; /* TAP / uplink: never ages out, not in the LRU list */
-    bool trunk;  /* a source listed with --trunk (another hub): treated like a pinned port, but ages out */
+    bool trunk;  /* a source listed with --trunk (another hub): treated like a pinned port, but ages
+                    out */
     struct sockaddr_in addr;
     time_t last_seen; /* any datagram; with a key, only a valid keyed hello */
     Bucket frames, bytes, flood;
@@ -164,8 +166,10 @@ static AllowNet g_trunk[MAX_ALLOW];
 static int g_ntrunk;
 static int g_max_clients = DEF_MAX_CLIENTS;
 static int g_max_macs = DEF_MAX_MACS;
-static int g_max_per_ip = -1; /* -1: DEF_MAX_PER_IP, but loopback unlimited; 0 = unlimited; N = N for everyone */
-static int g_max_macs_per_client = DEF_MAX_MACS_PER_CLIENT; /* 0 = unlimited; TAP/uplink are exempt */
+static int g_max_per_ip =
+    -1; /* -1: DEF_MAX_PER_IP, but loopback unlimited; 0 = unlimited; N = N for everyone */
+static int g_max_macs_per_client =
+    DEF_MAX_MACS_PER_CLIENT; /* 0 = unlimited; TAP/uplink are exempt */
 static int g_hint_after = DEF_HINT_AFTER;
 static int g_max_macs_per_trunk = DEF_MAX_MACS_PER_TRUNK;
 static int g_max_per_hello = DEF_MAX_PER_HELLO;
@@ -177,7 +181,8 @@ static bool g_mac_move_allow; /* --mac-move=allow */
 static bool g_rate_on = true;
 static double g_rate_fps = DEF_RATE_FPS, g_rate_bps = DEF_RATE_BPS, g_flood_bps = DEF_FLOOD_BPS;
 static double g_burst_f, g_burst_b, g_burst_flood; /* derived by rate_setup() */
-static Bucket g_gflood, g_reserve; /* hub-wide flood bucket and the small reserve for quiet senders */
+static Bucket g_gflood,
+    g_reserve; /* hub-wide flood bucket and the small reserve for quiet senders */
 static int g_opt_flood = DEF_FLOOD_BPS; /* --flood-rate, bytes/s */
 
 static size_t g_key_len; /* 0 = no authentication */
@@ -264,8 +269,8 @@ static void pcap_flush(void)
 {
     if (fflush(g_pcap) == 0 && !ferror(g_pcap))
         return;
-    fprintf(stderr, "ethhub: --pcap %s: write failed (%s); the capture is incomplete\n", g_pcap_path,
-            strerror(errno));
+    fprintf(stderr, "ethhub: --pcap %s: write failed (%s); the capture is incomplete\n",
+            g_pcap_path, strerror(errno));
     fclose(g_pcap);
     g_pcap = NULL;
     g_pcap_failed = true;
@@ -298,7 +303,8 @@ static void pcap_write(const uint8_t *f, size_t len)
         return;
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    const uint32_t rec[4] = {(uint32_t)ts.tv_sec, (uint32_t)(ts.tv_nsec / 1000), (uint32_t)len, (uint32_t)len};
+    const uint32_t rec[4] = {(uint32_t)ts.tv_sec, (uint32_t)(ts.tv_nsec / 1000), (uint32_t)len,
+                             (uint32_t)len};
     fwrite(rec, 4, 4, g_pcap);
     fwrite(f, 1, len, g_pcap);
     pcap_flush();
@@ -367,12 +373,15 @@ static int key_check_file(int fd, const char *path, struct stat *st)
         fprintf(stderr, "--key-file %s: not a regular file\n", path);
     else if (st->st_uid != geteuid())
         fprintf(stderr,
-                "--key-file %s: owned by uid %u, not by the user running ethhub (uid %u); in a container run "
+                "--key-file %s: owned by uid %u, not by the user running ethhub (uid %u); in a "
+                "container run "
                 "ethhub as the file's owner\n",
                 path, (unsigned)st->st_uid, (unsigned)geteuid());
     else if (st->st_mode & 077)
-        fprintf(stderr, "--key-file %s: permissions %04o are too open (group/other can access it); chmod 600\n",
-                path, (unsigned)(st->st_mode & 0777));
+        fprintf(
+            stderr,
+            "--key-file %s: permissions %04o are too open (group/other can access it); chmod 600\n",
+            path, (unsigned)(st->st_mode & 0777));
     else if (st->st_size > KEY_MAX + 2)
         fprintf(stderr, "--key-file %s: longer than %d bytes\n", path, KEY_MAX);
     else
@@ -400,10 +409,13 @@ static int load_key(const char *path, HmacKey *dst, size_t *len_out)
         else if (len > KEY_MAX)
             fprintf(stderr, "--key-file %s: longer than %d bytes\n", path, KEY_MAX);
         else if (len < KEY_MIN)
-            fprintf(stderr, "--key-file %s: key is %zu bytes, need at least %d\n", path, len, KEY_MIN);
+            fprintf(stderr, "--key-file %s: key is %zu bytes, need at least %d\n", path, len,
+                    KEY_MIN);
         else {
             if (memcmp(buf, buf + 1, len - 1) == 0)
-                fprintf(stderr, "ethhub: WARNING: --key-file %s is the same byte repeated: anyone can guess it\n",
+                fprintf(stderr,
+                        "ethhub: WARNING: --key-file %s is the same byte repeated: anyone can "
+                        "guess it\n",
                         path);
             hmac_key_setup(dst, buf, len);
             *len_out = len;
@@ -483,7 +495,8 @@ static void lru_touch(Link *l, Lru *h, int i)
 
 /* A port that carries a whole LAN rather than one host: the TAP, the uplink, and
  * any client listed with --trunk.  It is not rate limited, holds up to
- * --max-macs-per-trunk MACs (512 unless set), may take a MAC from a guest that moved, and its MACs count as live. */
+ * --max-macs-per-trunk MACs (512 unless set), may take a MAC from a guest that moved, and its MACs
+ * count as live. */
 static bool is_trunk(const Client *c)
 {
     return c->pinned || c->trunk;
@@ -493,7 +506,8 @@ static bool trunk_match(const struct sockaddr_in *a)
 {
     uint32_t ip = ntohl(a->sin_addr.s_addr);
     for (int i = 0; i < g_ntrunk; i++)
-        if ((ip & g_trunk[i].mask) == g_trunk[i].net && (g_trunk[i].port == 0 || g_trunk[i].port == ntohs(a->sin_port)))
+        if ((ip & g_trunk[i].mask) == g_trunk[i].net &&
+            (g_trunk[i].port == 0 || g_trunk[i].port == ntohs(a->sin_port)))
             return true;
     return false;
 }
@@ -633,8 +647,9 @@ static void mac_make_room_for(int client)
             logged = true;
             fmt_client(c, s, sizeof s);
             fprintf(stderr,
-                    "ethhub: %s reached --max-macs-per-client %d: it now replaces its oldest MAC (logged once)\n", s,
-                    cap);
+                    "ethhub: %s reached --max-macs-per-client %d: it now replaces its oldest MAC "
+                    "(logged once)\n",
+                    s, cap);
         }
         mac_release(c->mlist.tail);
         g_st.macs_evicted++;
@@ -817,14 +832,16 @@ static int client_touch(const struct sockaddr_in *a, time_t now)
     int lim = per_ip_limit(a);
     if (lim > 0 && clients_from_ip(a) >= lim) {
         log_refusal(&last_ip_log,
-                    "ethhub: refusing a client from %s: it already has %d clients (--max-per-ip; 0 = no limit)\n", a,
-                    lim);
+                    "ethhub: refusing a client from %s: it already has %d clients (--max-per-ip; 0 "
+                    "= no limit)\n",
+                    a, lim);
         return CLIENT_IP_CAP;
     }
     if (g_ncfree == 0) {
         int v = g_clist.tail;
         if (v < 0 || now - g_clients[v].last_seen < g_live_window) {
-            log_refusal(&last_full_log, "ethhub: client table full, refusing %s (--max-clients %d)\n", a,
+            log_refusal(&last_full_log,
+                        "ethhub: client table full, refusing %s (--max-clients %d)\n", a,
                         g_max_clients);
             return CLIENT_FULL;
         }
@@ -928,9 +945,13 @@ static bool flood_admit(int from, size_t len, int copies)
      * barely used its own budget may still send a small flood (an ARP, a name
      * lookup) from a separate reserve that heavy senders cannot touch. */
     Bucket glob = g_gflood;
-    if (bucket_take(&glob, g_flood_bps * GLOBAL_FLOOD_MULT, g_burst_flood * GLOBAL_FLOOD_MULT, gc, t)) {
+    if (bucket_take(&glob, g_flood_bps * GLOBAL_FLOOD_MULT, g_burst_flood * GLOBAL_FLOOD_MULT, gc,
+                    t))
+    {
         g_gflood = glob;
-    } else {
+    }
+    else
+    {
         Bucket res = g_reserve;
         if (own.tok < g_burst_flood / 2 || cost > FLOOD_RESERVE_MAX_COST ||
             !bucket_take(&res, g_flood_bps / 2, g_burst_flood / 2, cost, t))
@@ -1168,7 +1189,8 @@ static void handle_udp(uint8_t *buf)
     }
     if (idx < 0)
         return;
-    if (n == 0 && g_key_len) /* a keyed hub is kept alive by keyed hellos only (acks from an uplink land here) */
+    if (n == 0 && g_key_len) /* a keyed hub is kept alive by keyed hellos only (acks from an uplink
+                                land here) */
         return;
     if (n == 0 || keyed_hello) {
         g_st.hellos++;
@@ -1312,7 +1334,8 @@ static void uplink_check(time_t now)
         return;
     g_uplink_hinted = true;
     fprintf(stderr,
-            "ethhub: no traffic from the uplink in %d s.  If it is up, check that both hubs use the same\n"
+            "ethhub: no traffic from the uplink in %d s.  If it is up, check that both hubs use "
+            "the same\n"
             "ethhub: --key-file (or neither) and that their clocks agree within --auth-window.\n",
             g_hint_after);
 }
@@ -1327,57 +1350,65 @@ static void on_sig(int s)
 
 static void usage(const char *p)
 {
-    fprintf(stderr,
-            "usage: %s [options]   (options also as --name=value)\n"
-            "  --listen [addr:]port   UDP listen address (default 127.0.0.1:%d).  Anything but\n"
-            "                         loopback lets the network join, read broadcasts and\n"
-            "                         reflect traffic off the hub: say so explicitly, e.g.\n"
-            "                         --listen 0.0.0.0:%d, and add --allow and --key-file\n"
-            "  --allow CIDR           accept clients only from CIDR (a.b.c.d[/n]); repeatable\n"
-            "  --trunk ip:port        treat the client at exactly this address as a trunk (a child hub that\n"
-            "                         carries a LAN): no rate or flood limit, up to --max-macs-per-trunk\n"
-            "                         MACs; it still cannot take a live guest's MAC.  Repeatable.  The TAP\n"
-            "                         and --connect are always trunks.  Refused on a non-loopback listen\n"
-            "                         without --key-file (source addresses can be forged)\n"
-            "  --max-macs-per-trunk N MACs a trunk may hold (default %d)\n"
-            "  --max-per-hello N      clients one keyed hello may create (default %d; stops a sniffed hello\n"
-            "                         being replayed from many source ports)\n"
-            "  --connect-key FILE     key for the hello sent by --connect (default: --key-file); lets an\n"
-            "                         unkeyed hub join a keyed one\n"
-            "  --key-file FILE        shared secret (%d..%d bytes, mode 0600): only addresses that\n"
-            "                         sent a keyed hello may join; see docs/features/ETHHUB.md\n"
-            "  --auth-window SEC      accepted clock difference of a keyed hello (default %d)\n"
+    fprintf(
+        stderr,
+        "usage: %s [options]   (options also as --name=value)\n"
+        "  --listen [addr:]port   UDP listen address (default 127.0.0.1:%d).  Anything but\n"
+        "                         loopback lets the network join, read broadcasts and\n"
+        "                         reflect traffic off the hub: say so explicitly, e.g.\n"
+        "                         --listen 0.0.0.0:%d, and add --allow and --key-file\n"
+        "  --allow CIDR           accept clients only from CIDR (a.b.c.d[/n]); repeatable\n"
+        "  --trunk ip:port        treat the client at exactly this address as a trunk (a child hub "
+        "that\n"
+        "                         carries a LAN): no rate or flood limit, up to "
+        "--max-macs-per-trunk\n"
+        "                         MACs; it still cannot take a live guest's MAC.  Repeatable.  The "
+        "TAP\n"
+        "                         and --connect are always trunks.  Refused on a non-loopback "
+        "listen\n"
+        "                         without --key-file (source addresses can be forged)\n"
+        "  --max-macs-per-trunk N MACs a trunk may hold (default %d)\n"
+        "  --max-per-hello N      clients one keyed hello may create (default %d; stops a sniffed "
+        "hello\n"
+        "                         being replayed from many source ports)\n"
+        "  --connect-key FILE     key for the hello sent by --connect (default: --key-file); lets "
+        "an\n"
+        "                         unkeyed hub join a keyed one\n"
+        "  --key-file FILE        shared secret (%d..%d bytes, mode 0600): only addresses that\n"
+        "                         sent a keyed hello may join; see docs/features/ETHHUB.md\n"
+        "  --auth-window SEC      accepted clock difference of a keyed hello (default %d)\n"
 #if ETHHUB_HAVE_TAP
-            "  --tap NAME             attach Linux TAP device NAME as a port\n"
+        "  --tap NAME             attach Linux TAP device NAME as a port\n"
 #endif
-            "  --connect host:port    join another ethhub as a client (uplink; use a tree,\n"
-            "                         never a loop - there is no spanning tree)\n"
-            "  --client-timeout SEC   drop idle clients after SEC (default %d)\n"
-            "  --mac-timeout SEC      forget MACs after SEC (default %d)\n"
-            "  --max-clients N        client table size (default %d, max %d)\n"
-            "  --max-macs N           MAC table size (default %d, max %d)\n"
-            "  --max-per-ip N         clients per source IP, 0 = no limit (default %d for other hosts,\n"
-            "                         none for loopback unless given)\n"
-            "  --max-macs-per-client N  MACs one client may hold, 0 = no limit (default %d; TAP and\n"
-            "                         uplink are exempt)\n"
-            "  --live-window SEC      a client that sent anything within SEC is live: its MACs\n"
-            "                         are pinned and it is not evicted (default %d)\n"
-            "  --mac-move allow|deny  may a MAC move to another client while its owner is live?\n"
-            "                         (default deny)\n"
-            "  --hint-after SEC       say so once if an uplink is silent for SEC (default %d)\n"
-            "  --rate FPS[,BPS]       per-client limit in frames/s and bytes/s (default %d,%d)\n"
-            "  --flood-rate BPS       egress bytes/s one client may cause by broadcast/multicast/\n"
-            "                         unknown-unicast flooding; 0 = no cap (default %d)\n"
-            "  --no-rate              turn off --rate and --flood-rate\n"
-            "  --pcap FILE            write all frames received by the hub to a pcap file\n"
-            "  --verbose              log clients and frames to stderr\n"
-            "Wire format: one raw Ethernet frame (14..1514 bytes) per UDP datagram;\n"
-            "empty datagram = hello/keepalive (13-byte keyed hello with --key-file).\n"
-            "SIGUSR1 prints counters; SIGINT/SIGTERM prints them and exits.\n",
-            p, DEF_PORT, DEF_PORT, DEF_MAX_MACS_PER_TRUNK, DEF_MAX_PER_HELLO, KEY_MIN, KEY_MAX, DEF_AUTH_WINDOW,
-            DEF_CLIENT_TIMEOUT, DEF_MAC_TIMEOUT, DEF_MAX_CLIENTS, HARD_MAX_CLIENTS, DEF_MAX_MACS, HARD_MAX_MACS,
-            DEF_MAX_PER_IP, DEF_MAX_MACS_PER_CLIENT, DEF_LIVE_WINDOW,
-            DEF_HINT_AFTER, DEF_RATE_FPS, DEF_RATE_BPS, DEF_FLOOD_BPS);
+        "  --connect host:port    join another ethhub as a client (uplink; use a tree,\n"
+        "                         never a loop - there is no spanning tree)\n"
+        "  --client-timeout SEC   drop idle clients after SEC (default %d)\n"
+        "  --mac-timeout SEC      forget MACs after SEC (default %d)\n"
+        "  --max-clients N        client table size (default %d, max %d)\n"
+        "  --max-macs N           MAC table size (default %d, max %d)\n"
+        "  --max-per-ip N         clients per source IP, 0 = no limit (default %d for other "
+        "hosts,\n"
+        "                         none for loopback unless given)\n"
+        "  --max-macs-per-client N  MACs one client may hold, 0 = no limit (default %d; TAP and\n"
+        "                         uplink are exempt)\n"
+        "  --live-window SEC      a client that sent anything within SEC is live: its MACs\n"
+        "                         are pinned and it is not evicted (default %d)\n"
+        "  --mac-move allow|deny  may a MAC move to another client while its owner is live?\n"
+        "                         (default deny)\n"
+        "  --hint-after SEC       say so once if an uplink is silent for SEC (default %d)\n"
+        "  --rate FPS[,BPS]       per-client limit in frames/s and bytes/s (default %d,%d)\n"
+        "  --flood-rate BPS       egress bytes/s one client may cause by broadcast/multicast/\n"
+        "                         unknown-unicast flooding; 0 = no cap (default %d)\n"
+        "  --no-rate              turn off --rate and --flood-rate\n"
+        "  --pcap FILE            write all frames received by the hub to a pcap file\n"
+        "  --verbose              log clients and frames to stderr\n"
+        "Wire format: one raw Ethernet frame (14..1514 bytes) per UDP datagram;\n"
+        "empty datagram = hello/keepalive (13-byte keyed hello with --key-file).\n"
+        "SIGUSR1 prints counters; SIGINT/SIGTERM prints them and exits.\n",
+        p, DEF_PORT, DEF_PORT, DEF_MAX_MACS_PER_TRUNK, DEF_MAX_PER_HELLO, KEY_MIN, KEY_MAX,
+        DEF_AUTH_WINDOW, DEF_CLIENT_TIMEOUT, DEF_MAC_TIMEOUT, DEF_MAX_CLIENTS, HARD_MAX_CLIENTS,
+        DEF_MAX_MACS, HARD_MAX_MACS, DEF_MAX_PER_IP, DEF_MAX_MACS_PER_CLIENT, DEF_LIVE_WINDOW,
+        DEF_HINT_AFTER, DEF_RATE_FPS, DEF_RATE_BPS, DEF_FLOOD_BPS);
 }
 
 static int parse_int(const char *s, int lo, int hi, const char *what)
@@ -1443,7 +1474,8 @@ static bool opt_val(int argc, char **argv, int *i, const char *name, const char 
     return true;
 }
 
-static bool opt_table(int argc, char **argv, int *i, const IntOpt *io, size_t ni, const StrOpt *so, size_t ns)
+static bool opt_table(int argc, char **argv, int *i, const IntOpt *io, size_t ni, const StrOpt *so,
+                      size_t ns)
 {
     const char *v;
     for (size_t k = 0; k < ni; k++)
@@ -1470,8 +1502,8 @@ static bool parse_trunk(const char *s, AllowNet *out)
     size_t hl = (size_t)(colon - s);
     char *e;
     long port = strtol(colon + 1, &e, 10);
-    if (hl == 0 || hl >= sizeof host || colon[1] == '\0' || *e != '\0' || port < 1 || port > 65535 ||
-        strchr(s, '/') != NULL)
+    if (hl == 0 || hl >= sizeof host || colon[1] == '\0' || *e != '\0' || port < 1 ||
+        port > 65535 || strchr(s, '/') != NULL)
         return false;
     memcpy(host, s, hl);
     host[hl] = '\0';
@@ -1507,7 +1539,8 @@ static bool opt_special(int argc, char **argv, int *i)
         g_nallow++;
     } else if (opt_val(argc, argv, i, "--trunk", &v)) {
         if (g_ntrunk >= MAX_ALLOW || !parse_trunk(v, &g_trunk[g_ntrunk])) {
-            fprintf(stderr, "bad --trunk %s (want ip:port, e.g. 192.0.2.7:5556; at most %d)\n", v, MAX_ALLOW);
+            fprintf(stderr, "bad --trunk %s (want ip:port, e.g. 192.0.2.7:5556; at most %d)\n", v,
+                    MAX_ALLOW);
             exit(2);
         }
         g_ntrunk++;
@@ -1541,11 +1574,13 @@ static void parse_args(int argc, char **argv, Opts *o)
         {"--flood-rate", &g_opt_flood, 0, 2000000000},
     };
     const StrOpt strs[] = {
-        {"--listen", &o->listen_spec}, {"--tap", &o->tap_name},   {"--connect", &o->connect_spec},
-        {"--pcap", &o->pcap_path},     {"--key-file", &o->key_path}, {"--connect-key", &o->connect_key_path},
+        {"--listen", &o->listen_spec},   {"--tap", &o->tap_name},
+        {"--connect", &o->connect_spec}, {"--pcap", &o->pcap_path},
+        {"--key-file", &o->key_path},    {"--connect-key", &o->connect_key_path},
     };
     for (int i = 1; i < argc; i++) {
-        if (opt_table(argc, argv, &i, ints, sizeof ints / sizeof ints[0], strs, sizeof strs / sizeof strs[0]))
+        if (opt_table(argc, argv, &i, ints, sizeof ints / sizeof ints[0], strs,
+                      sizeof strs / sizeof strs[0]))
             continue;
         if (!opt_special(argc, argv, &i)) {
             usage(argv[0]);
@@ -1593,8 +1628,8 @@ static bool tables_alloc(void)
     g_mmask = pow2_buckets(g_max_macs) - 1;
     g_cbuck = malloc((size_t)(g_cmask + 1) * sizeof *g_cbuck);
     g_mbuck = malloc((size_t)(g_mmask + 1) * sizeof *g_mbuck);
-    if (!g_clients || !g_macs || !g_clru || !g_mlru || !g_mclru || !g_chnext || !g_mhnext || !g_cfree || !g_mfree ||
-        !g_cbuck || !g_mbuck)
+    if (!g_clients || !g_macs || !g_clru || !g_mlru || !g_mclru || !g_chnext || !g_mhnext ||
+        !g_cfree || !g_mfree || !g_cbuck || !g_mbuck)
         return false;
     memset(g_cbuck, 0xff, (size_t)(g_cmask + 1) * sizeof *g_cbuck); /* all -1 */
     memset(g_mbuck, 0xff, (size_t)(g_mmask + 1) * sizeof *g_mbuck);
@@ -1630,7 +1665,8 @@ static bool trunk_unsafe(const struct sockaddr_in *la)
     if (g_ntrunk == 0 || (ntohl(la->sin_addr.s_addr) >> 24) == 127 || g_key_len)
         return false;
     fprintf(stderr,
-            "ethhub: refusing --trunk on a non-loopback listen without --key-file: a trunk is recognised by its\n"
+            "ethhub: refusing --trunk on a non-loopback listen without --key-file: a trunk is "
+            "recognised by its\n"
             "ethhub: source address, which can be forged, and it is exempt from the rate limits\n");
     return true;
 }
@@ -1641,16 +1677,20 @@ static void announce(const struct sockaddr_in *la, const Opts *o)
     inet_ntop(AF_INET, &la->sin_addr, ip, sizeof ip);
     fprintf(stderr, "ethhub: bound to %s:%u\n", ip, ntohs(la->sin_port));
     if (g_key_len)
-        fprintf(stderr, "ethhub: authentication on (key file %s): unkeyed sources are dropped\n", o->key_path);
+        fprintf(stderr, "ethhub: authentication on (key file %s): unkeyed sources are dropped\n",
+                o->key_path);
     if (g_ntrunk && (ntohl(la->sin_addr.s_addr) >> 24) != 127)
-        fprintf(stderr,
-                "ethhub: WARNING: --trunk is on and the hub is not loopback: anyone who can forge the trunk's\n"
-                "ethhub: source address and has seen a keyed hello gets its rate-limit exemption\n");
+        fprintf(
+            stderr,
+            "ethhub: WARNING: --trunk is on and the hub is not loopback: anyone who can forge the "
+            "trunk's\n"
+            "ethhub: source address and has seen a keyed hello gets its rate-limit exemption\n");
     if ((ntohl(la->sin_addr.s_addr) >> 24) != 127)
         fprintf(stderr,
                 "ethhub: WARNING: %s is not loopback.  Anyone who can send UDP here %s the\n"
                 "ethhub: LAN, sees its broadcasts and can reflect traffic off the hub.%s\n",
-                ip, g_key_len ? "and knows the key joins" : "joins", g_nallow ? "" : "  Use --allow CIDR.");
+                ip, g_key_len ? "and knows the key joins" : "joins",
+                g_nallow ? "" : "  Use --allow CIDR.");
 }
 
 /* Read a burst from one port. */
@@ -1835,7 +1875,8 @@ int main(int argc, char **argv)
     secure_zero(&g_hkey, sizeof g_hkey);
     secure_zero(&g_upkey, sizeof g_upkey);
     if (g_pcap && fclose(g_pcap) != 0) {
-        fprintf(stderr, "ethhub: --pcap %s: %s; the capture is incomplete\n", g_pcap_path, strerror(errno));
+        fprintf(stderr, "ethhub: --pcap %s: %s; the capture is incomplete\n", g_pcap_path,
+                strerror(errno));
         g_pcap_failed = true;
     }
     tables_free();

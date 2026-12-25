@@ -133,8 +133,10 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 	}
 	if (!t.isNumber()) return false;
 
-	const Token *next = idx + 1 < toks.size() ? &toks[idx + 1] : nullptr; // mull-ignore: one past the end, only a sanitizer sees it
-	if (next && next->isWord()) // mull-ignore: cxx_replace_scalar_call, no other kind of token spells a unit
+	// Mutant let through: one past the end, only a sanitizer sees it
+	const Token *next = idx + 1 < toks.size() ? &toks[idx + 1] : nullptr; // mull-ignore: see above
+	// Mutant let through: no other kind of token spells a unit
+	if (next && next->isWord()) // mull-ignore: cxx_replace_scalar_call
 	{
 		if (const auto ok = ParseUnit(t.numValue, next->text, unitsPerSecond, unitsPerTick, out))
 		{

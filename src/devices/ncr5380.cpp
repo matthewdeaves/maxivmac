@@ -16,7 +16,9 @@ Ncr5380::Ncr5380(Lines lines) : lines_(std::move(lines)) {}
 void Ncr5380::reset()
 {
 	if (real_) realReset();
-	for (int i = 0; i < kRegBytes; i++) // mull-ignore: cxx_init_const,cxx_lt_to_le, register 0 never reads non-zero, and only a sanitizer sees one past the end
+	// Mutant let through: register 0 never reads non-zero, and only a sanitizer sees one past the
+	// end /* mull-ignore: cxx_init_const,cxx_lt_to_le */
+	for (int i = 0; i < kRegBytes; i++) // mull-ignore: cxx_init_const,cxx_lt_to_le
 	{
 		s_[i] = 0;
 	}
@@ -135,7 +137,8 @@ bool Ncr5380::dmaRequest() const
 {
 	// mull-ignore below: DMA is never active without DMA mode, and syncLines() ends it on a
 	// mismatch before anything can ask, so the middle and last terms only repeat that
-	return dmaActive_ && (mr_ & kMrDma) && req_ && phaseMatch(); // mull-ignore: cxx_and_to_or, redundant terms
+	// Mutant let through: redundant terms
+	return dmaActive_ && (mr_ & kMrDma) && req_ && phaseMatch(); // mull-ignore: cxx_and_to_or
 }
 
 void Ncr5380::setPhase(Phase p, bool req)
@@ -260,14 +263,19 @@ void Ncr5380::ackRise()
 		if (cdb_.size() == 1)
 		{
 			const unsigned group = odr_ >> 5;
-			cdbLen_ = group == 0 ? 6 : group == 1 || group == 2 ? 10 : group == 5 ? 12 : group == 4 ? 16 : 6;
+			cdbLen_ = group == 0				 ? 6
+					  : group == 1 || group == 2 ? 10
+					  : group == 5				 ? 12
+					  : group == 4				 ? 16
+												 : 6;
 			// vendor-specific opcodes may have a target-defined length
 			if (sel_ >= 0 && targets_[sel_])
 				if (const size_t n = targets_[sel_]->cdbLength(odr_)) cdbLen_ = n;
 		}
 		break;
 	case Phase::DataOut:
-		if (outPos_ < out_.size()) out_[outPos_++] = odr_; // mull-ignore: cxx_lt_to_le, never false (the last byte ends the phase)
+		// Mutant let through: never false (the last byte ends the phase)
+		if (outPos_ < out_.size()) out_[outPos_++] = odr_; // mull-ignore: cxx_lt_to_le
 		break;
 	case Phase::DataIn: inPos_++; break;
 	default: break;
@@ -307,7 +315,10 @@ void Ncr5380::ackFall()
 		else
 		{
 			// every CDB is six bytes or more; the size test keeps the index safe regardless
-			const uint8_t lun = identified_ ? lun_ : (cdb_.size() > 1 ? cdb_[1] >> 5 : 0); // mull-ignore: cxx_gt_to_ge, a CDB always has its second byte
+			// Mutant let through: a CDB always has its second byte
+			const uint8_t lun = /* mull-ignore: cxx_gt_to_ge */
+				identified_ ? lun_ /* mull-ignore: cxx_gt_to_ge */
+							: (cdb_.size() > 1 ? cdb_[1] >> 5 : 0); // mull-ignore: cxx_gt_to_ge
 			enterStep(t->command(lun, cdb_));
 		}
 		break;
@@ -379,7 +390,8 @@ void Ncr5380::writeInitiatorCommand(uint8_t v)
 	}
 	if (!(old & kIcrAck) && (v & kIcrAck)) ackRise();
 	// ackFall() does nothing unless a rise is pending, so testing the old bit only saves the call
-	if ((old & kIcrAck) && !(v & kIcrAck)) ackFall(); // mull-ignore: cxx_and_to_or, a fall without an assert finds nothing to do
+	// Mutant let through: a fall without an assert finds nothing to do
+	if ((old & kIcrAck) && !(v & kIcrAck)) ackFall(); // mull-ignore: cxx_and_to_or
 	if (phase_ == Phase::Selected && !(v & kIcrSel))
 	{
 		cdb_.clear();
@@ -393,7 +405,8 @@ void Ncr5380::writeMode(uint8_t v)
 	const uint8_t old = mr_;
 	mr_ = v;
 	// maybeArbitrate() tests the arbitrate bit itself
-	if ((v & kMrArb) && !(old & kMrArb)) maybeArbitrate(); // mull-ignore: cxx_and_to_or, arbitrating again changes nothing
+	// Mutant let through: arbitrating again changes nothing
+	if ((v & kMrArb) && !(old & kMrArb)) maybeArbitrate(); // mull-ignore: cxx_and_to_or
 	if (!(v & kMrArb)) aip_ = la_ = false;
 	if (!(v & kMrDma)) dmaActive_ = endDma_ = false;
 	checkSelect();
@@ -437,7 +450,8 @@ void Ncr5380::syncLines()
 	/* A phase mismatch (REQ asserted for a phase other than TCR's) while a
 	   DMA transfer is running ends the DMA and raises an interrupt. */
 	// writeMode() ends DMA when DMA mode is cleared, so the mode term only repeats that
-	if (dmaActive_ && (mr_ & kMrDma) && req_ && !phaseMatch()) // mull-ignore: cxx_and_to_or, redundant term
+	// Mutant let through: redundant term
+	if (dmaActive_ && (mr_ & kMrDma) && req_ && !phaseMatch()) // mull-ignore: cxx_and_to_or
 	{
 		dmaActive_ = false;
 		endDma_ = true;

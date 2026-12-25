@@ -25,9 +25,15 @@ public:
 		std::vector<uint8_t> cdb;
 	};
 
-	static Plan dataIn(std::vector<uint8_t> d) { return Plan{scsi::Step::DataIn, std::move(d), 0, {}}; }
+	static Plan dataIn(std::vector<uint8_t> d)
+	{
+		return Plan{scsi::Step::DataIn, std::move(d), 0, {}};
+	}
 	static Plan dataOut(size_t n) { return Plan{scsi::Step::DataOut, {}, n, {}}; }
-	static Plan status(scsi::Status s = scsi::Status::Good) { return Plan{scsi::Step::StatusPhase, {}, 0, s}; }
+	static Plan status(scsi::Status s = scsi::Status::Good)
+	{
+		return Plan{scsi::Step::StatusPhase, {}, 0, s};
+	}
 
 	// Plans consumed in order by command(), dataOutDone() and dataInDone().
 	std::deque<Plan> plans;

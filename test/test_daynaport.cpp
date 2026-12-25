@@ -25,7 +25,8 @@ struct DnRig
 	Host h{c};
 	int id;
 
-	static DaynaPortTarget make(FakeEthernet *&out, DaynaPortTarget::Mac mac, DaynaPortTarget::Options opt)
+	static DaynaPortTarget make(FakeEthernet *&out, DaynaPortTarget::Mac mac,
+								DaynaPortTarget::Options opt)
 	{
 		auto e = std::make_unique<FakeEthernet>();
 		out = e.get();
@@ -398,7 +399,8 @@ TEST_CASE("daynaport multiframe: READ packs several frames and flags 'more' whil
 	CHECK(r.eth->queued() == 0);
 }
 
-TEST_CASE("daynaport multiframe: frames that do not fit stay queued and the last record says 'more'")
+TEST_CASE(
+	"daynaport multiframe: frames that do not fit stay queued and the last record says 'more'")
 {
 	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
 	r.enable();
@@ -422,7 +424,8 @@ TEST_CASE("daynaport: a single queued frame keeps the donor layout (flags zero)"
 	CHECK(Bytes(b.begin() + 2, b.begin() + 6) == Bytes(4, 0));
 }
 
-TEST_CASE("daynaport: link down: TEST UNIT READY succeeds, READ returns no frames, WRITE is dropped")
+TEST_CASE(
+	"daynaport: link down: TEST UNIT READY succeeds, READ returns no frames, WRITE is dropped")
 {
 	DnRig r;
 	r.enable();
@@ -483,7 +486,8 @@ TEST_CASE("daynaport: statistics are real and GET MAC reports frames lost")
 {
 	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
 	r.enable();
-	for (int i = 0; i < 70; i++) r.eth->inject(makeFrame(60, uint8_t(i))); // 6 overflow the 64-frame queue
+	for (int i = 0; i < 70; i++)
+		r.eth->inject(makeFrame(60, uint8_t(i)));				// 6 overflow the 64-frame queue
 	CHECK(r.read(0x08, 1524, 0xC0, 21 * 70).size() == 21 * 70); // 1524 holds 21 records
 	CHECK(r.t.stats().rxFrames == 21);
 	CHECK(r.t.rxDropped() == 6);
@@ -520,7 +524,8 @@ TEST_CASE("daynaport: a frame dropped for not fitting the READ is counted in rxO
 	CHECK(r.t.stats().rxFrames == 0);
 }
 
-TEST_CASE("daynaport: the adapter's own MAC, broadcast and listed multicast pass; the rest is filtered")
+TEST_CASE(
+	"daynaport: the adapter's own MAC, broadcast and listed multicast pass; the rest is filtered")
 {
 	const DaynaPortTarget::Mac mine = DaynaPortTarget::kDefaultMac;
 	const DaynaPortTarget::Mac atalk = {0x09, 0x00, 0x07, 0xFF, 0xFF, 0xFF};
@@ -805,7 +810,8 @@ TEST_CASE("daynaport: GET MAC counts more than 255 frames lost")
 {
 	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
 	r.enable();
-	for (int i = 0; i < 364; i++) r.eth->inject(makeFrame(60, 1)); // 300 overflow the 64-frame queue
+	for (int i = 0; i < 364; i++)
+		r.eth->inject(makeFrame(60, 1)); // 300 overflow the 64-frame queue
 	r.read(0x08, 1524, 0xC0, 21 * 70);
 	Bytes m = r.read(0x09, 6, 0, 18);
 	CHECK(Bytes(m.begin() + 14, m.end()) == Bytes({0, 0, 1, 44})); // big-endian 300

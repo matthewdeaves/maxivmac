@@ -226,8 +226,8 @@ void SlirpStack::poll()
 	});
 }
 
-bool SlirpStack::addHostFwd(bool isUDP, const char *hostAddr, uint16_t hostPort, const char *guestIP,
-							  uint16_t guestPort)
+bool SlirpStack::addHostFwd(bool isUDP, const char *hostAddr, uint16_t hostPort,
+							const char *guestIP, uint16_t guestPort)
 {
 	if (!slirp_) return false;
 
@@ -241,7 +241,8 @@ bool SlirpStack::addHostFwd(bool isUDP, const char *hostAddr, uint16_t hostPort,
 		return false;
 	}
 	if ((ntohl(host_addr.s_addr) >> 24) != 127)
-		fprintf(stderr, "[NET] warning: host forward %s:%u listens on %s, not only on this machine\n",
+		fprintf(stderr,
+				"[NET] warning: host forward %s:%u listens on %s, not only on this machine\n",
 				isUDP ? "udp" : "tcp", hostPort, hostAddr);
 
 	struct in_addr guest_addr;

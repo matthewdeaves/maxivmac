@@ -857,7 +857,8 @@ static void ReportOddAccess(uint32_t addr, const char *what)
 		return true;
 	});
 	fprintf(stderr,
-			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, instruction %llu%s\n",
+			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, "
+			"instruction %llu%s\n",
 			what, addr, pc, m68k_areg(0), m68k_areg(1), m68k_areg(5), m68k_areg(6), m68k_areg(7),
 			static_cast<unsigned long long>(g_instructionCount), where.c_str());
 	fflush(stderr);

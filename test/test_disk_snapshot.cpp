@@ -31,8 +31,8 @@ std::string slurp(const fs::path &p)
 
 struct TempImage
 {
-	fs::path path =
-		fs::temp_directory_path() / ("maxivmac_snap_" + std::to_string(std::random_device{}()) + ".img");
+	fs::path path = fs::temp_directory_path() /
+					("maxivmac_snap_" + std::to_string(std::random_device{}()) + ".img");
 	TempImage()
 	{
 		std::ofstream(path, std::ios::binary) << "ABCDEFGH";

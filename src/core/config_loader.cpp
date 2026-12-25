@@ -122,7 +122,8 @@ bool AddText(LaunchConfig &lc, const std::string &v, std::string &)
 	return true;
 }
 
-template <bool LaunchConfig::*Field> bool SetFlag(LaunchConfig &lc, const std::string &, std::string &)
+template <bool LaunchConfig::*Field>
+bool SetFlag(LaunchConfig &lc, const std::string &, std::string &)
 {
 	lc.*Field = true;
 	return true;
@@ -270,7 +271,8 @@ constexpr LaunchOption kLaunchOptions[] = {
 	{"--eth", "eth", Once, SetText<&LaunchConfig::eth>, "--eth=SPEC",
 	 "Ethernet backend for a DaynaPORT (hub joins an ethhub virtual LAN\n"
 	 "over UDP, by default at 127.0.0.1 port 5555; key=FILE is the hub's\n"
-	 "shared secret, env MAXIVMAC_HUB_KEY_FILE).  FWD is tcp|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT\n"
+	 "shared secret, env MAXIVMAC_HUB_KEY_FILE).  FWD is "
+	 "tcp|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT\n"
 	 "(QEMU's spelling of --net-redir, e.g. tcp::2323-:23)\n"
 	 "WARNING: a slirp guest reaches services on this host's loopback, and hub\n"
 	 "traffic is not encrypted: use them with software and networks you trust.\n"
@@ -367,7 +369,10 @@ static std::string OptionHelp()
 	{
 		if (!o.shown) continue;
 		std::string line = std::string("  ") + o.shown;
-		line.append(line.size() < kColumn ? kColumn - line.size() : 1, ' '); // mull-ignore: cxx_lt_to_le, no name ends on the column
+		// Mutant let through: no name ends on the column
+		const size_t n = line.size();
+		const size_t pad = n < kColumn ? kColumn - n : 1; // mull-ignore: cxx_lt_to_le
+		line.append(pad, ' ');
 		const std::string text = o.help + OptionList(o.name);
 		for (char c : text)
 		{
@@ -381,24 +386,25 @@ static std::string OptionHelp()
 
 void PrintUsage(const char *progname)
 {
-	fprintf(stderr,
-			"Usage: %s [options] [disk1.img] [disk2.img] ...\n"
-			"\n"
-			"Options (a value may also follow as the next argument):\n"
-			"%s"
-			"\n"
-			"Exit status: 0 success, 1 script failed, 2 bad option, .mac file or script command,\n"
-			"  3 start-up failed (ROM, disk, network), 4 a script wait timed out.\n"
-			"  A script's own `exit N` sets the status to N.\n"
-			"\n"
-			"Without --rom, <MODEL>.ROM (e.g. MacSE.ROM) is looked for in the current directory, then\n"
-			"--romdir, data/roms/ (under the current directory, MAXIVMAC_ROOT or beside the program)\n"
-			"and roms/.\n"
-			"\n"
-			"Examples:\n"
-			"  %s --model=MacII system7.img\n"
-			"  %s --model=MacPlus disk.img\n",
-			progname, OptionHelp().c_str(), progname, progname);
+	fprintf(
+		stderr,
+		"Usage: %s [options] [disk1.img] [disk2.img] ...\n"
+		"\n"
+		"Options (a value may also follow as the next argument):\n"
+		"%s"
+		"\n"
+		"Exit status: 0 success, 1 script failed, 2 bad option, .mac file or script command,\n"
+		"  3 start-up failed (ROM, disk, network), 4 a script wait timed out.\n"
+		"  A script's own `exit N` sets the status to N.\n"
+		"\n"
+		"Without --rom, <MODEL>.ROM (e.g. MacSE.ROM) is looked for in the current directory, then\n"
+		"--romdir, data/roms/ (under the current directory, MAXIVMAC_ROOT or beside the program)\n"
+		"and roms/.\n"
+		"\n"
+		"Examples:\n"
+		"  %s --model=MacII system7.img\n"
+		"  %s --model=MacPlus disk.img\n",
+		progname, OptionHelp().c_str(), progname, progname);
 }
 
 [[noreturn]] static void BadUsage(const std::string &what)
@@ -470,8 +476,9 @@ static std::string CheckRamSize(const LaunchConfig &lc)
 /* The network options only act through an adapter or a serial line. */
 static std::string CheckNetworkUse(const LaunchConfig &lc)
 {
-	const bool adapter = std::any_of(lc.scsiTargets.begin(), lc.scsiTargets.end(),
-									 [](const std::string &t) { return t.starts_with("daynaport"); });
+	const bool adapter =
+		std::any_of(lc.scsiTargets.begin(), lc.scsiTargets.end(),
+					[](const std::string &t) { return t.starts_with("daynaport"); });
 	const bool slip = lc.serialA == "slip" || lc.serialB == "slip";
 	const bool ethAsked = !lc.eth.empty() && lc.eth != "none"; // "none" asks for nothing
 	if (!adapter && (ethAsked || !lc.ethMac.empty() || !lc.ethLatency.empty()))
@@ -525,7 +532,8 @@ static void FinishLaunchConfig(LaunchConfig &lc)
 	   has had its say: see SetLaunchConfig() */
 	std::string err = CheckEthValues(lc);
 	if (err.empty()) err = CheckPortValues(lc);
-	if (err.empty() && lc.modelExplicit) err = CheckDependencies(lc); // never set beside a .mac file
+	if (err.empty() && lc.modelExplicit)
+		err = CheckDependencies(lc); // never set beside a .mac file
 	if (!err.empty()) BadUsage(err);
 	lc.romOnCommandLine = !lc.romPath.empty();
 	lc.deviceOnCommandLine = !lc.eth.empty() || !lc.netRedirs.empty() || !lc.serialA.empty() ||
@@ -815,7 +823,8 @@ LaunchConfig MergeLaunchConfig(const LaunchConfig &commandLine, const LaunchConf
 	take(lc.eth, entry.eth);
 	take(lc.ethMac, entry.ethMac);
 	take(lc.ethLatency, entry.ethLatency);
-	for (size_t i = 0; i < lc.scsiTargets.size(); ++i) // mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end
+	// Mutant let through: only a sanitizer sees one past the end
+	for (size_t i = 0; i < lc.scsiTargets.size(); ++i) // mull-ignore: cxx_lt_to_le
 		take(lc.scsiTargets[i], entry.scsiTargets[i]);
 	if (lc.ramMB == 0) lc.ramMB = entry.ramMB;
 	if (lc.speed < 0) lc.speed = entry.speed;

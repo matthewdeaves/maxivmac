@@ -49,7 +49,8 @@ struct FakeHub
 		for (int i = 0; i < 200; i++)
 		{
 			socklen_t l = sizeof lastFrom;
-			const ssize_t n = ::recvfrom(fd, buf, sizeof buf, 0, reinterpret_cast<sockaddr *>(&lastFrom), &l);
+			const ssize_t n =
+				::recvfrom(fd, buf, sizeof buf, 0, reinterpret_cast<sockaddr *>(&lastFrom), &l);
 			if (n >= 0)
 			{
 				out.assign(buf, buf + n);
@@ -134,7 +135,7 @@ TEST_CASE("eth hub: frames from the hub are queued; foreign sources and bad size
 
 	hub.sendTo(client, std::vector<uint8_t>(10, 1));					 // too short
 	hub.sendTo(client, std::vector<uint8_t>(kEthMaxFrame + 1, 1));	 // too long
-	hub.sendTo(client, {});											 // a hello echoed back: not a frame
+	hub.sendTo(client, {}); // a hello echoed back: not a frame
 	hub.sendTo(client, makeFrame(60, 3));								 // then a good one
 	REQUIRE(waitFrame(*h) == 60);
 	CHECK(h->stats().rxBadSize == 2);
@@ -238,7 +239,8 @@ TEST_CASE("eth hub: a hub that is not there is not an error; the link stays up")
 TEST_CASE("eth hub: malformed specs and unresolvable hosts are refused with a message")
 {
 	std::string err;
-	for (const char *bad : {"::1", "a:b:1", ":5555", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:55x"})
+	for (const char *bad :
+		 {"::1", "a:b:1", ":5555", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:55x"})
 	{
 		err.clear();
 		CHECK_MESSAGE(EthHub::create(bad, err) == nullptr, bad);
@@ -318,8 +320,8 @@ std::string hex(std::span<const uint8_t> b)
 // A key file in the temp directory; the caller removes it.
 std::string writeKey(const std::string &content, mode_t mode, const char *tag)
 {
-	const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/maxivmac_hubkey_" +
-							 tag + "_" + std::to_string(::getpid());
+	const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") +
+							 "/maxivmac_hubkey_" + tag + "_" + std::to_string(::getpid());
 	{
 		std::ofstream f(path, std::ios::binary);
 		REQUIRE(f.good());
@@ -333,7 +335,8 @@ std::string writeKey(const std::string &content, mode_t mode, const char *tag)
 TEST_CASE("eth hub auth: HMAC-SHA256 matches RFC 4231")
 {
 	const auto k1 = std::vector<uint8_t>(20, 0x0b);
-	CHECK(hex(hmacSha256(k1, bytes("Hi There"))) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+	CHECK(hex(hmacSha256(k1, bytes("Hi There"))) ==
+		  "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
 	CHECK(hex(hmacSha256(bytes("Jefe"), bytes("what do ya want for nothing?"))) ==
 		  "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 	// a key longer than the block size is hashed first (RFC 4231 case 6)
@@ -347,7 +350,8 @@ TEST_CASE("eth hub auth: the keyed hello has the documented layout")
 	const auto h = makeHubHello(bytes("correct horse battery staple"), 1700000000);
 	CHECK(h.size() == 13);
 	CHECK(hex(h) == "e76553f100b9c5df5b4db19be1"); // computed independently with Python's hmac
-	CHECK(hex(makeHubHello(bytes("correct horse battery staple"), 1700000000ull + (1ull << 32))) == hex(h));
+	CHECK(hex(makeHubHello(bytes("correct horse battery staple"), 1700000000ull + (1ull << 32))) ==
+		  hex(h));
 }
 
 TEST_CASE("eth hub auth: key files must be private, long enough, newline-trimmed")
@@ -405,7 +409,8 @@ TEST_CASE("eth hub auth: --eth=hub:...,key=FILE reads the key; a bad key file me
 	REQUIRE(hub.recv(d));
 	CHECK(d.size() == 13); // keyed
 	::unlink(good.c_str());
-	CHECK(std::string(CreateEthBackend("hub:" + hub.spec() + ",key=/nonexistent/maxivmac_key", {})->name()) == "none");
+	CHECK(std::string(CreateEthBackend("hub:" + hub.spec() + ",key=/nonexistent/maxivmac_key", {})
+						  ->name()) == "none");
 	// no key: a plain empty hello, as always
 	FakeHub hub2;
 	auto plain = CreateEthBackend("hub:" + hub2.spec(), {});
@@ -413,7 +418,8 @@ TEST_CASE("eth hub auth: --eth=hub:...,key=FILE reads the key; a bad key file me
 	CHECK(d.empty());
 }
 
-TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking, and a missing owner match is checked")
+TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking, and a missing owner match is "
+		  "checked")
 {
 	const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") +
 							 "/maxivmac_hubkey_fifo_" + std::to_string(::getpid());
@@ -517,7 +523,8 @@ TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an an
 	}
 }
 
-TEST_CASE("eth hub auth: key length rules match the hub (CR LF allowed after 1024 bytes, nothing cut off)")
+TEST_CASE("eth hub auth: key length rules match the hub (CR LF allowed after 1024 bytes, nothing "
+		  "cut off)")
 {
 	std::string k1024;
 	for (int i = 0; i < 1024; i++) k1024 += char('!' + (i * 7) % 90);

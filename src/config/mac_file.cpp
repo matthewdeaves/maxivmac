@@ -163,7 +163,8 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 	out.screenW = launch.screenW;
 	out.screenH = launch.screenH;
 	// a .mac entry without a depth has always meant 1 bpp
-	if (launch.screenDepth != LaunchConfig::kScreenDepthDefault) out.screenDepth = launch.screenDepth;
+	if (launch.screenDepth != LaunchConfig::kScreenDepthDefault)
+		out.screenDepth = launch.screenDepth;
 	out.speed = launch.speed;
 
 	if (out.name.empty())

@@ -68,7 +68,8 @@ std::string hex(std::span<const uint8_t> b)
 		snprintf(t, sizeof t, "%02X ", x); // mull-ignore: cxx_replace_scalar_call, log text only
 		s += t;
 	}
-	if (!s.empty()) s.pop_back(); // mull-ignore: cxx_remove_void_call, cxx_replace_scalar_call, log text only
+	// Mutant let through: log text only
+	if (!s.empty()) s.pop_back(); // mull-ignore: cxx_remove_void_call, cxx_replace_scalar_call
 	return s;
 }
 } // namespace
@@ -132,14 +133,21 @@ scsi::Step DaynaPortTarget::command(uint8_t lun, std::span<const uint8_t> cdb)
 {
 	loseInFlight();
 	cdb_.fill(0); // mull-ignore: cxx_remove_void_call, every CDB has the six bytes that are read
-	std::copy_n(cdb.begin(), std::min(cdb.size(), cdb_.size()), cdb_.begin()); // mull-ignore: cxx_replace_scalar_call, only a sanitizer sees the difference: the six bytes that are read stay the same
+	// Mutant let through: only a sanitizer sees it, the six bytes stay the same
+	std::copy_n(cdb.begin(), // mull-ignore: cxx_replace_scalar_call
+				std::min(cdb.size(), cdb_.size()), /* mull-ignore: cxx_replace_scalar_call */
+				cdb_.begin()); // mull-ignore: cxx_replace_scalar_call
 	// Sense data lasts until the next command, except INQUIRY and REQUEST SENSE
 	// which leave it alone (SPC).
 	if (cdb_[0] != kRequestSense && cdb_[0] != kInquiry) sense_ = 0;
 	scsi::Step s = handle(lun);
 	SCSI_LOG("dayna: lun %u CDB %s -> %s len %zu status %u", lun, hex(cdb).c_str(),
-			 s.kind == scsi::Step::DataIn ? "DATA-IN" : s.kind == scsi::Step::DataOut ? "DATA-OUT" : "STATUS",
-			 s.kind == scsi::Step::DataIn ? s.in.size() : s.kind == scsi::Step::DataOut ? s.out.size() : 0,
+			 s.kind == scsi::Step::DataIn	 ? "DATA-IN"
+			 : s.kind == scsi::Step::DataOut ? "DATA-OUT"
+											 : "STATUS",
+			 s.kind == scsi::Step::DataIn	 ? s.in.size()
+			 : s.kind == scsi::Step::DataOut ? s.out.size()
+											 : 0,
 			 unsigned(s.status));
 	return s;
 }
@@ -269,7 +277,9 @@ bool DaynaPortTarget::takeRecord(size_t at, size_t pk, size_t n)
 	}
 	const uint32_t crc = crc32(r + kReadHeader, n);
 	// (a fifth byte would land past the record, where nothing reads it)
-	for (int i = 0; i < 4; i++) r[kReadHeader + n + i] = uint8_t(crc >> (8 * i)); // mull-ignore: cxx_lt_to_le, one byte too far is not seen by a test, only by a sanitizer
+	// Mutant let through: one byte too far is not seen by a test, only by a sanitizer
+	for (int i = 0; i < 4; i++) /* mull-ignore: cxx_lt_to_le */
+		r[kReadHeader + n + i] = uint8_t(crc >> (8 * i)); // mull-ignore: cxx_lt_to_le
 	bump(stats_.rxFrames);
 	readFrames_++;
 	r[0] = uint8_t((n + 4) >> 8);
@@ -283,7 +293,9 @@ scsi::Step DaynaPortTarget::getMac()
 {
 	std::copy(mac_.begin(), mac_.end(), buf_.begin());
 	const uint32_t lost = rxDropped();
-	for (int i = 0; i < 4; i++) buf_[14 + i] = uint8_t(lost >> (24 - 8 * i)); // mull-ignore: cxx_init_const,cxx_lt_to_le, byte 14 is zero below 16 million frames and byte 18 is not sent
+	// Mutant let through: byte 14 is zero below 16 million frames and byte 18 is not sent
+	for (int i = 0; i < 4; i++) /* mull-ignore: cxx_init_const,cxx_lt_to_le */
+		buf_[14 + i] = uint8_t(lost >> (24 - 8 * i)); // mull-ignore: cxx_init_const,cxx_lt_to_le
 	// 18 = 6 (MAC) + 3 * 4 (counters): the record BlueSCSI-v2 calls
 	// RETRIEVE_STATS.  Hardware returns all of it even for the diagnostics'
 	// size-six CDB, and so does the donor.
@@ -310,7 +322,8 @@ scsi::Step DaynaPortTarget::write(size_t size)
 scsi::Step DaynaPortTarget::setMulticast(size_t size)
 {
 	// kBufSize is no multiple of 6, so size is never equal to it here.
-	if (size > kBufSize || size % 6) return error(kIllegalRequest); // mull-ignore: cxx_gt_to_ge, the limit is not a multiple of 6 and is refused either way
+	// Mutant let through: the limit is not a multiple of 6 and is refused either way
+	if (size > kBufSize || size % 6) return error(kIllegalRequest); // mull-ignore: cxx_gt_to_ge
 	if (!size) // no data phase: an empty list
 	{
 		length_ = 0; // mull-ignore: cxx_assign_const, one byte is no address either
@@ -327,7 +340,9 @@ scsi::Step DaynaPortTarget::dataOutDone()
 	scsi::Step s = handleDataOut();
 	SCSI_LOG("dayna:   DATA-OUT record %zu bytes [%s%s] -> %s len %zu status %u", n, head.c_str(),
 			 n > 24 ? " ..." : "",
-			 s.kind == scsi::Step::DataIn ? "DATA-IN" : s.kind == scsi::Step::DataOut ? "DATA-OUT" : "STATUS",
+			 s.kind == scsi::Step::DataIn	 ? "DATA-IN"
+			 : s.kind == scsi::Step::DataOut ? "DATA-OUT"
+											 : "STATUS",
 			 s.kind == scsi::Step::DataOut ? s.out.size() : 0, unsigned(s.status));
 	return s;
 }
@@ -350,7 +365,8 @@ scsi::Step DaynaPortTarget::handleDataOut()
 			std::copy_n(buf_.begin() + i * 6, 6, m.begin());
 			multicast_.push_back(m);
 		}
-		SCSI_LOG("dayna: %zu multicast addresses%s", length_ / 6, allMulticast_ ? " (too many: accept all)" : "");
+		SCSI_LOG("dayna: %zu multicast addresses%s", length_ / 6,
+				 allMulticast_ ? " (too many: accept all)" : "");
 		return done();
 	}
 	if (cdb_[0] == kWrite)
@@ -385,7 +401,8 @@ scsi::Step DaynaPortTarget::handleDataOut()
 bool DaynaPortTarget::accepts(std::span<const uint8_t> frame) const
 {
 	// Every backend queues whole frames (FrameQueue: 14 bytes or more).
-	if (frame.size() < 6) return false; // mull-ignore: cxx_lt_to_le, unreachable: the queue holds no frame under 14 bytes
+	// Mutant let through: unreachable: the queue holds no frame under 14 bytes
+	if (frame.size() < 6) return false; // mull-ignore: cxx_lt_to_le
 	const auto *d = frame.data();
 	if (std::equal(mac_.begin(), mac_.end(), d)) return true;
 	if (d[0] & 1) // group address

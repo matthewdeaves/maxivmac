@@ -53,15 +53,17 @@ struct LaunchConfig
 	std::string serialB; // --serial-b=MODE (printer port, SCC channel B)
 
 	// Networking: host port forwards for any slirp backend (SLIP serial or --eth=slirp)
-	std::vector<std::string> netRedirs; // --net-redir=tcp:hostport:guestip:guestport (alias --slip-redir)
+	std::vector<std::string>
+		netRedirs; // --net-redir=tcp:hostport:guestip:guestport (alias --slip-redir)
 
 	// SCSI targets and Ethernet
 	std::array<std::string, 7> scsiTargets; // --scsiN=daynaport|none (N = SCSI ID 0..6)
 	std::string eth;						// --eth=slirp[,hostfwd=tcp::HOSTPORT-GUESTIP:GUESTPORT]
 	std::string ethMac;						// --eth-mac=xx:xx:xx:xx:xx:xx
-	std::string ethLatency;					// --eth-latency=10ms (emulated time; "" = default, 0 = off)
+	std::string ethLatency; // --eth-latency=10ms (emulated time; "" = default, 0 = off)
 
-	bool diskSnapshot = false; // --disk-snapshot: guest writes go to a throw-away copy of each image
+	bool diskSnapshot =
+		false; // --disk-snapshot: guest writes go to a throw-away copy of each image
 
 	// Shared drives
 	std::vector<std::string> sharedDirs; // --shared <path> (repeatable)

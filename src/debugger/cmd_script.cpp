@@ -207,13 +207,14 @@ static void CheckLaunches(Debugger &dbg)
 
 static void WaitUsage(Debugger &dbg)
 {
-	ScriptError(dbg, "Usage: wait text \"pattern\" [timeout]\n"
-					 "       wait screen \"ref.png\" [timeout] [percent]\n"
-					 "       wait for <duration>\n"
-					 "       wait off [timeout]\n"
-					 "       wait <addr|symbol> [timeout]\n"
-					 "       wait trap <name> [timeout]\n"
-					 "  duration/timeout: 5s, 500ms, 2t (guest ticks), 1M, 100k, off, or raw units");
+	ScriptError(dbg,
+				"Usage: wait text \"pattern\" [timeout]\n"
+				"       wait screen \"ref.png\" [timeout] [percent]\n"
+				"       wait for <duration>\n"
+				"       wait off [timeout]\n"
+				"       wait <addr|symbol> [timeout]\n"
+				"       wait trap <name> [timeout]\n"
+				"  duration/timeout: 5s, 500ms, 2t (guest ticks), 1M, 100k, off, or raw units");
 }
 
 bool ParsePositiveTime(Debugger &dbg, const std::vector<Token> &args, size_t idx, uint64_t &out,
@@ -542,7 +543,8 @@ void CmdClear(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || !args[0].isWord("text"))
 	{
-		ScriptError(dbg, "Usage: clear text   (forget the text drawn so far; see wait text ... recent)");
+		ScriptError(dbg,
+					"Usage: clear text   (forget the text drawn so far; see wait text ... recent)");
 		return;
 	}
 	if (!NoMoreArgs(dbg, args, 1)) return;
@@ -615,7 +617,8 @@ static void ReportTimeout(Debugger &dbg, const Debugger::Breakpoint &bp)
 		dbg.io().write("TIMEOUT: wait (bp %u) expired after %.3f s emulated (%" PRIu64
 						" units)\n",
 						bp.id, secs, bp.timeoutBudget);
-	if (!bp.what.empty() && !bp.expect && !launch) dbg.io().write("  waiting for: %s\n", bp.what.c_str());
+	if (!bp.what.empty() && !bp.expect && !launch)
+		dbg.io().write("  waiting for: %s\n", bp.what.c_str());
 }
 
 void CheckScriptTimeouts()
@@ -703,7 +706,8 @@ void CmdKey(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
 	{
-		ScriptError(dbg, "Usage: key <keyspec> [hold <duration>]  (e.g. cmd-S, return, cmd-shift-N)");
+		ScriptError(dbg,
+					"Usage: key <keyspec> [hold <duration>]  (e.g. cmd-S, return, cmd-shift-N)");
 		return;
 	}
 

@@ -38,7 +38,8 @@ bool validIpv4(std::string_view s)
 	while (i <= s.size())
 	{
 		size_t j = s.find('.', i);
-		if (j == std::string_view::npos) j = s.size(); // mull-ignore: substr stops at the end, and a part has 3 characters at most
+		// Mutant let through: substr stops at the end, and a part has 3 characters at most
+		if (j == std::string_view::npos) j = s.size(); // mull-ignore: see above
 		unsigned v = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
 		std::string_view p = s.substr(i, j - i);
 		if (p.size() > 3) return false;
@@ -115,8 +116,8 @@ std::string legacyRedirAllInterfaces(const std::string &spec)
 {
 	HostFwdSpec f;
 	if (!parseNetRedir(spec, f) || !f.hostIp.empty()) return spec;
-	return std::string(f.udp ? "udp:" : "tcp:") + "0.0.0.0:" + std::to_string(f.hostPort) + ":" + f.guestIp + ":" +
-		   std::to_string(f.guestPort);
+	return std::string(f.udp ? "udp:" : "tcp:") + "0.0.0.0:" + std::to_string(f.hostPort) + ":" +
+		   f.guestIp + ":" + std::to_string(f.guestPort);
 }
 
 bool parseMac(std::string_view s, std::array<uint8_t, 6> &out)
@@ -185,7 +186,8 @@ const EthKindDef *findEthKind(std::string_view name)
 const char *ethKindMissing(EthKind kind)
 {
 #if !HAVE_SLIRP
-	if (kind == EthKind::Slirp) return "--eth=slirp is not in this build (it needs libslirp >= 4.9 when built)";
+	if (kind == EthKind::Slirp)
+		return "--eth=slirp is not in this build (it needs libslirp >= 4.9 when built)";
 #endif
 #if !HAVE_ETH_HUB
 	if (kind == EthKind::Hub) return "--eth=hub is not in this build (it needs POSIX sockets)";
@@ -203,7 +205,8 @@ bool parseHubAddress(std::string_view arg, std::string &host, uint16_t &port, st
 		host = kHubDefaultHost;
 	else if (host.empty() || host.find(':') != std::string::npos)
 	{
-		err = "--eth=hub needs HOST[:PORT] (e.g. hub:127.0.0.1:5555), got '" + std::string(arg) + "'";
+		err =
+			"--eth=hub needs HOST[:PORT] (e.g. hub:127.0.0.1:5555), got '" + std::string(arg) + "'";
 		return false;
 	}
 	if (colon != std::string_view::npos && (!parsePort(arg.substr(colon + 1), port) || port == 0))

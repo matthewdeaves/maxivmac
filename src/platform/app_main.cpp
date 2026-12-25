@@ -59,7 +59,9 @@ int main(int argc, char **argv)
 		   on dereferenced a null machine. */
 		if (lc.macFilePath.empty() && !lc.modelExplicit)
 		{
-			fprintf(stderr, "Error: --headless needs --model=MODEL (e.g. --model=MacPlus) or a .mac file\n");
+			fprintf(
+				stderr,
+				"Error: --headless needs --model=MODEL (e.g. --model=MacPlus) or a .mac file\n");
 			ProgramCleanup();
 			return kExitBadUsage;
 		}

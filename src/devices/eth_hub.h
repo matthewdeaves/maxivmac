@@ -80,7 +80,8 @@ public:
 	// "HOST:PORT" (HOST an IPv4 address or a name, PORT 1..65535).  nullptr and
 	// `err` set when the spec is malformed, the name does not resolve or the
 	// socket cannot be made.
-	static std::unique_ptr<EthHub> create(const std::string &hostPort, std::string &err, Options opt = {});
+	static std::unique_ptr<EthHub> create(const std::string &hostPort, std::string &err,
+										  Options opt = {});
 
 	~EthHub() override;
 	EthHub(const EthHub &) = delete;
@@ -123,7 +124,7 @@ private:
 	struct Peer;
 	std::unique_ptr<Peer> peer_;
 	Options opt_;
-	int64_t lastHelloMs_ = 0;	// poll()-driven keepalive (an injected clock); unused with the thread
+	int64_t lastHelloMs_ = 0; // poll()-driven keepalive (an injected clock); unused with the thread
 	int64_t startMs_ = 0;
 	FrameQueue rx_;
 	mutable Stats stats_;

@@ -39,7 +39,8 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 
 	addrinfo hints{};
 	hints.ai_family = AF_INET; // the hub socket is IPv4 only
-	hints.ai_socktype = SOCK_DGRAM; // mull-ignore: cxx_assign_const, resolution gives the same address
+	// Mutant let through: resolution gives the same address
+	hints.ai_socktype = SOCK_DGRAM; // mull-ignore: cxx_assign_const
 	addrinfo *res = nullptr;
 	const int gai = getaddrinfo(host.c_str(), nullptr, &hints, &res);
 	if (gai != 0 || !res)
@@ -60,7 +61,9 @@ std::unique_ptr<EthHub> EthHub::create(const std::string &hostPort, std::string 
 		return nullptr;
 	}
 	const int fl = fcntl(fd, F_GETFL, 0);
-	if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) // mull-ignore: cxx_lt_to_le, the flags of an open socket are never 0
+	// Mutant let through: the flags of an open socket are never 0
+	if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0 || /* mull-ignore: cxx_lt_to_le */
+		fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) // mull-ignore: cxx_lt_to_le
 	{
 		err = std::string("cannot set up UDP socket: ") + strerror(errno);
 		::close(fd);
@@ -85,10 +88,15 @@ EthHub::~EthHub()
 		kaCv_.notify_all();
 		kaThread_.join();
 	}
-	if (!opt_.key.empty()) secureZero(opt_.key.data(), opt_.key.size()); /* mull-ignore: cxx_replace_scalar_call, wiping freed memory cannot be observed */
+	// Mutant let through: wiping freed memory cannot be observed
+	if (!opt_.key.empty()) /* mull-ignore: cxx_replace_scalar_call */
+		secureZero(opt_.key.data(), opt_.key.size()); /* mull-ignore: cxx_replace_scalar_call */
 	if (fd_ >= 0) ::close(fd_); // mull-ignore: cxx_ge_to_gt differs only with stdin closed
 	if (stats_.txDropped || stats_.rxBadSize || stats_.rxForeign || rx_.dropped())
-		fprintf(stderr, "[ETH] hub: tx %llu (dropped %llu), rx %llu (queue drops %llu, bad size %llu, foreign %llu)\n", // mull-ignore: cxx_replace_scalar_call, only a log line
+		// Mutant let through: only a log line
+		fprintf(stderr, /* mull-ignore: cxx_replace_scalar_call */
+				"[ETH] hub: tx %llu (dropped %llu), rx %llu (queue drops %llu, bad size %llu, "
+				"foreign %llu)\n",
 				(unsigned long long)stats_.txFrames, (unsigned long long)stats_.txDropped,
 				(unsigned long long)stats_.rxFrames, (unsigned long long)rx_.dropped(),
 				(unsigned long long)stats_.rxBadSize, (unsigned long long)stats_.rxForeign);
@@ -105,14 +113,16 @@ uint16_t EthHub::localPort() const
 {
 	if (fd_ < 0) return 0; /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
 	sockaddr_in a{};
-	socklen_t l = sizeof a; // mull-ignore: cxx_init_const, any length of at least the address is the same
+	// Mutant let through: any length of at least the address is the same
+	socklen_t l = sizeof a; // mull-ignore: cxx_init_const
 	if (getsockname(fd_, reinterpret_cast<sockaddr *>(&a), &l) != 0) return 0;
 	return ntohs(a.sin_port);
 }
 
 bool EthHub::sendDatagram(const uint8_t *p, size_t n)
 {
-	const ssize_t r = ::sendto(fd_, p, n, 0, reinterpret_cast<const sockaddr *>(&peer_->addr), sizeof peer_->addr);
+	const ssize_t r = ::sendto(fd_, p, n, 0, reinterpret_cast<const sockaddr *>(&peer_->addr),
+							   sizeof peer_->addr);
 	return r == static_cast<ssize_t>(n);
 }
 
@@ -133,7 +143,10 @@ void EthHub::startKeepalive()
 	catch (const std::system_error &e)
 	{
 		// No thread: keepalives ride poll() as with an injected clock (not while paused).
-		fprintf(stderr, "[ETH] hub: cannot start the keepalive thread (%s); hellos will follow the emulation tick\n", // mull-ignore: cxx_replace_scalar_call, only a log line, on a path no test can force
+		// Mutant let through: only a log line, on a path no test can force
+		fprintf(stderr, /* mull-ignore: cxx_replace_scalar_call */
+				"[ETH] hub: cannot start the keepalive thread (%s); hellos will follow the "
+				"emulation tick\n",
 				e.what());
 	}
 }
@@ -142,14 +155,19 @@ void EthHub::startKeepalive()
 // paused emulation that never calls poll() still notices an answer; the frame stays queued.
 bool EthHub::hubIsTalking()
 {
-	if (ackSeen_) return true; /* mull-ignore: cxx_replace_scalar_call, a shortcut: the look below gives the same answer */
+	// Mutant let through: a shortcut: the look below gives the same answer
+	if (ackSeen_) return true; /* mull-ignore: cxx_replace_scalar_call */
 	uint8_t b[1];
 	sockaddr_in from{};
-	socklen_t fl = sizeof from; // mull-ignore: cxx_init_const, any length of at least the address is the same
-	const ssize_t n = ::recvfrom(fd_, b, sizeof b, MSG_PEEK | MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &fl);
-	if (n < 0 || from.sin_addr.s_addr != peer_->addr.sin_addr.s_addr || from.sin_port != peer_->addr.sin_port)
+	// Mutant let through: any length of at least the address is the same
+	socklen_t fl = sizeof from; // mull-ignore: cxx_init_const
+	const ssize_t n = ::recvfrom(fd_, b, sizeof b, MSG_PEEK | MSG_DONTWAIT,
+								 reinterpret_cast<sockaddr *>(&from), &fl);
+	if (n < 0 || from.sin_addr.s_addr != peer_->addr.sin_addr.s_addr ||
+		from.sin_port != peer_->addr.sin_port)
 		return false;
-	ackSeen_ = true; // mull-ignore: cxx_replace_scalar_call, the datagram stays queued and poll() remembers it too
+	// Mutant let through: the datagram stays queued and poll() remembers it too
+	ackSeen_ = true; // mull-ignore: cxx_replace_scalar_call
 	return true;
 }
 
@@ -172,10 +190,17 @@ void EthHub::keepaliveLoop()
 // hub without a key and clocks more than --auth-window apart look like.
 void EthHub::checkKeyHint()
 {
-	if (opt_.key.empty() || ackSeen_ || hinted_ || now() - startMs_ < opt_.hintAfterMs || hubIsTalking()) return; // mull-ignore: cxx_replace_scalar_call, hubIsTalking and the exchange below ask both again
+	// Mutant let through: hubIsTalking and the exchange below ask both again
+	if (opt_.key.empty() || ackSeen_ || /* mull-ignore: cxx_replace_scalar_call */
+		hinted_ ||                      /* mull-ignore: cxx_replace_scalar_call */
+		now() - startMs_ < opt_.hintAfterMs ||  /* mull-ignore: cxx_replace_scalar_call */
+		hubIsTalking())                  // mull-ignore: cxx_replace_scalar_call
+		return; // mull-ignore: cxx_replace_scalar_call
 	if (hinted_.exchange(true)) return;
-	fprintf(stderr, "[ETH] hub: keyed hellos sent for %lld s and the hub has not answered: check that it runs with the "
-					"same --key-file and that both clocks agree to within its --auth-window\n",
+	fprintf(stderr,
+			"[ETH] hub: keyed hellos sent for %lld s and the hub has not answered: check that it "
+			"runs with the "
+			"same --key-file and that both clocks agree to within its --auth-window\n",
 			(long long)(opt_.hintAfterMs / 1000));
 }
 
@@ -185,10 +210,11 @@ void EthHub::hello()
 	helloCount_++;
 	if (!opt_.key.empty())
 	{
-		const uint64_t t = opt_.unixSec ? opt_.unixSec()
-										: uint64_t(std::chrono::duration_cast<std::chrono::seconds>(
-													   std::chrono::system_clock::now().time_since_epoch())
-													   .count());
+		const uint64_t t = opt_.unixSec
+							   ? opt_.unixSec()
+							   : uint64_t(std::chrono::duration_cast<std::chrono::seconds>(
+											  std::chrono::system_clock::now().time_since_epoch())
+											  .count());
 		const auto h = makeHubHello(opt_.key, t);
 		(void)sendDatagram(h.data(), h.size());
 		return;
@@ -198,7 +224,10 @@ void EthHub::hello()
 
 bool EthHub::send(std::span<const uint8_t> frame)
 {
-	if (fd_ < 0 || frame.size() < kEthHeaderLen || frame.size() > kEthMaxFrame) return false; // mull-ignore: cxx_lt_to_le differs only with stdin closed
+	// Mutant let through: differs only with stdin closed
+	if (fd_ < 0 || frame.size() < kEthHeaderLen || // mull-ignore: cxx_lt_to_le
+		frame.size() > kEthMaxFrame)             // mull-ignore: cxx_lt_to_le
+		return false;                            // mull-ignore: cxx_lt_to_le
 	if (!sendDatagram(frame.data(), frame.size()))
 	{
 		// EAGAIN / ENOBUFS: the socket would block.  Anything else (the hub's
@@ -214,7 +243,8 @@ bool EthHub::send(std::span<const uint8_t> frame)
 void EthHub::poll()
 {
 	if (fd_ < 0) return; /* mull-ignore: cxx_lt_to_le differs only with stdin closed */
-	if (!kaThread_.joinable()) // mull-ignore: cxx_replace_scalar_call, at worst poll() sends one hello more
+	// Mutant let through: at worst poll() sends one hello more
+	if (!kaThread_.joinable()) // mull-ignore: cxx_replace_scalar_call
 	{
 		if (now() - lastHelloMs_ >= opt_.keepaliveMs) hello();
 		checkKeyHint();
@@ -224,17 +254,21 @@ void EthHub::poll()
 	for (int i = 0; i < kMaxReadsPerPoll; i++)
 	{
 		sockaddr_in from{};
-		socklen_t fl = sizeof from; // mull-ignore: cxx_init_const, any length of at least the address is the same
-		const ssize_t n = ::recvfrom(fd_, buf, sizeof buf, 0, reinterpret_cast<sockaddr *>(&from), &fl);
+		// Mutant let through: any length of at least the address is the same
+		socklen_t fl = sizeof from; // mull-ignore: cxx_init_const
+		const ssize_t n =
+			::recvfrom(fd_, buf, sizeof buf, 0, reinterpret_cast<sockaddr *>(&from), &fl);
 		if (n < 0) break; // EAGAIN: drained; any other error: try again next tick
-		if (from.sin_addr.s_addr != peer_->addr.sin_addr.s_addr || from.sin_port != peer_->addr.sin_port)
+		if (from.sin_addr.s_addr != peer_->addr.sin_addr.s_addr ||
+			from.sin_port != peer_->addr.sin_port)
 		{
 			stats_.rxForeign++;
 			continue;
 		}
 		if (n == 0)
 		{
-			ackSeen_ = true; // the hub answered a keyed hello (or echoed a plain one): nothing to deliver
+			ackSeen_ =
+				true; // the hub answered a keyed hello (or echoed a plain one): nothing to deliver
 			continue;
 		}
 		if (n < static_cast<ssize_t>(kEthHeaderLen) || n > static_cast<ssize_t>(kEthMaxFrame))

@@ -110,7 +110,8 @@ static Token ReadQuoted(std::string_view line, size_t &pos)
 	++pos; /* the opening quote */
 	while (pos < line.size() && line[pos] != '"')
 	{
-		if (line[pos] == '\\' && pos + 1 < line.size() && (line[pos + 1] == '"' || line[pos + 1] == '\\'))
+		if (line[pos] == '\\' && pos + 1 < line.size() &&
+			(line[pos + 1] == '"' || line[pos + 1] == '\\'))
 			++pos;
 		t.text += line[pos++];
 	}
@@ -127,7 +128,8 @@ static Token ReadNumber(std::string_view line, size_t &pos)
 	bool hex = line[pos] == '$';
 	if (hex)
 		++pos;
-	else if (line[pos] == '0' && pos + 1 < line.size() && (line[pos + 1] == 'x' || line[pos + 1] == 'X'))
+	else if (line[pos] == '0' && pos + 1 < line.size() &&
+			 (line[pos + 1] == 'x' || line[pos + 1] == 'X'))
 	{
 		hex = true;
 		pos += 2;

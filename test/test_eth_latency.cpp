@@ -189,7 +189,8 @@ TEST_CASE("eth latency: --eth-latency durations")
 		REQUIRE(parseEthLatency(off, hz, v, err));
 		CHECK(v == 0);
 	}
-	for (const char *bad : {"", "2", "ms", "-1ms", "2 ms", "2c", "2k", "1.5ms", "2h", "2s5", "2001ms", "2s1", "99999999s"})
+	for (const char *bad : {"", "2", "ms", "-1ms", "2 ms", "2c", "2k", "1.5ms", "2h", "2s5",
+							"2001ms", "2s1", "99999999s"})
 		CHECK_MESSAGE(!parseEthLatency(bad, hz, v, err), bad);
 	CHECK(err.find("--eth-latency") != std::string::npos);
 	// a clock so fast that the units do not fit is an error, not a wrapped number
@@ -203,7 +204,8 @@ TEST_CASE("eth latency: the scsi factory wraps the backend (default 10 ms) only 
 	ScsiTargetOptions o;
 	o.eth = "none";
 	auto plain = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(plain.get())->backend()) == nullptr);
+	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(plain.get())->backend()) ==
+		  nullptr);
 
 	uint64_t now = 0;
 	o.clock = [&] { return now; };
@@ -215,11 +217,13 @@ TEST_CASE("eth latency: the scsi factory wraps the backend (default 10 ms) only 
 
 	o.ethLatency = "0";
 	auto off = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(off.get())->backend()) == nullptr);
+	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(off.get())->backend()) ==
+		  nullptr);
 
 	o.ethLatency = "25ms";
 	auto more = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(more.get())->backend())->latency() == 25);
+	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(more.get())->backend())
+			  ->latency() == 25);
 
 	o.ethLatency = "bogus"; // no adapter rather than a latency nobody asked for
 	CHECK(CreateScsiTarget("daynaport", 4, o) == nullptr);

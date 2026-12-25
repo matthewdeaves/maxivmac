@@ -34,7 +34,8 @@ int CopySpec(const std::string &fmt, size_t &i, char (&fmtspec)[16])
 
 // Over STYLE.md's function length limit: one scan of the format string, whose
 // bounds checks all depend on the same index and argument counter.
-std::string formatGuestLog(const std::string &fmt, const uint32_t args[7], const GuestStringReader &rd)
+std::string formatGuestLog(const std::string &fmt, const uint32_t args[7],
+						   const GuestStringReader &rd)
 {
 	std::string out;
 	out.reserve(fmt.size() * 2);

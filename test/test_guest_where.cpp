@@ -66,12 +66,14 @@ struct FakeMac
 TEST_CASE("guest where: application, segment and procedure")
 {
 	FakeMac mac;
-	CHECK(mac.describe(0x3008) == "; running application \"Demo\"; CODE 3 +$0008; procedure DRAWMAP");
+	CHECK(mac.describe(0x3008) ==
+		  "; running application \"Demo\"; CODE 3 +$0008; procedure DRAWMAP");
 
 	// Fixed eight-character names, as older compilers wrote them.
 	mac.text(0x300E, "DRAWIT  ");
 	mac.ram[0x300E] |= 0x80;
-	CHECK(mac.describe(0x3008) == "; running application \"Demo\"; CODE 3 +$0008; procedure DRAWIT");
+	CHECK(mac.describe(0x3008) ==
+		  "; running application \"Demo\"; CODE 3 +$0008; procedure DRAWIT");
 }
 
 TEST_CASE("guest where: nothing is said that is not known")

@@ -99,7 +99,8 @@ static void CmdDebugger(Debugger &dbg, const std::vector<Token> &args)
 /* The help texts that name a default take it from the constant. */
 static const std::string kRecentDefault = std::to_string(kDefaultRecentSeconds) + "s";
 static const std::string kWaitHelp =
-	"wait text \"pattern\" [timeout] [recent [window]]\n  Resume until text appears (script suspends).\n"
+	"wait text \"pattern\" [timeout] [recent [window]]\n"
+	"  Resume until text appears (script suspends).\n"
 	"  'recent' also accepts text drawn within the last <window> (default " + kRecentDefault +
 	") of emulated time.\n"
 	"wait screen \"ref.png\" [timeout] [pct]\n  Resume until screen matches reference.\n"
@@ -118,7 +119,8 @@ static const std::string kIfHelp =
 	"  'then' command if it is there, else the 'else' command (if any).  The command may\n"
 	"  be a wait; the rest of the script resumes after it.  One level: no nested else.\n";
 static const std::string kLaunchHelp =
-	"launch \"path\" [timeout]\n  Launch through the maxivmac INIT and wait until the program runs\n"
+	"launch \"path\" [timeout]\n"
+	"  Launch through the maxivmac INIT and wait until the program runs\n"
 	"  (default: " + std::to_string(kDefaultLaunchTicks / 60) +
 	"s of guest time); if it does not, the script fails.\n";
 
@@ -269,7 +271,8 @@ static CmdEntry s_commands[] = {
 	 "  text drawn from now on.\n",
 	 "Scripting"},
 	{"timeout", "", CmdTimeout, "Old spelling of 'set default-timeout'",
-	 "timeout <duration>\n  Same as 'set default-timeout'. Accepts 5s, 500ms, 1M, 100k, off, or raw\n"
+	 "timeout <duration>\n"
+	 "  Same as 'set default-timeout'. Accepts 5s, 500ms, 1M, 100k, off, or raw\n"
 	 "  scheduler units (1/64 CPU cycle; 501,350,400 per emulated second on a Plus).\n",
 	 "Old spelling" /* not a heading of `help`, so not listed there */},
 	{"fail", "", CmdFail, "Abort with error",
@@ -279,7 +282,8 @@ static CmdEntry s_commands[] = {
 	 "type \"text\"\n  Convert text to Mac key events and inject into event queue.\n",
 	 "Guest"},
 	{"key", "", CmdKey, "Inject a key press",
-	 "key <keyspec> [hold <duration>]\n  Press one key (e.g. cmd-S, return, cmd-shift-N).  Without hold it\n"
+	 "key <keyspec> [hold <duration>]\n"
+	 "  Press one key (e.g. cmd-S, return, cmd-shift-N).  Without hold it\n"
 	 "  stays down for two of the guest's ticks.\n",
 	 "Guest"},
 	{"clearkeys", "", CmdClearKeys, "Clear pending key events",
@@ -302,7 +306,8 @@ static CmdEntry s_commands[] = {
 	 "  Gestures are queued; use 'wait for' to let them play out.\n",
 	 "Guest"},
 	{"drag", "", CmdDrag, "Press, glide, release",
-	 "drag <x1> <y1> <x2> <y2> [hold <duration>]\n  Press at (x1,y1), glide to (x2,y2) in 10 steps\n"
+	 "drag <x1> <y1> <x2> <y2> [hold <duration>]\n"
+	 "  Press at (x1,y1), glide to (x2,y2) in 10 steps\n"
 	 "  (1 s total), dwell <duration> (default 300ms), release. For pull-down menus.\n",
 	 "Guest"},
 	{"move", "", CmdMove, "Move the pointer",

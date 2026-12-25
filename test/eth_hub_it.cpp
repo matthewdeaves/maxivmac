@@ -82,7 +82,8 @@ int main(int argc, char **argv)
 		}
 	}
 	std::vector<Node> n;
-	const Mac macs[3] = {{0x02, 0, 0, 0, 0, 0x0A}, {0x02, 0, 0, 0, 0, 0x0B}, {0x02, 0, 0, 0, 0, 0x0C}};
+	const Mac macs[3] = {
+		{0x02, 0, 0, 0, 0, 0x0A}, {0x02, 0, 0, 0, 0, 0x0B}, {0x02, 0, 0, 0, 0, 0x0C}};
 	const char *names[3] = {"A", "B", "C"};
 	for (int i = 0; i < 3; i++)
 	{
@@ -127,7 +128,8 @@ int main(int argc, char **argv)
 		const auto f = frame(kBcast, n[0].mac, 4);
 		check(n[0].hub->send(f), "A sends a broadcast");
 		auto g = pump(n, 400);
-		check(g[1].size() == 1 && g[1][0] == f && g[2].size() == 1 && g[2][0] == f, "broadcast from A reaches B and C");
+		check(g[1].size() == 1 && g[1][0] == f && g[2].size() == 1 && g[2][0] == f,
+			  "broadcast from A reaches B and C");
 		check(g[0].empty(), "broadcast is not echoed back to A");
 	}
 	// 5. unknown unicast floods to the others.
@@ -136,7 +138,8 @@ int main(int argc, char **argv)
 		const auto f = frame(nobody, n[2].mac, 5);
 		n[2].hub->send(f);
 		auto g = pump(n, 400);
-		check(g[0].size() == 1 && g[1].size() == 1 && g[2].empty(), "unknown unicast from C floods to A and B");
+		check(g[0].size() == 1 && g[1].size() == 1 && g[2].empty(),
+			  "unknown unicast from C floods to A and B");
 	}
 	printf("%s\n", failures ? "FAILED" : "ALL OK");
 	return failures ? 1 : 0;

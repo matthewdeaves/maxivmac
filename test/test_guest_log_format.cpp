@@ -7,7 +7,8 @@
 static std::string fmt(const char *f, uint32_t a1 = 0, uint32_t a2 = 0)
 {
 	const uint32_t args[7] = {0, a1, a2, 0, 0, 0, 0};
-	GuestStringReader rd{[](uint32_t a) { return "s" + std::to_string(a); }, [](uint32_t a) { return "p" + std::to_string(a); }};
+	GuestStringReader rd{[](uint32_t a) { return "s" + std::to_string(a); },
+						 [](uint32_t a) { return "p" + std::to_string(a); }};
 	return formatGuestLog(f, args, rd);
 }
 

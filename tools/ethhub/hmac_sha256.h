@@ -40,20 +40,27 @@ static const uint32_t K256[64] = {
 static inline void sha256_block(Sha256 *s, const uint8_t *p)
 {
     uint32_t w[64];
-    for (size_t i = 0; i < 16; i++) { /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
+    // Mutant let through: only a sanitizer sees one past the end
+    for (size_t i = 0; i < 16; i++) { /* mull-ignore: cxx_lt_to_le */
         const uint8_t *q = p + 4 * i;
         w[i] = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | (uint32_t)q[3];
     }
-    for (int i = 16; i < 64; i++) { /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
+    // Mutant let through: only a sanitizer sees one past the end
+    for (int i = 16; i < 64; i++) { /* mull-ignore: cxx_lt_to_le */
         uint32_t s0 = ROR32(w[i - 15], 7) ^ ROR32(w[i - 15], 18) ^ (w[i - 15] >> 3);
         uint32_t s1 = ROR32(w[i - 2], 17) ^ ROR32(w[i - 2], 19) ^ (w[i - 2] >> 10);
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
-    uint32_t a = s->h[0], b = s->h[1], c = s->h[2], d = s->h[3], e = s->h[4], f = s->h[5], g = s->h[6],
-             h = s->h[7];
+    uint32_t a = s->h[0], b = s->h[1], c = s->h[2], d = s->h[3], e = s->h[4], f = s->h[5],
+             g = s->h[6], h = s->h[7];
     for (int i = 0; i < 64; i++) {
-        uint32_t t1 = h + (ROR32(e, 6) ^ ROR32(e, 11) ^ ROR32(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i]; /* mull-ignore: cxx_xor_to_or, the two halves of Ch never share a bit */
-        uint32_t t2 = (ROR32(a, 2) ^ ROR32(a, 13) ^ ROR32(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)); /* mull-ignore: cxx_xor_to_or, the terms of Maj never make this differ */
+        // Mutant let through: the two halves of Ch never share a bit
+        uint32_t t1 = h + (ROR32(e, 6) ^ ROR32(e, 11) /* mull-ignore: cxx_xor_to_or */
+                          ^ ROR32(e, 25)) +          /* mull-ignore: cxx_xor_to_or */
+            ((e & f) ^ (~e & g)) + K256[i] + w[i];          /* mull-ignore: cxx_xor_to_or */
+        // Mutant let through: the terms of Maj never make this differ
+        uint32_t t2 = (ROR32(a, 2) ^ ROR32(a, 13) ^ ROR32(a, 22)) + /* mull-ignore: cxx_xor_to_or */
+                      ((a & b) ^ (a & c) ^ (b & c)); /* mull-ignore: cxx_xor_to_or */
         h = g;
         g = f;
         f = e;
@@ -86,7 +93,8 @@ static inline void sha256_update(Sha256 *s, const uint8_t *p, size_t n)
 {
     s->len += n;
     while (n > 0) {
-        size_t k = 64 - s->fill < n ? 64 - s->fill : n; /* mull-ignore: cxx_lt_to_le, both sides give the same number when equal */
+        // Mutant let through: both sides give the same number when equal
+        size_t k = 64 - s->fill < n ? 64 - s->fill : n; /* mull-ignore: cxx_lt_to_le */
         memcpy(s->buf + s->fill, p, k);
         s->fill += k;
         p += k;
@@ -135,20 +143,25 @@ static inline void hmac_key_setup(HmacKey *hk, const uint8_t *key, size_t klen)
         sha256_init(&s);
         sha256_update(&s, key, klen);
         sha256_final(&s, k);
-        secure_zero(&s, sizeof s); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
+        // Mutant let through: wiping a secret changes no output
+        secure_zero(&s, sizeof s); /* mull-ignore: cxx_remove_void_call */
     } else if (klen) { /* an empty key may be a null pointer */
         memcpy(k, key, klen);
     }
-    for (int i = 0; i < 64; i++) /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
+    // Mutant let through: only a sanitizer sees one past the end
+    for (int i = 0; i < 64; i++) /* mull-ignore: cxx_lt_to_le */
         pad[i] = k[i] ^ 0x36;
     sha256_init(&hk->in);
     sha256_update(&hk->in, pad, 64);
-    for (int i = 0; i < 64; i++) /* mull-ignore: cxx_lt_to_le, only a sanitizer sees one past the end */
+    // Mutant let through: only a sanitizer sees one past the end
+    for (int i = 0; i < 64; i++) /* mull-ignore: cxx_lt_to_le */
         pad[i] = k[i] ^ 0x5c;
     sha256_init(&hk->out);
     sha256_update(&hk->out, pad, 64);
-    secure_zero(k, sizeof k); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
-    secure_zero(pad, sizeof pad); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
+    // Mutant let through: wiping a secret changes no output
+    secure_zero(k, sizeof k); /* mull-ignore: cxx_remove_void_call */
+    // Mutant let through: wiping a secret changes no output
+    secure_zero(pad, sizeof pad); /* mull-ignore: cxx_remove_void_call */
 }
 
 static inline void hmac_fast(const HmacKey *hk, const uint8_t *msg, size_t mlen, uint8_t out[32])
@@ -160,6 +173,8 @@ static inline void hmac_fast(const HmacKey *hk, const uint8_t *msg, size_t mlen,
     s = hk->out;
     sha256_update(&s, inner, 32);
     sha256_final(&s, out);
-    secure_zero(inner, sizeof inner); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
-    secure_zero(&s, sizeof s); /* mull-ignore: cxx_remove_void_call, wiping a secret changes no output */
+    // Mutant let through: wiping a secret changes no output
+    secure_zero(inner, sizeof inner); /* mull-ignore: cxx_remove_void_call */
+    // Mutant let through: wiping a secret changes no output
+    secure_zero(&s, sizeof s); /* mull-ignore: cxx_remove_void_call */
 }

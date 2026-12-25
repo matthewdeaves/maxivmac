@@ -24,7 +24,8 @@ static constexpr const char *kOnUsage =
 static bool RunTokens(Debugger &dbg, const std::vector<Token> &toks)
 {
 	if (toks.empty() || toks[0].isEnd()) return true;
-	auto *entry = DispatchCommand(toks[0].text, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
+	auto *entry =
+		DispatchCommand(toks[0].text, dbg.commandTable(), dbg.commandTableSize(), &dbg.io());
 	if (!entry)
 	{
 		ScriptError(dbg, "Error: cannot run script command: %s", toks[0].text.c_str());
@@ -249,8 +250,8 @@ void ScriptRunTextHandlers(std::string_view utf8Text)
 	}
 	for (const auto &h : fire)
 	{
-		dbg->io().write("Handler %u fired: text \"%s\" drawn as \"%.*s\"\n", h.id, h.pattern.c_str(),
-						static_cast<int>(utf8Text.size()), utf8Text.data());
+		dbg->io().write("Handler %u fired: text \"%s\" drawn as \"%.*s\"\n", h.id,
+						h.pattern.c_str(), static_cast<int>(utf8Text.size()), utf8Text.data());
 		ScriptSetOriginOverride("on text \"" + h.pattern + "\" (" + h.origin + ")");
 		RunTokens(*dbg, h.command);
 		ScriptSetOriginOverride(std::string());

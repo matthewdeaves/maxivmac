@@ -26,7 +26,8 @@ void CmdDrive(Debugger &dbg, const std::vector<Token> &args)
 		if (!NoMoreArgs(dbg, args, 2)) return;
 		int slot = ExtFSMountDrive(args[1].text);
 		if (slot < 0)
-			ScriptFailure(dbg, "mount failed: path invalid or no free slot: %s", args[1].text.c_str());
+			ScriptFailure(dbg, "mount failed: path invalid or no free slot: %s",
+						  args[1].text.c_str());
 		else
 			io.write("mounted slot %d\n", slot);
 	}

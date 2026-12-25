@@ -172,7 +172,8 @@ uint32_t nonLoopbackAddress()
 	if (getifaddrs(&list) != 0) return 0;
 	for (ifaddrs *i = list; i && !found; i = i->ifa_next)
 	{
-		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK)) continue;
+		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK))
+			continue;
 		found = ntohl(reinterpret_cast<sockaddr_in *>(i->ifa_addr)->sin_addr.s_addr);
 	}
 	freeifaddrs(list);

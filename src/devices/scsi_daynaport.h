@@ -45,9 +45,13 @@ public:
 	// Stable, locally administered (bit 1 of the first octet set).
 	static constexpr Mac kDefaultMac = {0x02, 0x6D, 0x78, 0x76, 0x6D, 0x01};
 
-	explicit DaynaPortTarget(std::unique_ptr<EthernetBackend> eth, Mac mac = kDefaultMac, Options opt = {});
+	explicit DaynaPortTarget(std::unique_ptr<EthernetBackend> eth, Mac mac = kDefaultMac,
+							 Options opt = {});
 
-	size_t cdbLength(uint8_t opcode) const override { return (opcode == 0x40 || opcode == 0x80) ? 6 : 0; }
+	size_t cdbLength(uint8_t opcode) const override
+	{
+		return (opcode == 0x40 || opcode == 0x80) ? 6 : 0;
+	}
 	scsi::Step command(uint8_t lun, std::span<const uint8_t> cdb) override;
 	scsi::Step dataOutDone() override;
 	scsi::Step dataInDone() override;
@@ -63,8 +67,8 @@ public:
 		uint32_t txFrames = 0;	  // frames sent to the backend
 		uint32_t txDropped = 0;	  // guest frames dropped (link down or backend refused)
 		uint32_t rxFiltered = 0;  // received frames not addressed to this adapter
-		uint32_t rxOversize = 0;  // received frames dropped: too big for the guest's READ allocation
-		uint32_t rxLost = 0;	  // frames already dequeued for a READ that bus reset/ABORT cut short
+		uint32_t rxOversize = 0; // received frames dropped: too big for the guest's READ allocation
+		uint32_t rxLost = 0; // frames already dequeued for a READ that bus reset/ABORT cut short
 	};
 	const Stats &stats() const { return stats_; }
 	// Frames lost to receive-queue overflow in the backend.

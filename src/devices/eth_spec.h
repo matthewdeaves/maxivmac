@@ -4,11 +4,10 @@
 	Pure string handling, no libslirp: unit-testable everywhere.
 
 	  --eth=KIND[:ARG][,key=value]...      e.g.  slirp,hostfwd=tcp::8080-10.0.2.15:80
-	                                             hub:127.0.0.1:5555[,key=FILE]   (FILE: ethhub shared secret, mode 0600)
-	  hostfwd=tcp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT   (also udp)
-	      HOSTIP  host address to listen on; empty = 127.0.0.1 (this machine
-	              only).  0.0.0.0 exposes the forward on every interface.
-	      GUESTIP empty = the guest address
+												 hub:127.0.0.1:5555[,key=FILE]   (FILE: ethhub
+   shared secret, mode 0600) hostfwd=tcp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT   (also udp) HOSTIP
+   host address to listen on; empty = 127.0.0.1 (this machine only).  0.0.0.0 exposes the forward on
+   every interface. GUESTIP empty = the guest address
 	  --net-redir=tcp:HOSTPORT:GUESTIP:GUESTPORT   (legacy form, also udp)
 	  --eth-mac=xx:xx:xx:xx:xx:xx
 	  --eth-latency=2ms | 500us | 0 | off

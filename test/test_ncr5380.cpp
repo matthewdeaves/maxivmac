@@ -647,7 +647,10 @@ struct Bus
 	Ncr5380 c;
 	Host h{c};
 	int irqs = 0;
-	explicit Bus(int id = 4) : c(Ncr5380::Lines{[this](bool on) { irqs += on; }, {}, {}}) { c.attach(id, &t); }
+	explicit Bus(int id = 4) : c(Ncr5380::Lines{[this](bool on) { irqs += on; }, {}, {}})
+	{
+		c.attach(id, &t);
+	}
 	void command(uint8_t op, int id = 4)
 	{
 		REQUIRE(h.select(id, false));

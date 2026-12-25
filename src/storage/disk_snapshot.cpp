@@ -27,8 +27,10 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 	// one image, one copy: after a restart the disk is re-inserted by its
 	// absolute path, however it was first named
 	std::error_code ec;
-	std::string key = std::filesystem::weakly_canonical(std::filesystem::absolute(path, ec), ec).string();
-	if (ec || key.empty()) key = path; /* mull-ignore: cxx_replace_scalar_call, the fallback for a path the library cannot resolve */
+	std::string key =
+		std::filesystem::weakly_canonical(std::filesystem::absolute(path, ec), ec).string();
+	// Mutant let through: the fallback for a path the library cannot resolve
+	if (ec || key.empty()) key = path; /* mull-ignore: cxx_replace_scalar_call */
 	auto it = copies_.find(key);
 	if (it == copies_.end())
 	{
@@ -69,7 +71,8 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 	{
 		const int e = errno;
 		close(fd);
-		errno = e; // mull-ignore: cxx_assign_const, fdopen does not fail on a copy of our own open file
+		// Mutant let through: fdopen does not fail on a copy of our own open file
+		errno = e; // mull-ignore: cxx_assign_const
 		return fail("fdopen");
 	}
 	return f;

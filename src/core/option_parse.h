@@ -82,9 +82,12 @@ static constexpr uint64_t kBytesPerMB = uint64_t{1024} * 1024;
 inline bool ParseRamMB(std::string_view s, bool allowBare, uint32_t &mb, std::string &err)
 {
 	uint64_t unit = 0;
-	// without the empty() guards an empty value would be read before its start, which no test can see
-	if (!s.empty() && (s.back() == 'M' || s.back() == 'm')) unit = kBytesPerMB; // mull-ignore: cxx_replace_scalar_call
-	if (!s.empty() && (s.back() == 'K' || s.back() == 'k')) unit = 1024;		 // mull-ignore: cxx_replace_scalar_call
+	// without the empty() guards an empty value would be read before its start, which no test can
+	// see
+	if (!s.empty() && (s.back() == 'M' || s.back() == 'm'))
+		unit = kBytesPerMB; // mull-ignore: cxx_replace_scalar_call
+	if (!s.empty() && (s.back() == 'K' || s.back() == 'k'))
+		unit = 1024; // mull-ignore: cxx_replace_scalar_call
 	const std::string_view digits = unit ? s.substr(0, s.size() - 1) : s;
 	uint64_t n = 0; // mull-ignore: cxx_init_const, set by the parser or not used
 	if (!ParseWholeNumber(digits, 1, kMaxRamMB * kBytesPerMB, n) || (!unit && !allowBare))
@@ -96,7 +99,8 @@ inline bool ParseRamMB(std::string_view s, bool allowBare, uint32_t &mb, std::st
 	const uint64_t bytes = n * unit;
 	if (bytes % (kBytesPerMB) != 0 || bytes > kMaxRamMB * kBytesPerMB)
 	{
-		err = "bad RAM size '" + std::string(s) + "' (1M to 128M in whole megabytes; sub-MB sizes are not supported)";
+		err = "bad RAM size '" + std::string(s) +
+			  "' (1M to 128M in whole megabytes; sub-MB sizes are not supported)";
 		return false;
 	}
 	mb = static_cast<uint32_t>(bytes / (kBytesPerMB));
@@ -136,7 +140,8 @@ inline bool ParseScreen(std::string_view s, uint16_t &w, uint16_t &h, uint8_t &d
 	const std::string bad = "bad screen '" + std::string(s) + "' (WxH or WxHxD, e.g. 640x480x8)";
 	const size_t x1 = s.find('x');
 	const size_t x2 = x1 == std::string_view::npos ? x1 : s.find('x', x1 + 1);
-	uint64_t tw = 0, th = 0, td = 0; // mull-ignore: cxx_init_const, tw and th are set or the text is refused
+	// Mutant let through: tw and th are set or the text is refused
+	uint64_t tw = 0, th = 0, td = 0; // mull-ignore: cxx_init_const
 	if (x1 == std::string_view::npos || !ParseWholeNumber(s.substr(0, x1), 1, 4096, tw) ||
 		!ParseWholeNumber(s.substr(x1 + 1, x2 - x1 - 1), 1, 4096, th) ||
 		(x2 != std::string_view::npos && !ParseWholeNumber(s.substr(x2 + 1), 1, 32, td)))

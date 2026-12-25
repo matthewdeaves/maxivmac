@@ -23,8 +23,8 @@
 #include <cstring>
 
 /* Parse a watchpoint value condition: "if val <op> <value>" */
-static bool ParseValCond(Debugger &dbg, const std::vector<Token> &args, int startIdx, bool &hasValCond,
-						 uint8_t &valCondOp, uint32_t &valCondValue)
+static bool ParseValCond(Debugger &dbg, const std::vector<Token> &args, int startIdx,
+						 bool &hasValCond, uint8_t &valCondOp, uint32_t &valCondValue)
 {
 	hasValCond = false;
 	valCondOp = 0;

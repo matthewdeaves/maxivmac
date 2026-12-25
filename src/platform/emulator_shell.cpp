@@ -64,7 +64,8 @@ static void ApplyNetRedirs(SerialBackend *backend, const std::vector<std::string
 		}
 		if (!slirp->addHostFwd(f.udp, f.hostIp.c_str(), f.hostPort, f.guestIp.c_str(), f.guestPort))
 		{
-			fprintf(stderr, "[NET] host forward '%s' failed (port already in use?)\n", spec.c_str());
+			fprintf(stderr, "[NET] host forward '%s' failed (port already in use?)\n",
+					spec.c_str());
 			g_startupFailed = true;
 		}
 	}

@@ -15,4 +15,5 @@ struct GuestStringReader
 };
 
 /* args[1..6] are the six values consumed by the conversions. */
-std::string formatGuestLog(const std::string &fmt, const uint32_t args[7], const GuestStringReader &rd);
+std::string formatGuestLog(const std::string &fmt, const uint32_t args[7],
+						   const GuestStringReader &rd);
