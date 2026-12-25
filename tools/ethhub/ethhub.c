@@ -799,7 +799,8 @@ static int client_touch(const struct sockaddr_in *a, time_t now)
 
 /* ---- ageing ---------------------------------------------------------------- */
 
-/* Both lists are ordered by last_seen, so ageing stops at the first live entry. */
+/* The client list is ordered by last_seen, so its ageing stops at the first live
+ * entry.  The MAC list is not (below), so all of it is looked at. */
 static void age(time_t now)
 {
     while (g_clist.tail >= 0 && now - g_clients[g_clist.tail].last_seen >= g_client_timeout) {
@@ -814,12 +815,11 @@ static void age(time_t now)
     }
     /* An entry lives while its owner keeps talking to the hub: its own age or its
      * owner's, whichever is newer (a trunk has no such clock, only the entry). */
-    int steps = 0;
-    while (g_mlist.tail >= 0 && steps++ <= g_max_macs) {
-        int m = g_mlist.tail;
+    for (int m = g_mlist.tail, newer; m >= 0; m = newer) {
+        newer = g_mlru[m].prev;
         MacEntry *e = &g_macs[m];
         if (now - e->last_seen < g_mac_timeout)
-            break;
+            continue;
         const Client *o = &g_clients[e->client];
         if (!is_trunk(o) && o->last_seen > e->last_seen && now - o->last_seen < g_mac_timeout) {
             e->last_seen = o->last_seen;

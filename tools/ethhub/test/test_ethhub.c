@@ -736,6 +736,24 @@ static void mac_ageing(void)
     CHECK(t_stat(h, "macs_expired") >= 1);
 }
 
+/* A MAC kept for its talking owner must not hide behind younger ones. */
+static void mac_expires_by_its_owners_silence(void)
+{
+    THREE_CLOCKED("--mac-timeout", "300", "--client-timeout", "600");
+    t_put(h, a, t_frame(BC, 1));
+    t_advance(h, 50);
+    t_hello(h, a); /* the last word from a */
+    t_advance(h, 150);
+    t_put(h, b, t_frame(BC, 2));
+    t_advance(h, 100);
+    t_stats(h);
+    CHECK_EQ(t_stat(h, "macs"), 2);
+    t_advance(h, 60);
+    t_stats(h);
+    CHECK_EQ(t_stat(h, "macs"), 1);
+    (void)c;
+}
+
 static void client_table_bound(void)
 {
     THub *h = START("--max-clients", "2");
@@ -1873,6 +1891,7 @@ static const struct {
     T(size_limits),
     T(client_ageing),
     T(mac_ageing),
+    T(mac_expires_by_its_owners_silence),
     T(client_table_bound),
     T(mac_table_bound),
     T(pcap),
