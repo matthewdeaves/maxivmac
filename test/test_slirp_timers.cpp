@@ -46,3 +46,24 @@ TEST_CASE("slirp timers: a callback may re-arm or free timers")
 	CHECK(ts.fireDue(50, [&](int, void *) { fired++; }) == 1);
 	CHECK(fired == 2);
 }
+
+TEST_CASE("slirp timers: a timer made during a round waits for the next one")
+{
+	SlirpTimers ts;
+	auto *t1 = ts.add(1, nullptr);
+	auto *t2 = ts.add(2, nullptr);
+	SlirpTimers::arm(t1, 10);
+	SlirpTimers::arm(t2, 10);
+	std::vector<int> fired;
+	ts.fireDue(10, [&](int id, void *) {
+		fired.push_back(id);
+		if (id == 1)
+		{
+			ts.remove(t2);
+			SlirpTimers::arm(ts.add(3, nullptr), 10); // may land where t2 was
+		}
+	});
+	CHECK(fired == std::vector<int>{1});
+	CHECK(ts.fireDue(10, [&](int id, void *) { fired.push_back(id); }) == 1);
+	CHECK(fired == std::vector<int>{1, 3});
+}
