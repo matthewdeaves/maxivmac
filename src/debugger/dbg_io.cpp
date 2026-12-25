@@ -4,6 +4,7 @@
 
 #include "debugger/dbg_io.h"
 
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <csignal>
@@ -124,7 +125,10 @@ public:
 				}
 			}
 			/* Need more data */
-			ssize_t n = recv(clientFd_, recvBuf_, sizeof(recvBuf_), 0);
+			ssize_t n;
+			do
+				n = recv(clientFd_, recvBuf_, sizeof(recvBuf_), 0);
+			while (n < 0 && errno == EINTR);
 			if (n <= 0) return false; /* client disconnected or error */
 			recvPos_ = 0;
 			recvLen_ = static_cast<size_t>(n);
@@ -166,7 +170,7 @@ public:
 		if (n < 0) return;
 		if (static_cast<size_t>(n) < sizeof(stackBuf))
 		{
-			send(clientFd_, stackBuf, static_cast<size_t>(n), 0);
+			sendAll(stackBuf, static_cast<size_t>(n));
 		}
 		else
 		{
@@ -175,14 +179,14 @@ public:
 			va_copy(ap2, ap);
 			std::vsnprintf(heapBuf.data(), heapBuf.size(), fmt, ap2);
 			va_end(ap2);
-			send(clientFd_, heapBuf.data(), static_cast<size_t>(n), 0);
+			sendAll(heapBuf.data(), static_cast<size_t>(n));
 		}
 	}
 
 	void endResponse() override
 	{
 		if (clientFd_ < 0) return;
-		send(clientFd_, "\x04\n", 2, 0);
+		sendAll("\x04\n", 2);
 	}
 
 	void flush() override {} /* send is unbuffered */
@@ -215,6 +219,19 @@ public:
 	}
 
 private:
+	/* A signal can cut a send short; a client gone ends it. */
+	void sendAll(const char *data, size_t len)
+	{
+		while (len > 0)
+		{
+			const ssize_t sent = send(clientFd_, data, len, 0);
+			if (sent < 0 && errno == EINTR) continue;
+			if (sent <= 0) return;
+			data += sent;
+			len -= static_cast<size_t>(sent);
+		}
+	}
+
 	int listenFd_ = -1;
 	int clientFd_ = -1;
 	char recvBuf_[4096]{};
@@ -277,6 +294,7 @@ int CreateListenSocket(const std::string &path)
 	{
 		std::perror("listen");
 		close(fd);
+		unlink(path.c_str());
 		return -1;
 	}
 

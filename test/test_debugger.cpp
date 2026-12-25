@@ -938,6 +938,17 @@ TEST_CASE("hyphenated setting names are rejoined")
    ════════════════════════════════════════════════════════ */
 
 #include "util/data_path.h"
+
+#include <chrono>
+#include <thread>
+#ifndef _WIN32
+#include <csignal>
+#include <cstring>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 #include <filesystem>
 
 TEST_CASE("data path candidates are ordered cwd, env, exe, source")
@@ -1019,3 +1030,45 @@ TEST_CASE("ParseDuration: stays inside the text, and no time is negative")
 	CHECK_FALSE(ParseDuration("+1", 1000, c));
 	CHECK_FALSE(ParseDuration(" 1", 1000, c));
 }
+
+#ifndef _WIN32
+TEST_CASE("debugger socket: a reply cut short by a signal is sent to the end")
+{
+	const std::string path = "/tmp/dbg-io-test-" + std::to_string(getpid()) + ".sock";
+	const int listenFd = CreateListenSocket(path);
+	REQUIRE(listenFd >= 0);
+	const int client = socket(AF_UNIX, SOCK_STREAM, 0);
+	sockaddr_un addr{};
+	addr.sun_family = AF_UNIX;
+	std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+	REQUIRE(connect(client, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0);
+	auto io = CreateSocketIO(listenFd);
+	REQUIRE(io->acceptClient());
+
+	struct sigaction act{}, old{};
+	act.sa_handler = [](int) {};
+	act.sa_flags = SA_RESTART;
+	sigaction(SIGUSR1, &act, &old);
+	const std::string big(8u << 20, 'x'); // far more than the socket holds
+	std::thread writer([&] { io->write("%s", big.c_str()); });
+	std::this_thread::sleep_for(std::chrono::milliseconds(200)); // it is stuck in send
+	pthread_kill(writer.native_handle(), SIGUSR1);
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+	size_t got = 0;
+	char buf[65536];
+	std::thread reader([&] {
+		ssize_t n;
+		while ((n = read(client, buf, sizeof buf)) > 0)
+			got += static_cast<size_t>(n);
+	});
+	writer.join();
+	io->closeClient();
+	reader.join();
+	CHECK(got == big.size());
+
+	close(client);
+	unlink(path.c_str());
+	sigaction(SIGUSR1, &old, nullptr);
+}
+#endif
