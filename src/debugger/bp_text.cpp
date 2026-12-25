@@ -72,14 +72,12 @@ void ScriptCaptureText(std::string_view utf8Text, std::string_view trapName)
 		bool wasScriptOwned = bp.scriptOwned;
 		uint32_t bpId = bp.id;
 
-		if (!bp.commands.empty()) dbg->executeCommands(bp.commands);
+		const bool resumed = dbg->runBreakCommands(bp.commands);
 
 		if (wasTemporary) dbg->deleteById(bpId);
 
-		dbg->stop("");
-
 		// Try resuming a pending script if scriptOwned
-		if (wasScriptOwned) dbg->tryResumeScript(nullptr);
+		if (wasScriptOwned && !resumed) dbg->tryResumeScript(nullptr);
 
 		return; // only fire one text BP per capture
 	}

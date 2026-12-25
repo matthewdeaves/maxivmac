@@ -300,10 +300,29 @@ summary() {
     [ "$FAIL" -eq 0 ]
 }
 
+# A breakpoint's own commands: all of them run, one may delete the breakpoint,
+# and one may set the guest going again.
+breakpoint_commands() {
+    for case in \
+        'break $400042\ncommands 1\nhelp step\ndelete 1\nhelp info\nend\nrun\nquit\n' \
+        'break $400042\nbreak $400050\ncommands 1\ncontinue\nend\ncommands 2\nhelp step\nhelp info\nend\nrun\nquit\n'; do
+        # shellcheck disable=SC2059 # the case is the format
+        OUT="$(cd "$WORK" && printf "$case" |
+            ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" --debugger 2>&1)"
+        RC=$?
+        if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'step \[N\]' && echo "$OUT" | grep -q 'info <break'; then
+            pass "a breakpoint's commands all run: $case"
+        else
+            fail "a breakpoint's commands all run: $case" "exit $RC: $(echo "$OUT" | tail -4)"
+        fi
+    done
+}
+
 # MAXIVMAC_SCRIPT_PART=commands: only the above, each command of the debugger
 # once.  For builds too slow for the whole file (CI's sanitizer build).
 if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
     command_forms
+    breakpoint_commands
     summary
     exit
 fi
@@ -943,5 +962,6 @@ debugger now|unexpected 'now'
 COMMANDS
 
 command_forms
+breakpoint_commands
 doc_examples "$names"
 summary

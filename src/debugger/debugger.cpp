@@ -870,6 +870,18 @@ void Debugger::executeCommands(const std::vector<std::string> &cmds)
 	executeScript(std::move(lines));
 }
 
+bool Debugger::runBreakCommands(std::vector<std::string> cmds)
+{
+	stop("");
+	if (cmds.empty()) return false;
+	PendingScript waiting = std::exchange(impl_->pendingScript, {});
+	const bool stepping = std::exchange(impl_->resumeAfterExec, false);
+	executeCommands(cmds);
+	impl_->pendingScript = std::move(waiting);
+	impl_->resumeAfterExec = stepping;
+	return impl_->state != DbgState::Stopped;
+}
+
 bool Debugger::spliceScript(std::vector<ScriptLine> &lines)
 {
 	if (!impl_->activeLines) return false;
@@ -1392,20 +1404,15 @@ bool Debugger::instructionHook(uint32_t pc)
 
 		impl_->io->write("Breakpoint %u at $%08X\n", bp->id, pc);
 
-		/* Auto-execute commands */
-		if (!bp->commands.empty())
-		{
-			executeCommands(bp->commands);
-			if (impl_->state != DbgState::Stopped) return true;
-		}
-
-		/* Temporary breakpoints are one-shot — delete after firing */
 		bool wasTemporary = bp->temporary;
 		bool wasScriptOwned = bp->scriptOwned;
 		uint32_t bpId = bp->id;
-		if (wasTemporary) deleteById(bpId);
 
-		stop("");
+		const bool resumed = runBreakCommands(bp->commands);
+
+		/* Temporary breakpoints are one-shot — delete after firing */
+		if (wasTemporary) deleteById(bpId);
+		if (resumed) return true;
 
 		// If a scriptOwned BP fired, try resuming the pending script
 		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
@@ -1484,19 +1491,15 @@ bool Debugger::trapHook(uint16_t trapWord)
 			impl_->io->write("Breakpoint %u on trap %s ($%04X)\n", bp->id,
 							 SymbolsTrapName(trapWord), trapWord);
 
-		if (!bp->commands.empty())
-		{
-			executeCommands(bp->commands);
-			if (impl_->state != DbgState::Stopped) return true;
-		}
-
-		/* Temporary breakpoints are one-shot — delete after firing */
 		bool wasTemporary = bp->temporary;
 		bool wasScriptOwned = bp->scriptOwned;
 		uint32_t bpId = bp->id;
-		if (wasTemporary) deleteById(bpId);
 
-		stop("");
+		const bool resumed = runBreakCommands(bp->commands);
+
+		/* Temporary breakpoints are one-shot — delete after firing */
+		if (wasTemporary) deleteById(bpId);
+		if (resumed) return true;
 
 		// If a scriptOwned BP fired, try resuming the pending script
 		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
