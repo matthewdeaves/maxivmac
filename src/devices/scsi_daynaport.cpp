@@ -336,7 +336,10 @@ scsi::Step DaynaPortTarget::setMulticast(size_t size)
 scsi::Step DaynaPortTarget::dataOutDone()
 {
 	const size_t n = length_;
-	const std::string head = hex(std::span<const uint8_t>(buf_.data(), std::min<size_t>(n, 24)));
+	// taken before the record is handled, which may write over it
+	std::string head;
+	if (Diag().isEnabled(DiagSubsystem::SCSI))
+		head = hex(std::span<const uint8_t>(buf_.data(), std::min<size_t>(n, 24)));
 	scsi::Step s = handleDataOut();
 	SCSI_LOG("dayna:   DATA-OUT record %zu bytes [%s%s] -> %s len %zu status %u", n, head.c_str(),
 			 n > 24 ? " ..." : "",
