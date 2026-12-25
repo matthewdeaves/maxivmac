@@ -494,9 +494,10 @@ commit on `fix/static-findings`.
 - **Symptom:** the guest's 32-bit request count sized a `std::vector` (up to
   4 GiB) on the host.
 - **Status:** fixed: one call transfers at most 64 MiB; the short count is
-  returned in the reply like any short read/write. The limit is
-  `forkTransferCount` (`src/core/extfs_limits.h`), unit tested; that the glue
-  calls it is not (it needs a running guest).
+  returned in the reply like any short read/write. The limit and the body of
+  both calls are in `src/core/extfs_limits.h`, tested in
+  `test/test_extfs_limits.cpp` with a guest that asks for 4 GiB; the glue only
+  finds the volume and hands over the guest's memory.
 
 ### F35. `extn_clip` printf-style formatting took guest-sized widths
 

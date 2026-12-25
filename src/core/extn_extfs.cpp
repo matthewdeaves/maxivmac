@@ -1042,7 +1042,7 @@ static void RegRead(uint32_t regParam[], uint16_t &regResult)
 {
 	uint32_t handle = regParam[0];
 	uint32_t offset = regParam[1];
-	uint32_t count = forkTransferCount(regParam[2]); /* short read is reported in regParam[0] */
+	uint32_t count = regParam[2]; /* a short read is reported in regParam[0] */
 	uint32_t guestBuf = regParam[3];
 
 	auto [vol, local] = volumeFromHandle(handle);
@@ -1054,17 +1054,14 @@ static void RegRead(uint32_t regParam[], uint16_t &regResult)
 
 	DIAG(ExtFS, "Read h=%u(s%d l%u) off=%u cnt=%u\n", handle, vol->slot(), local, offset, count);
 
-	std::vector<uint8_t> buf(count);
 	uint32_t got = 0;
-	auto err = vol->readFork(local, offset, buf, got);
+	const auto put = [](uint32_t addr, uint8_t v) { put_vm_byte(addr, v); };
+	auto err = readForkForGuest(*vol, local, offset, count, guestBuf, put, got);
 	if (err != kNoErr)
 	{
 		regResult = err;
 		return;
 	}
-
-	for (uint32_t i = 0; i < got; i++)
-		put_vm_byte(guestBuf + i, buf[i]);
 	regParam[0] = got;
 	DIAG(ExtFS, "  → read %u bytes\n", got);
 	regResult = 0;
@@ -1158,7 +1155,7 @@ static void RegWrite(uint32_t regParam[], uint16_t &regResult)
 {
 	uint32_t handle = regParam[0];
 	uint32_t offset = regParam[1];
-	uint32_t count = forkTransferCount(regParam[2]); /* short write is reported in regParam[0] */
+	uint32_t count = regParam[2]; /* a short write is reported in regParam[0] */
 	uint32_t guestBuf = regParam[3];
 
 	auto [vol, local] = volumeFromHandle(handle);
@@ -1170,12 +1167,9 @@ static void RegWrite(uint32_t regParam[], uint16_t &regResult)
 
 	DIAG(ExtFS, "Write h=%u(s%d l%u) off=%u cnt=%u\n", handle, vol->slot(), local, offset, count);
 
-	std::vector<uint8_t> data(count);
-	for (uint32_t i = 0; i < count; i++)
-		data[i] = get_vm_byte(guestBuf + i);
-
 	uint32_t written = 0;
-	auto err = vol->writeFork(local, offset, data, written);
+	const auto get = [](uint32_t addr) -> uint8_t { return get_vm_byte(addr); };
+	auto err = writeForkForGuest(*vol, local, offset, count, guestBuf, get, written);
 	if (err != kNoErr)
 	{
 		regResult = err;
