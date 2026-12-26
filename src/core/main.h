@@ -21,6 +21,9 @@ extern void RunStartupScripts();
 
 extern void ProgramCleanup();
 
+// Brings the headers of mounted Disk Copy 4.2 images up to date.
+extern void FlushDiskImages();
+
 // Core emulation functions — called by EmulatorShell.
 extern bool InitEmulation();
 extern void RunEmulatedTicksToTrueTime();

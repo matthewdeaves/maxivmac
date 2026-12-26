@@ -20,5 +20,7 @@ public:
 	void extnSonyAccess(uint32_t p);
 	void setQuitOnEject();
 	void ejectAllDisks();
+	/* Brings the Disk Copy 4.2 headers of the inserted images up to date */
+	void updateChecksums();
 	void update();
 };

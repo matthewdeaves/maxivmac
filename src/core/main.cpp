@@ -702,9 +702,17 @@ void ProgramCleanup()
 	s_rig.reset();
 }
 
+void FlushDiskImages()
+{
+	if (!s_rig) return;
+	if (auto *d = s_rig->findDevice<SonyDevice>()) d->updateChecksums();
+}
+
 bool ProgramMain()
 {
 	if (!InitEmulation()) return false;
+	/* a script's end, `exit` and `fail` leave through std::exit */
+	std::atexit(FlushDiskImages);
 
 	g_reportOddAccess = s_launchConfig.reportOddAccess;
 

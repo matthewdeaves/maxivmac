@@ -605,6 +605,41 @@ fi
 expect "boot to Finder"                    boot_wait.dbg         0 "text match" disk
 expect "a timed out wait exits 4"          must_timeout.dbg      4 "TIMEOUT" disk
 
+# A Disk Copy 4.2 image carries the sum of its data: it must be brought up to
+# date however the run ends, here by a script coming to its end.
+name="a Disk Copy image's checksum is right after a script's run"
+if [ -f "$DISK" ] && command -v python3 > /dev/null; then
+    cat > "$WORK/dc42.py" <<'PY'
+import struct, sys
+def total(data):
+    s = 0
+    for (w,) in struct.iter_unpack(">H", data):
+        s = (s + w) & 0xFFFFFFFF
+        s = (s >> 1) | ((s & 1) << 31)
+    return s
+if sys.argv[1] == "wrap":
+    data = open(sys.argv[2], "rb").read()
+    head = bytearray(84)
+    head[:5] = b"\x04test"
+    struct.pack_into(">IIIIBBH", head, 64, len(data), 0, 0, 0, 0, 0x22, 0x100)
+    open(sys.argv[3], "wb").write(head + data)
+else:
+    image = open(sys.argv[2], "rb").read()
+    size, = struct.unpack_from(">I", image, 64)
+    sys.exit(struct.unpack_from(">I", image, 72)[0] != total(image[84:84 + size]))
+PY
+    python3 -I "$WORK/dc42.py" wrap "$DISK" "$WORK/sum.image"
+    (cd "$WORK" && ${LIMIT_RUN:+timeout 600} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" \
+        --dbg-script="$SCRIPTS/boot_wait.dbg" "$WORK/sum.image" > "$WORK/sum.out" 2>&1); RC=$?
+    if [ "$RC" -eq 0 ] && python3 -I "$WORK/dc42.py" check "$WORK/sum.image"; then
+        pass "$name"
+    else
+        fail "$name" "exit $RC or the header's checksum is stale"
+    fi
+else
+    skip "$name" "disk $DISK or python3 not found"
+fi
+
 # A Mac II can switch itself off (a Plus or SE only says it is safe to)
 ROM_II="${MAXIVMAC_TEST_ROM_II:-$DIR/data/roms/MacII.ROM}"
 if [ -f "$ROM_II" ]; then

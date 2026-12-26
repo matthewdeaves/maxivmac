@@ -419,6 +419,7 @@ void EmulatorShell::shutdown()
 	backend_->audioStop();
 	backend_->audioShutdown();
 	UnInitPbufs();
+	FlushDiskImages();
 	UnInitDrives();
 
 	forceShowCursor();

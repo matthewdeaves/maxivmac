@@ -623,7 +623,8 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 		uint32_t thisPC = pc;
 		auto text = Disassemble(pc); /* pc advanced past insn */
 		dbg.io().write("$%08X: %s\n", thisPC, text.c_str());
-		if (pc == thisPC) break; /* safety: avoid infinite loop */
+		/* no advance, or past the top of the address space */
+		if (pc <= thisPC) break;
 	}
 }
 
