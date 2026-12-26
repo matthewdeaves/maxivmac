@@ -8,9 +8,26 @@
 #include <filesystem>
 #ifdef _WIN32
 #include <io.h> /* dup, close */
+#include <cstdlib>
+#include <wchar.h>
 #else
 #include <unistd.h>
 #endif
+
+/* A file of its own that goes away when it is closed */
+static FILE *TempCopy()
+{
+#ifdef _WIN32
+	/* the C runtime's tmpfile() may write in the drive's root, which needs an
+	   administrator: use the user's temporary folder.  D: delete on close. */
+	wchar_t *name = _wtempnam(nullptr, L"mxv");
+	FILE *f = name ? _wfopen(name, L"w+bTD") : nullptr;
+	free(name);
+	return f;
+#else
+	return tmpfile();
+#endif
+}
 
 DiskSnapshots::~DiskSnapshots()
 {
@@ -36,7 +53,7 @@ FILE *DiskSnapshots::open(const std::string &path, std::string *err)
 	{
 		FILE *src = fopen(path.c_str(), "rb");
 		if (!src) return fail("cannot read image");
-		FILE *copy = tmpfile();
+		FILE *copy = TempCopy();
 		if (!copy)
 		{
 			const int e = errno;
