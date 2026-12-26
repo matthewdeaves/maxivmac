@@ -193,9 +193,10 @@ TEST_CASE("disk snapshot: an image that cannot be read is an error, not an empty
 }
 #endif
 
-TEST_CASE("disk snapshot: two streams on one image do not move each other")
+TEST_CASE("disk snapshot: two streams on one image read and write one copy")
 {
-	// the same image inserted twice; both streams read and write one copy
+	// the same image inserted twice.  They share the file offset too, so each
+	// access seeks first, as every one in disk_io.cpp does.
 	TempImage img;
 	std::string err;
 	DiskSnapshots snaps;
