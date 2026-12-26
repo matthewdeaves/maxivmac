@@ -2,6 +2,11 @@
 // free loopback port and checks unicast and broadcast delivery between three
 // EthHub backends, first on a plain hub, then on one that wants a key (the
 // keyed hello).  Exit 0 = all good.
+//
+// ctest "guest_packet" (eth-hub-it ETHHUB MAXIVMAC ROM SCRIPT): the emulator
+// runs test/scripts/guest_packet.dbg on the hub, and a backend here answers
+// the frame the guest sends.  A packet goes from the guest to the host and back.
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -11,7 +16,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -143,8 +150,89 @@ void exchange(const char *addr, const char *keyFile)
 	}
 }
 
-// Starts the hub, hands `exchange` the port it says it listens on, stops it.
-void onHub(const char *hubBin, const char *keyFile)
+// What the emulator is to be run with, in the order of the command line.
+struct Guest
+{
+	const char *emulator, *rom, *script;
+};
+
+// Answers every "ping" of type 88B5 with "pong", to whoever sent it.
+void answer(EthHub &hub, int &pings)
+{
+	hub.poll();
+	while (const size_t n = hub.peekSize())
+	{
+		std::vector<uint8_t> f(n);
+		hub.receive(f);
+		if (n < 18 || f[12] != 0x88 || f[13] != 0xB5 || std::string(&f[14], &f[18]) != "ping")
+			continue;
+		pings++;
+		const Mac mac = {0x02, 0, 0, 0, 0, 0x0E};
+		std::copy_n(f.begin() + 6, 6, f.begin());
+		std::copy(mac.begin(), mac.end(), f.begin() + 6);
+		f[15] = 'o';
+		hub.send(f);
+	}
+}
+
+// Starts the emulator on the hub at `addr`, its output into `log`.
+pid_t startGuest(const Guest &g, const std::string &addr, int log)
+{
+	const pid_t pid = fork();
+	if (pid != 0) return pid;
+	dup2(log, STDOUT_FILENO);
+	dup2(log, STDERR_FILENO);
+	const std::string rom = std::string("--rom=") + g.rom;
+	const std::string script = std::string("--dbg-script=") + g.script;
+	const std::string eth = "--eth=hub:" + addr;
+	alarm(100); // an emulator that hangs must not outlive the test
+	execl(g.emulator, g.emulator, "--headless", "--silent", "--model=MacPlus", rom.c_str(),
+		  script.c_str(), "--scsi4=daynaport", eth.c_str(), "--eth-mac=02:00:00:aa:bb:cc",
+		  static_cast<char *>(nullptr));
+	_exit(127);
+}
+
+std::string readAll(int fd)
+{
+	std::string s;
+	char buf[4096];
+	lseek(fd, 0, SEEK_SET);
+	for (ssize_t n; (n = read(fd, buf, sizeof buf)) > 0;)
+		s.append(buf, static_cast<size_t>(n));
+	return s;
+}
+
+void guestExchange(const std::string &addr, const Guest &g)
+{
+	std::string err;
+	auto peer = EthHub::create(addr, err, {});
+	check(peer != nullptr, "the answering backend connects");
+	char path[] = "/tmp/eth-guest-XXXXXX";
+	const int log = mkstemp(path);
+	check(log >= 0, "a file for the emulator's output");
+	if (!peer || log < 0) return;
+	unlink(path);
+	const pid_t pid = startGuest(g, addr, log);
+	int pings = 0, status = -1;
+	while (pid > 0 && waitpid(pid, &status, WNOHANG) == 0)
+	{
+		answer(*peer, pings);
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	const std::string out = readAll(log);
+	close(log);
+	check(pings == 1, "the guest's frame arrives, once");
+	check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the guest's script ends with 0");
+	// the record's length (60 bytes of frame and 4 of checksum), then the answer
+	check(out.find("100300: 00 40") != std::string::npos &&
+			  out.find("100314: 70 6F 6E 67") != std::string::npos,
+		  "the answer is in the guest's memory");
+	if (failures) printf("%s\n", out.c_str());
+}
+
+// Starts the hub, hands `use` the address it says it listens on, stops it.
+void onHub(const char *hubBin, const char *keyFile,
+		   const std::function<void(const std::string &)> &use)
 {
 	int out[2];
 	if (pipe(out) != 0)
@@ -172,7 +260,7 @@ void onHub(const char *hubBin, const char *keyFile)
 		line.rfind(said, 0) == 0 ? std::strtoul(line.c_str() + said.size(), nullptr, 10) : 0;
 	const bool started = port > 0 && port <= 65535;
 	check(started, "the hub starts");
-	if (started) exchange(("127.0.0.1:" + std::to_string(port)).c_str(), keyFile);
+	if (started) use("127.0.0.1:" + std::to_string(port));
 	if (pid > 0)
 	{
 		kill(pid, SIGTERM);
@@ -184,19 +272,29 @@ void onHub(const char *hubBin, const char *keyFile)
 
 int main(int argc, char **argv)
 {
-	if (argc != 2)
+	if (argc != 2 && argc != 5)
 	{
-		fprintf(stderr, "usage: eth-hub-it /path/to/ethhub\n");
+		fprintf(stderr, "usage: eth-hub-it /path/to/ethhub [MAXIVMAC ROM SCRIPT]\n");
 		return 2;
 	}
-	onHub(argv[1], nullptr);
+	if (argc == 5)
+	{
+		const Guest guest{argv[2], argv[3], argv[4]};
+		onHub(argv[1], nullptr, [&](const std::string &addr) { guestExchange(addr, guest); });
+		printf("%s\n", failures ? "FAILED" : "ALL OK");
+		return failures ? 1 : 0;
+	}
+	auto withKey = [](const char *keyFile) {
+		return [keyFile](const std::string &addr) { exchange(addr.c_str(), keyFile); };
+	};
+	onHub(argv[1], nullptr, withKey(nullptr));
 
 	char path[] = "/tmp/eth-hub-it-key-XXXXXX";
 	const int fd = mkstemp(path); // mode 0600, as the hub requires
 	const char key[] = "integration-test-shared-secret\n";
 	const bool written = fd >= 0 && write(fd, key, sizeof key - 1) == sizeof key - 1;
 	check(written, "a key file is written");
-	if (written) onHub(argv[1], path);
+	if (written) onHub(argv[1], path, withKey(path));
 	if (fd >= 0)
 	{
 		close(fd);

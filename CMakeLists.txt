@@ -428,6 +428,11 @@ if(MAXIVMAC_ETHHUB AND UNIX)
     target_compile_options(eth-hub-it PRIVATE -Wall -Wextra -Werror)
     add_test(NAME eth_hub_ethhub COMMAND eth-hub-it "$<TARGET_FILE:ethhub>")
     set_tests_properties(eth_hub_ethhub PROPERTIES TIMEOUT 120)
+    # A frame from a booted guest to the host and its answer back, through the
+    # SCSI chip, the DaynaPORT and ethhub.  Needs no software of Dayna's.
+    add_test(NAME guest_packet COMMAND eth-hub-it "$<TARGET_FILE:ethhub>" "$<TARGET_FILE:maxivmac>"
+        "${CMAKE_SOURCE_DIR}/data/roms/MacPlus.ROM" "${CMAKE_SOURCE_DIR}/test/scripts/guest_packet.dbg")
+    set_tests_properties(guest_packet PROPERTIES TIMEOUT 120)
 endif()
 
 # ---------------------------------------------------------------------------
