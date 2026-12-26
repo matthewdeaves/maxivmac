@@ -45,6 +45,13 @@ if grep -nE 'MSG_(DONTWAIT|NOSIGNAL)|SOCK_(NONBLOCK|CLOEXEC)|accept4|pipe2' tool
     failed=1
 fi
 
+echo "== one road to status 0"
+# A bare exit(0) can call an unfinished script a success: use EndRun().
+if grep -rnE 'exit\((0|kExitOk|EXIT_SUCCESS)\)' src --include='*.cpp' --exclude-dir=lib |
+    grep -vE '^src/(core/end_run|debugger/dbg_client)\.cpp:|EndRun\('; then
+    failed=1
+fi
+
 echo "== duplicated code"
 clones() {
     "$JSCPD" --format cpp --formats-exts "cpp:cpp,c,h" --ignore "**/libs/**,**/stb_*" \

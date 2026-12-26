@@ -36,7 +36,14 @@ static std::string_view ReadWord(std::string_view text, int &pos)
 	return text.substr(start, pos - start);
 }
 
-static bool ParseHex(std::string_view hex, uint32_t &outVal)
+/* A number too large for 32 bits is refused, not cut to its low digits. */
+static bool TooLarge(std::string_view text, std::string &outErr)
+{
+	outErr = "the number does not fit 32 bits: '" + std::string(text) + "'";
+	return false;
+}
+
+static bool ParseHex(std::string_view hex, uint32_t &outVal, std::string &outErr)
 {
 	if (hex.empty()) return false;
 	uint32_t val = 0;
@@ -51,20 +58,23 @@ static bool ParseHex(std::string_view hex, uint32_t &outVal)
 			digit = 10 + (c - 'A');
 		else
 			return false;
+		if (val > UINT32_MAX >> 4) return TooLarge(hex, outErr);
 		val = (val << 4) | digit;
 	}
 	outVal = val;
 	return true;
 }
 
-static bool ParseDecimal(std::string_view dec, uint32_t &outVal)
+static bool ParseDecimal(std::string_view dec, uint32_t &outVal, std::string &outErr)
 {
 	if (dec.empty()) return false;
 	uint32_t val = 0;
 	for (char c : dec)
 	{
 		if (c < '0' || c > '9') return false;
-		val = val * 10 + (c - '0');
+		const uint32_t d = static_cast<uint32_t>(c - '0');
+		if (val > (UINT32_MAX - d) / 10) return TooLarge(dec, outErr);
+		val = val * 10 + d;
 	}
 	outVal = val;
 	return true;
@@ -164,7 +174,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 			outErr = "expected hex digits after '$'";
 			return false;
 		}
-		return ParseHex(text.substr(start, pos - start), outVal);
+		return ParseHex(text.substr(start, pos - start), outVal, outErr);
 	}
 
 	/* 0x hex literal */
@@ -181,7 +191,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 			outErr = "expected hex digits after '0x'";
 			return false;
 		}
-		return ParseHex(text.substr(start, pos - start), outVal);
+		return ParseHex(text.substr(start, pos - start), outVal, outErr);
 	}
 
 	/* Pure decimal */
@@ -191,7 +201,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 		while (pos < static_cast<int>(text.size()) &&
 			   std::isdigit(static_cast<unsigned char>(text[pos])))
 			++pos;
-		return ParseDecimal(text.substr(start, pos - start), outVal);
+		return ParseDecimal(text.substr(start, pos - start), outVal, outErr);
 	}
 
 	/* Word: register name or symbol */

@@ -103,7 +103,7 @@ void CmdUntil(Debugger &dbg, const std::vector<Token> &args)
 	uint32_t addr = 0;
 	if (args[0].isNumber())
 	{
-		addr = args[0].numValue;
+		if (!NumberArg(dbg, args[0], addr)) return;
 	}
 	else
 	{

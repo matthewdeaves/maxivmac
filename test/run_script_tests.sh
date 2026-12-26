@@ -16,6 +16,9 @@
 # Tests that need the disk are SKIPped when it is absent; the disk is
 # copied before use because the emulator writes to it.  Exit status is 1 if
 # any test FAILs, 77 (skipped, to ctest) without the Mac Plus ROM, 0 otherwise.
+# Single quotes mean it here: the $ of $400100 is the debugger's hex and the
+# backticks are those of the Markdown that is read.
+# shellcheck disable=SC2016
 set -u
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -242,7 +245,7 @@ doc_lines() {
          f && /^\(dbg\) / { session = 1; print substr($0, 7); next }
          f && !session { print }' "$1" |
         sed 's/[[:space:]]*#[[:space:]].*$//' | grep -v '<\| \[' |
-        awk -v names=" $(echo $2) " '$1 != "" && index(names, " " $1 " ")'
+        awk -v names=" $(printf '%s' "$2" | tr '\n' ' ') " '$1 != "" && index(names, " " $1 " ")'
 }
 doc_examples() {
     bad=""
@@ -282,7 +285,7 @@ doc_examples() {
             esac
             short=$(printf '%s\n' "$line" | sed 's/\([ ]\)[0-9][0-9]*s\( \|$\)/\11ms\2/g')
             # a wait with no time of its own gives up at once, too
-            { printf 'set default-timeout 100ms\n'; printf "$before"; printf '%s\n' "$short" "exit 0"; } > "$WORK/doc.dbg"
+            { printf 'set default-timeout 100ms\n'; printf '%b' "$before"; printf '%s\n' "$short" "exit 0"; } > "$WORK/doc.dbg"
             run "$WORK/doc.dbg"
             ! not_taken || bad="$bad
   $doc.md: $line ($RC) -> $(echo "$OUT" | grep -m1 -B1 FAIL | head -1)"
@@ -305,7 +308,8 @@ summary() {
 breakpoint_commands() {
     for case in \
         'break $400042\ncommands 1\nhelp step\ndelete 1\nhelp info\nend\nrun\nquit\n' \
-        'break $400042\nbreak $400050\ncommands 1\ncontinue\nend\ncommands 2\nhelp step\nhelp info\nend\nrun\nquit\n'; do
+        'break $400042\nbreak $400050\ncommands 1\ncontinue\nend\ncommands 2\nhelp step\nhelp info\nend\nrun\nquit\n' \
+        'break $400042\ncommands 1\nstepi 2\nhelp step\nhelp info\ndelete 1\nend\nrun\nquit\n'; do
         # shellcheck disable=SC2059 # the case is the format
         OUT="$(cd "$WORK" && printf "$case" |
             ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" --debugger 2>&1)"
@@ -316,6 +320,14 @@ breakpoint_commands() {
             fail "a breakpoint's commands all run: $case" "exit $RC: $(echo "$OUT" | tail -4)"
         fi
     done
+    # nothing runs once the guest is set going for good, and that is said
+    OUT="$(cd "$WORK" && printf 'break $400042\nbreak $400050\ncommands 1\ncontinue\nhelp step\nend\nrun\nquit\n' |
+        ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" --debugger 2>&1)"
+    if echo "$OUT" | grep -q "nothing may follow"; then
+        pass "a command after continue is refused, not dropped"
+    else
+        fail "a command after continue is refused, not dropped" "$(echo "$OUT" | tail -4)"
+    fi
 }
 
 # A time too long to add to "now" must not wrap round into the past: the wait is
@@ -361,6 +373,39 @@ big_numbers() {
     fi
 }
 
+# Never a false 0: every option that can end a run from outside, each under a
+# script that has not ended (status 5, the option and the line named) and under
+# one that has (status 0).
+cut_short() {
+    printf 'wait for 60s\nfail "never reached"\n' >"$WORK/owing.dbg"
+    printf 'wait for 60s\n' >"$WORK/pause.dbg" # its last line is still running
+    printf 'exit 0\n' >"$WORK/ended.dbg"
+    (cd "$WORK" && $LIMIT_RUN "$EMU" --headless --silent --model=MacPlus --rom="$ROM" \
+        --record="$WORK/cut.rec" --max-instructions=200000 </dev/null >/dev/null 2>&1)
+    for opt in trace trace-cpu record verify log-count; do
+        case "$opt" in
+        verify) flags="--verify=$WORK/cut.rec" ;;
+        log-count) flags="--log-count=1000" ;;
+        *) flags="--$opt=$WORK/cut.out --max-instructions=200000" ;;
+        esac
+        for sc in owing pause ended; do
+            want=5 pat="did not finish: --$opt ended the run"
+            [ $sc != ended ] || { want=0 pat="Exiting with code 0"; }
+            # shellcheck disable=SC2086 # $flags is a list
+            OUT="$(cd "$WORK" && $LIMIT_RUN "$EMU" --headless --silent --model=MacPlus --rom="$ROM" \
+                --dbg-script="$WORK/$sc.dbg" $flags </dev/null 2>&1)"
+            RC=$?
+            if [ "$RC" -eq $want ] && echo "$OUT" | grep -q -e "$pat" &&
+                { [ $sc = ended ] || echo "$OUT" | grep -q "at .*$sc.dbg:"; }; then
+                pass "--$opt, script $sc: exit $want"
+            else
+                fail "--$opt, script $sc: exit $want" "exit $RC"
+                echo "$OUT" | tail -4
+            fi
+        done
+    done
+}
+
 # MAXIVMAC_SCRIPT_PART=commands: only the above, each command of the debugger
 # once.  For builds too slow for the whole file (CI's sanitizer build).
 if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
@@ -369,6 +414,7 @@ if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
     long_times
     untypable
     big_numbers
+    cut_short
     summary
     exit
 fi
@@ -435,6 +481,13 @@ refused 2 'wait ?' 'duration/timeout:'
 refused 2 'frobnicate now' "Unknown command 'frobnicate'"
 refused 2 'type "snow ☃"' 'no key types one of the characters'
 refused 1 'delete 99' 'No breakpoint/watchpoint with id 99'
+# A number past 32 bits is refused, not cut short to another one.
+for LINE in 'ignore 4294967297 2' 'ignore 1 5000000000' 'commands 4294967297' 'break $1FFFFFFFF' \
+    'watch $100000200' 'wait $100400100' 'until $100400100'; do
+    refused 2 "$LINE" 'is not a number from 0 to 4294967295'
+done
+refused 2 'print $100000000' 'does not fit 32 bits'
+refused 2 'x/8bb 0x174' 'as in x/8bx'
 refused 2 'drive mount /no/such/directory' "unexpected 'no/such/directory'"
 refused 1 'drive mount "/no/such/directory"' 'mount failed'
 refused 1 'log file "/no/such/directory/x.log"' 'for writing'
@@ -442,6 +495,7 @@ refused 1 'log file "/no/such/directory/x.log"' 'for writing'
 : > "$WORK/plain-file"
 refused 1 "screenshot \"$WORK/plain-file/x.png\"" 'failed to save screenshot'
 
+# Nothing runs after a breakpoint's commands have set the guest going for good.
 printf 'shutdown\nexittoshell\n' > "$WORK/guestcmd.dbg"
 expect "a second guest command before the first is taken fails" "$WORK/guestcmd.dbg" 1 "guest has not yet taken"
 printf 'shutdown\n' > "$WORK/guestcmd.dbg"
@@ -642,13 +696,13 @@ keymap_after() { echo "$OUT" | grep -A1 "$1" | tail -1; }
 if [ -f "$DISK" ]; then
     run key_hold.dbg disk
     held="$(keymap_after 'KeyMap while a is held')"; released="$(keymap_after 'KeyMap after release')"
-    case "$held" in *'174: 0100 '*) ok=1 ;; *) ok=0 ;; esac
-    case "$released" in *'174: 0000 0000 0000 0000'*) ;; *) ok=0 ;; esac
+    case "$held" in *'174: 01 00 '*) ok=1 ;; *) ok=0 ;; esac
+    case "$released" in *'174: 00 00 00 00 00 00 00 00'*) ;; *) ok=0 ;; esac
     if [ "$RC" -eq 0 ] && [ "$ok" -eq 1 ]; then pass "key hold: KeyMap shows the key while held"; else fail "key hold: KeyMap shows the key while held" "held: $held; released: $released"; fi
     run key_plain_poll.dbg disk
     during="$(keymap_after 'KeyMap during a plain key press')"
     after="$(keymap_after 'KeyMap afterwards')"
-    case "$during/$after" in *'174: 0100 '*/*'174: 0000 0000'*) pass "plain key lasts long enough to be polled" ;; *) fail "plain key lasts long enough to be polled" "during: $during; after: $after" ;; esac
+    case "$during/$after" in *'174: 01 00 '*/*'174: 00 00 00 00'*) pass "plain key lasts long enough to be polled" ;; *) fail "plain key lasts long enough to be polled" "during: $during; after: $after" ;; esac
 else
     skip "key hold: KeyMap shows the key while held" "disk $DISK not found"
     skip "plain key lasts long enough to be polled" "disk $DISK not found"
@@ -847,13 +901,22 @@ usage "only one .mac file" a.mac b.mac
 usage "mutually exclusive" --debugger --debugserver
 usage "cannot be used together" --trace=a.trc --trace-cpu=b.trc
 # A build without libslirp says that first.
+# Without it there is also nothing to forward with, at the keyboard too.
 case "$("$EMU" --headless --eth=slirp 2>&1)" in
-    *"not in this build"*) usage "not in this build" --eth=slirp ;;
-    *) usage "need a network adapter" --eth=slirp ;;
+    *"not in this build"*)
+        usage "not in this build" --eth=slirp
+        usage "needs libslirp" --net-redir=tcp:8080:10.0.2.15:80
+        usage "needs libslirp" --scsi4=daynaport --net-redir=tcp:8080:10.0.2.15:80
+        case "$("$EMU" --help 2>&1)" in
+            *"this build has no libslirp"*) pass "--help says the build has no libslirp" ;;
+            *) fail "--help says the build has no libslirp" "it does not" ;;
+        esac ;;
+    *)
+        usage "need a network adapter" --eth=slirp
+        usage "--net-redir needs" --net-redir=tcp:8080:10.0.2.15:80 ;;
 esac
 usage "need a network adapter" --eth-mac=02:00:00:aa:bb:cc
 usage "need a network adapter" --eth-latency=1ms
-usage "--net-redir needs" --net-redir=tcp:8080:10.0.2.15:80
 usage "68000 models" --model=MacII --report-odd-access
 boot "a trace file that cannot be written ends the run" 3 "cannot open text log" --trace="$WORK/no/such/dir"
 usage "--record" --record=a --verify=b
@@ -1025,5 +1088,6 @@ breakpoint_commands
 long_times
 untypable
 big_numbers
+cut_short
 doc_examples "$names"
 summary

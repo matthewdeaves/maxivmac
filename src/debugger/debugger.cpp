@@ -398,6 +398,8 @@ struct Debugger::Impl
 
 	/* Pending script (scripting suspension/resumption) */
 	PendingScript pendingScript;
+	/* a breakpoint's commands still to run when the step or finish is done */
+	std::vector<ScriptLine> heldCommands;
 	std::vector<ScriptLine> *activeLines = nullptr; /* lines of the loop now running */
 	size_t activeIndex = 0;							/* the line being executed in it */
 	ScriptLine activeLine;							/* copy of that line (handlers may splice) */
@@ -866,12 +868,26 @@ int Debugger::commandTableSize() const
 
 /* ── Command execution for breakpoint auto-commands ─── */
 
-void Debugger::executeCommands(const std::vector<std::string> &cmds)
+bool Debugger::runBreakpointCommands(std::vector<ScriptLine> lines)
 {
-	std::vector<ScriptLine> lines;
-	lines.reserve(cmds.size());
-	for (auto &c : cmds) lines.push_back({c, std::string(), 0});
+	/* with the guest stopped and a waiting script left as it is */
+	PendingScript waiting = std::exchange(impl_->pendingScript, {});
+	const bool stepping = std::exchange(impl_->resumeAfterExec, false);
 	executeScript(std::move(lines));
+
+	auto &rest = impl_->pendingScript;
+	if (!rest.exhausted())
+	{
+		if (impl_->resumeAfterExec)
+			impl_->heldCommands.assign(rest.lines.begin() + rest.nextLine, rest.lines.end());
+		else /* `continue` and `run` have no end to take the rest up at */
+			ScriptError(*this, "Error: nothing may follow 'continue' or 'run' in a "
+							   "breakpoint's commands; '%s' is not run",
+						rest.lines[static_cast<size_t>(rest.nextLine)].text.c_str());
+	}
+	impl_->pendingScript = std::move(waiting);
+	impl_->resumeAfterExec = stepping;
+	return impl_->state != DbgState::Stopped;
 }
 
 bool Debugger::fireBreakpoint(const Breakpoint &bp)
@@ -881,17 +897,20 @@ bool Debugger::fireBreakpoint(const Breakpoint &bp)
 	const uint32_t id = bp.id;
 	const std::vector<std::string> cmds = bp.commands;
 
-	/* its commands run with the guest stopped and a waiting script left as it is */
 	stop("");
 	bool resumed = false;
+	if (!impl_->heldCommands.empty())
+	{
+		impl_->io->write("[another breakpoint: the rest of the earlier one's commands is "
+						 "dropped]\n");
+		impl_->heldCommands.clear();
+	}
 	if (!cmds.empty())
 	{
-		PendingScript waiting = std::exchange(impl_->pendingScript, {});
-		const bool stepping = std::exchange(impl_->resumeAfterExec, false);
-		executeCommands(cmds);
-		impl_->pendingScript = std::move(waiting);
-		impl_->resumeAfterExec = stepping;
-		resumed = impl_->state != DbgState::Stopped;
+		std::vector<ScriptLine> lines;
+		lines.reserve(cmds.size());
+		for (const auto &c : cmds) lines.push_back({c, std::string(), 0});
+		resumed = runBreakpointCommands(std::move(lines));
 	}
 
 	if (temporary) deleteById(id);
@@ -1018,7 +1037,7 @@ void Debugger::completeScript()
 		if (bp.kind == Breakpoint::Kind::Launch)
 			failUnfinishedScript("a launched program had not yet appeared");
 	impl_->io->write("[script completed]\n");
-	std::exit(kExitOk);
+	EndRun(kExitOk);
 }
 
 /* Neither blank nor a comment */
@@ -1053,6 +1072,8 @@ std::string Debugger::unfinishedAt() const
 	if (ExtFS_GuestCmdPending()) return ScriptGuestCmdOrigin();
 	for (const auto &bp : impl_->breakpoints)
 		if (bp.kind == Breakpoint::Kind::Launch) return bp.origin;
+	// a final `wait for`, or a step: the line that was last started
+	if (ps.nextLine > 0) return ScriptLineOrigin(ps.lines[static_cast<size_t>(ps.nextLine) - 1]);
 	return {};
 }
 
@@ -1100,6 +1121,9 @@ bool Debugger::tryResumeScript(const Breakpoint *firedBp)
    at the prompt stays at the prompt. */
 bool Debugger::resumeAfterExecution()
 {
+	if (!impl_->heldCommands.empty() &&
+		runBreakpointCommands(std::exchange(impl_->heldCommands, {})))
+		return true;
 	if (!std::exchange(impl_->resumeAfterExec, false)) return false;
 	resumePendingScript();
 	return impl_->state != DbgState::Stopped;
@@ -1230,7 +1254,7 @@ void Debugger::commandLoop()
 			}
 			out.write("\n");
 			if (scriptUnfinished()) failUnfinishedScript("end of input at the debugger prompt");
-			std::exit(kExitOk);
+			EndRun(kExitOk);
 		}
 
 		/* Strip trailing newline */
@@ -1270,6 +1294,7 @@ bool Debugger::instructionHook(uint32_t pc)
 	if (s_interrupted)
 	{
 		s_interrupted = 0;
+		impl_->heldCommands.clear();
 		stop("interrupted");
 		commandLoop();
 		return true;

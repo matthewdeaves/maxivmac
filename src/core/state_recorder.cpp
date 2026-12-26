@@ -6,6 +6,7 @@
 */
 
 #include "core/state_recorder.hpp"
+#include "core/exit_status.h"
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -413,6 +414,17 @@ static void dumpMismatch(FILE *out, uint32_t snapIdx, const CpuSnapshot &expecte
 }
 
 
+void StateRecorder::endRecording()
+{
+	const char *option = mode_ == RecorderMode::Record	 ? "--record"
+						 : mode_ == RecorderMode::Verify ? "--verify"
+						 : textLog_ == TextLog::CpuOnly	 ? "--trace-cpu"
+														 : "--trace";
+	finish();
+	EndRun(kExitOk, option);
+}
+
+
 // ── cpuSlow ────────────────────────────────────────────
 
 void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
@@ -442,8 +454,7 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 
 		if (instructionCount >= maxInstructions_)
 		{
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 	}
 	else if (mode_ == RecorderMode::Verify)
@@ -451,8 +462,7 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 		if (snapshotIndex_ >= snapshotCount_)
 		{
 			std::fprintf(stderr, "PASS (%u snapshots verified)\n", snapshotCount_);
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 
 		auto *snaps = static_cast<CpuSnapshot *>(goldenSnaps_);
@@ -489,16 +499,14 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 		if (snapshotIndex_ >= snapshotCount_)
 		{
 			std::fprintf(stderr, "PASS (%u snapshots verified)\n", snapshotCount_);
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 
 		if (instructionCount >= maxInstructions_)
 		{
 			std::fprintf(stderr, "PASS (instruction budget reached, %u/%u snapshots verified)\n",
 						 snapshotIndex_, snapshotCount_);
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 	}
 
@@ -510,8 +518,7 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 		nextSnapshot_ += snapshotInterval_;
 		if (instructionCount >= maxInstructions_)
 		{
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 	}
 }

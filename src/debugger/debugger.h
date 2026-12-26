@@ -152,7 +152,6 @@ public:
 	std::vector<uint16_t> trapsDisabled() const;
 
 	// Breakpoint commands (used by cmd_break.cpp)
-	void executeCommands(const std::vector<std::string> &cmds);
 	// What a breakpoint does once it has fired: run its commands, drop it if it
 	// is temporary, take up the script that waited on it.  True when the guest
 	// was set going again.  It may be gone on return.
@@ -202,6 +201,10 @@ public:
 	int commandTableSize() const;
 
 private:
+	// Run a breakpoint's commands.  What follows a `step`, `next`, `finish` or
+	// `until` among them is kept until that is done.  True when the guest was
+	// set going again.
+	bool runBreakpointCommands(std::vector<ScriptLine> lines);
 	[[noreturn]] void completeScript();
 	Debugger();
 	void commandLoop();

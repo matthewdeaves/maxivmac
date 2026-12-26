@@ -131,6 +131,7 @@ you what happened:
 | 2 | it is written wrongly: a bad option, an unreadable script file, an unknown or ambiguous command, an argument that cannot be understood (a bad setting or timeout, an unresolvable symbol, key or trap), words left over after a command, a `commands` block |
 | 3 | something asked for at start is not there (ROM, disk image, network) |
 | 4 | a `wait` ran out of time |
+| 5 | an option ended the run before the script did: `--trace`, `--trace-cpu`, `--record` or `--verify` at the instruction budget (`--max-instructions`, 30,000,000 unless given) or the golden file's end, or `--log-count` |
 
 Any non-zero status is a failure; `exit N` sets the status you give it, 0 to
 255.
@@ -347,7 +348,8 @@ wins.  The timeout defaults to the value set by `set default-timeout`; `wait ...
 - Print `TIMEOUT: wait (bp N) expired after ...` to the debugger output,
   followed by what it was waiting for, the script `file:line: command`, and
   the recent text (see [expect](#expect))
-- Save `timeout-screenshot.png` in the current working directory
+- Save `timeout-screenshot.png` in `$MAXIVMAC_OUT_DIR`, or in the current
+  working directory when that is not set
 - In unattended script mode (`--dbg-script` without `--debugger`): exit
   with status 4
 - With `--debugger` the run ends with status 4 too; to look around before a
@@ -484,8 +486,11 @@ an ordinary one.
 type "hello world"
 ```
 
-Inject text as keystrokes.  UTF-8 in the script, converted to MacRoman
-key events in the guest.  Each character produces a key-down/key-up
+Inject text as keystrokes.  Only the characters of the keys of a US
+keyboard can be typed (printable ASCII, with and without shift): an
+accented letter such as `é`, a tab or any other character is refused
+(`no key types one of the characters in …`, status 2 in a script) and
+nothing of the text is typed.  Each character produces a key-down/key-up
 pair.  Does not resume the guest — just enqueues input.
 
 ### key
@@ -531,7 +536,7 @@ the queue is empty the first event is immediate; subsequent events are
 scheduled after the last queued key event.
 
 To see what the guest sees, read the key map while the key is held:
-`key a hold 1s`, `wait for 500ms`, `x/8xb 0x174` (key code 0 is bit 0 of the
+`key a hold 1s`, `wait for 500ms`, `x/8bx 0x174` (key code 0 is bit 0 of the
 first byte; the tests do exactly this).
 
 `type` and `key` both push to the same queue — you can interleave

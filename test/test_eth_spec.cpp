@@ -237,6 +237,7 @@ TEST_CASE("cli: --eth-latency")
 	CHECK(parseArgs({"--eth-latency=0"}).ethLatency == "0");
 }
 
+#if HAVE_SLIRP // without it a forward is refused: see test_launch_options.cpp
 TEST_CASE("cli: --net-redir and its former name --slip-redir feed the same list")
 {
 	LaunchConfig lc =
@@ -246,6 +247,7 @@ TEST_CASE("cli: --net-redir and its former name --slip-redir feed the same list"
 	CHECK(lc.netRedirs[1] ==
 		  "udp:0.0.0.0:53:10.0.2.15:53"); // --slip-redir: upstream's all interfaces
 }
+#endif
 
 TEST_CASE("config: --speed accepts upstream's 255 and max")
 {

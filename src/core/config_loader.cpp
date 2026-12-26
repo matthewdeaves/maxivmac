@@ -248,7 +248,7 @@ constexpr LaunchOption kLaunchOptions[] = {
 	 "Instructions between snapshots"},
 	{"--max-instructions", nullptr, Once,
 	 SetNumber<uint64_t, &LaunchConfig::maxInstructions, 1, UINT64_MAX>, "--max-instructions=N",
-	 "Instruction budget"},
+	 "Ends a --record, --verify or --trace run here (status 5 under an unfinished script)"},
 	{"--log-start", nullptr, Once, SetNumber<uint32_t, &LaunchConfig::logStart, 0, UINT32_MAX>,
 	 "--log-start=N", "First instruction to log (needs --log-count)"},
 	{"--log-count", nullptr, Once, SetNumber<uint32_t, &LaunchConfig::logCount, 1, UINT32_MAX>,
@@ -275,10 +275,7 @@ constexpr LaunchOption kLaunchOptions[] = {
 	 "tcp|udp:[HOSTIP]:HOSTPORT-[GUESTIP]:GUESTPORT\n"
 	 "(QEMU's spelling of --net-redir, e.g. tcp::2323-:23)\n"
 	 "WARNING: a slirp guest reaches services on this host's loopback, and hub\n"
-	 "traffic is not encrypted: use them with software and networks you trust.\n"
-	 "Default: slirp interactively; none (cable out) with --headless or\n"
-	 "--dbg-script, so scripted runs stay repeatable.  Give --eth=slirp for\n"
-	 "a live link there.  Forwards listen on 127.0.0.1 unless HOSTIP is given."},
+	 "traffic is not encrypted: use them with software and networks you trust."},
 	{"--eth-mac", "eth-mac", Once, SetText<&LaunchConfig::ethMac>, "--eth-mac=MAC",
 	 "DaynaPORT MAC address (default 02:6d:78:76:6d:01; a random\n"
 	 "02:6d:78:xx:xx:xx on a hub, so emulators sharing one do not collide)"},
@@ -338,6 +335,23 @@ static std::string RamSizeList(const RamSizes &sizes)
 	return list.empty() ? "fixed; --ram cannot change it" : list;
 }
 
+/* What --eth does when not given, and its forms, in this build. */
+static std::string EthHelp()
+{
+	std::string help =
+		*ethKindMissing(EthKind::Slirp)
+			? "\nDefault: none (cable out): this build has no libslirp."
+			: "\nDefault: slirp interactively; none (cable out) with --headless or\n"
+			  "--dbg-script, so scripted runs stay repeatable.  Give --eth=slirp for\n"
+			  "a live link there.  Forwards listen on 127.0.0.1 unless HOSTIP is given.";
+	for (const auto &k : kEthKinds)
+	{
+		help += "\n  " + std::string(k.form);
+		if (*ethKindMissing(k.kind)) help += "  (not in this build)";
+	}
+	return help;
+}
+
 /* The lists --help takes from the tables that also check the values. */
 static std::string OptionList(std::string_view name)
 {
@@ -354,9 +368,9 @@ static std::string OptionList(std::string_view name)
 	if (name == "--ram")
 		for (const auto &sizes : kRamSizes)
 			list += std::string("\n  ") + ModelToString(sizes.model) + ": " + RamSizeList(sizes);
-	if (name == "--eth")
-		for (const auto &k : kEthKinds)
-			list += "\n  " + std::string(k.form);
+	if (name == "--eth") return EthHelp();
+	if (name == "--net-redir" && *ethKindMissing(EthKind::Slirp))
+		return "\nNot in this build: a forward needs libslirp.";
 	return list;
 }
 
@@ -394,7 +408,8 @@ void PrintUsage(const char *progname, FILE *out)
 		"%s"
 		"\n"
 		"Exit status: 0 success, 1 script failed, 2 bad option, .mac file or script command,\n"
-		"  3 start-up failed (ROM, disk, network), 4 a script wait timed out.\n"
+		"  3 start-up failed (ROM, disk, network), 4 a script wait timed out,\n"
+		"  5 an option ended the run before the script did.\n"
 		"  A script's own `exit N` sets the status to N.\n"
 		"\n"
 		"Without --rom, <MODEL>.ROM (e.g. MacSE.ROM) is looked for in the current directory, then\n"
@@ -449,6 +464,9 @@ static std::string CheckEthValues(const LaunchConfig &lc)
 		if (!parseNetRedir(r, f))
 			return "bad --net-redir '" + r + "' (expected tcp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT)";
 	}
+	/* only libslirp forwards: without it the port would never listen */
+	if (!lc.netRedirs.empty() && *ethKindMissing(EthKind::Slirp))
+		return "--net-redir: a port forward needs libslirp, which this build does not have";
 	return {};
 }
 

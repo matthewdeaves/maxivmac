@@ -66,7 +66,7 @@ static bool ParseValCond(Debugger &dbg, const std::vector<Token> &args, int star
 					++i;
 					if (i < end && args[i].isNumber())
 					{
-						valCondValue = args[i].numValue;
+						if (!NumberArg(dbg, args[i], valCondValue)) return false;
 						hasValCond = true;
 						return NoMoreArgs(dbg, args, i + 1);
 					}
@@ -306,7 +306,7 @@ static void DoWatch(Debugger &dbg, const std::vector<Token> &args, char mode)
 
 	if (args[0].isNumber())
 	{
-		addr = args[0].numValue;
+		if (!NumberArg(dbg, args[0], addr)) return;
 	}
 	else if (args[0].isWord())
 	{
@@ -329,7 +329,7 @@ static void DoWatch(Debugger &dbg, const std::vector<Token> &args, char mode)
 	/* Optional explicit length */
 	if (nextArg < static_cast<int>(args.size()) && args[nextArg].isNumber())
 	{
-		len = args[nextArg].numValue;
+		if (!NumberArg(dbg, args[nextArg], len)) return;
 		++nextArg;
 	}
 
@@ -454,7 +454,8 @@ void CmdCommands(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (!NoMoreArgs(dbg, args, 1)) return;
 
-	uint32_t id = args[0].numValue;
+	uint32_t id;
+	if (!NumberArg(dbg, args[0], id)) return;
 
 	if (dbg.scriptMode())
 	{
@@ -499,8 +500,8 @@ void CmdIgnore(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (!NoMoreArgs(dbg, args, 2)) return;
 
-	uint32_t id = args[0].numValue;
-	uint32_t count = args[1].numValue;
+	uint32_t id, count;
+	if (!NumberArg(dbg, args[0], id) || !NumberArg(dbg, args[1], count)) return;
 
 	for (auto &bp : dbg.breakpoints())
 	{

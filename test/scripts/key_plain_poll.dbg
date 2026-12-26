@@ -8,7 +8,7 @@ wait for 1s
 key a
 wait for 200M
 log "KeyMap during a plain key press"
-x/8xb 0x174
+x/8bx 0x174
 wait for 1s
 log "KeyMap afterwards"
-x/8xb 0x174
+x/8bx 0x174

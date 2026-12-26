@@ -277,19 +277,27 @@ FmtSpec ParseFmtSpec(const std::string &spec)
 		}
 	}
 
-	/* Size letter */
-	if (pos < len && (spec[pos] == 'b' || spec[pos] == 'w' || spec[pos] == 'l'))
+	/* A size letter and a format letter, each at most once, in either order
+	   as in gdb: x/4xw is x/4wx. */
+	bool sized = false, formatted = false;
+	for (; pos < len; ++pos)
 	{
-		f.size = spec[pos++];
+		const char c = spec[pos];
+		if (!sized && (c == 'b' || c == 'w' || c == 'l'))
+		{
+			f.size = c;
+			sized = true;
+		}
+		else if (!formatted && (c == 'x' || c == 'd' || c == 's' || c == 'i' || c == 't'))
+		{
+			f.format = c;
+			formatted = true;
+		}
+		else
+			break;
 	}
 
-	/* Format letter */
-	if (pos < len && (spec[pos] == 'x' || spec[pos] == 'd' || spec[pos] == 's' ||
-					  spec[pos] == 'i' || spec[pos] == 't'))
-	{
-		f.format = spec[pos++];
-	}
-
+	f.rest = pos < len;
 	return f;
 }
 

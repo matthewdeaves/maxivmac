@@ -110,6 +110,8 @@ private:
 	void textIo(uint32_t icount, uint32_t addr, uint32_t data, bool write, bool byteSize,
 				const char *device);
 	void finish();
+	// finish(), then ends the run, naming the option that asked for the recorder
+	[[noreturn]] void endRecording();
 
 	RecorderMode mode_ = RecorderMode::Off;
 	OnMismatch onMismatch_ = OnMismatch::ExitNonZero;

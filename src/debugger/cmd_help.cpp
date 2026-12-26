@@ -6,6 +6,7 @@
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
+#include "core/exit_status.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -74,7 +75,7 @@ void CmdQuit(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (!NoMoreArgs(dbg, args, 0)) return;
 	dbg.io().write("Quitting.\n");
-	std::exit(0);
+	EndRun(kExitOk);
 }
 
 /* exit [status]: what a shell can pass on is 0 to 255. */
@@ -93,5 +94,5 @@ void CmdExit(Debugger &dbg, const std::vector<Token> &args)
 	}
 
 	dbg.io().write("Exiting with code %d\n", code);
-	std::exit(code);
+	EndRun(code);
 }

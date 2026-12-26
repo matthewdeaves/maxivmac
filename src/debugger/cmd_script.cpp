@@ -114,6 +114,13 @@ void ScriptFailure(Debugger &dbg, const char *fmt, ...)
 	va_end(ap);
 }
 
+bool NumberArg(Debugger &dbg, const Token &t, uint32_t &out)
+{
+	if (t.asU32(out)) return true;
+	ScriptError(dbg, "Error: '%s' is not a number from 0 to 4294967295", t.text.c_str());
+	return false;
+}
+
 bool NoMoreArgs(Debugger &dbg, const std::vector<Token> &args, size_t idx)
 {
 	if (idx >= args.size() || args[idx].isEnd()) return true;
@@ -144,8 +151,6 @@ static void TimeError(Debugger &dbg, const std::vector<Token> &args, size_t idx,
 				"or a number of units)",
 				what, text.c_str());
 }
-
-/* How long `launch` gives the program to appear, unless told otherwise. */
 
 extern uint8_t get_vm_byte(uint32_t addr); // cpu/m68k.cpp
 
@@ -348,11 +353,7 @@ static bool HasWaitArgument(Debugger &dbg, const std::vector<Token> &args)
 bool ResolveTarget(Debugger &dbg, const Token &target, uint32_t &addr, uint16_t &trapWord,
 				   uint16_t &subtrapSel)
 {
-	if (target.isNumber())
-	{
-		addr = target.numValue;
-		return true;
-	}
+	if (target.isNumber()) return NumberArg(dbg, target, addr);
 	if (SymbolsResolve(target.text, addr, trapWord, subtrapSel)) return true;
 	ScriptError(dbg, "Cannot resolve '%s'", target.text.c_str());
 	return false;

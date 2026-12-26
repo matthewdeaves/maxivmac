@@ -57,6 +57,7 @@ set(MINIVMAC_SOURCES
     src/core/extfs_log.cpp
     src/core/diag.cpp
     src/core/state_recorder.cpp
+    src/core/end_run.cpp
 
     # Utility
     src/util/macroman.cpp

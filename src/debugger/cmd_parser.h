@@ -30,6 +30,15 @@ struct Token
 	bool isOperator() const { return kind == Kind::Operator; }
 	bool isOperator(std::string_view s) const { return kind == Kind::Operator && text == s; }
 	bool isEnd() const { return kind == Kind::End; }
+
+	// A number that fits 32 bits, as addresses, ids, counts and values do.
+	// One that does not is never cut down to some other number.
+	bool asU32(uint32_t &out) const
+	{
+		if (!isNumber() || numValue > UINT32_MAX) return false;
+		out = static_cast<uint32_t>(numValue);
+		return true;
+	}
 };
 
 // Tokenize a command line into tokens.
@@ -40,11 +49,11 @@ std::vector<Token> Tokenize(std::string_view line);
 // Supports $hex, 0xhex, and decimal formats.
 bool ParseNumber(std::string_view text, uint64_t &outVal);
 
-// Convenience overload for 32-bit callers (truncates).
+// The same for 32-bit callers: a larger number is refused.
 inline bool ParseNumber(std::string_view text, uint32_t &outVal)
 {
 	uint64_t v;
-	if (!ParseNumber(text, v)) return false;
+	if (!ParseNumber(text, v) || v > UINT32_MAX) return false;
 	outVal = static_cast<uint32_t>(v);
 	return true;
 }
@@ -90,6 +99,7 @@ struct FmtSpec
 	int count = 1;
 	char size = 'w';   /* b, w, l */
 	char format = 'x'; /* x, d, s, i, t */
+	bool rest = false; // something that is none of the above, or a second of one
 };
 
 // Parse format specification for the x (examine) command.

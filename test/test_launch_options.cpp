@@ -84,7 +84,9 @@ TEST_CASE("options: each row sets its own field")
 	CHECK_FALSE(parse({"--dbg-script=a", "--debugserver"}).debugger);
 	CHECK(parse({"-h"}).help);
 	CHECK(parse({"--help"}).help);
+#if HAVE_SLIRP // a build without it refuses a forward
 	CHECK(parse({"--slip-redir=tcp:1:10.0.2.15:2"}).netRedirs == Args{"tcp:0.0.0.0:1:10.0.2.15:2"});
+#endif
 	const LaunchConfig files = parse({"a.img", "x.mac", "b"});
 	CHECK(files.macFilePath == "x.mac");
 	CHECK(files.diskPaths == Args{"a.img", "b"});
@@ -98,7 +100,9 @@ TEST_CASE("options: what the command line named")
 	CHECK(parse({"--rom=r"}).romOnCommandLine);
 	CHECK_FALSE(parse({}).deviceOnCommandLine);
 	const std::vector<Args> devices = {{"--eth=none"},
+#if HAVE_SLIRP
 									   {"--net-redir=tcp:1:10.0.2.15:2", "x.mac"},
+#endif
 									   {"--serial-a=loopback"},
 									   {"--serial-b=loopback"},
 									   {"--scsi3=none"}};
@@ -285,9 +289,33 @@ TEST_CASE("options: an unknown option is shown with the list of the known ones")
 	CHECK(has(o.err, "Error: unknown option '--nope'\n\nUsage: maxivmac"));
 }
 
-/* These hold in a build without SLIRP too. */
+#if !HAVE_SLIRP
+TEST_CASE("options: a build without SLIRP refuses a port forward, at the keyboard too")
+{
+	const std::vector<Args> forwards = {
+		{"--scsi4=daynaport", "--net-redir=tcp:8080:10.0.2.15:80"},
+		{"--net-redir=tcp:8080:10.0.2.15:80", "x.mac"},
+		{"--serial-a=pty", "--scsi4=daynaport", "--slip-redir=tcp:1:10.0.2.15:2"}};
+	for (const auto &args : forwards)
+	{
+		CAPTURE(args[0]);
+		const Outcome o = inChild([&] { parse(args); });
+		CHECK(o.status == kExitBadUsage);
+		CHECK(has(o.err, "a port forward needs libslirp"));
+	}
+	LaunchConfig lc; // and from a .mac file
+	lc.scsiTargets[4] = "daynaport";
+	lc.netRedirs = {"tcp:1:10.0.2.15:2"};
+	CHECK(has(CheckLaunchConfig(lc), "a port forward needs libslirp"));
+	const std::string help = inChild([] { PrintUsage("maxivmac"); }).err;
+	CHECK(has(help, "this build has no libslirp"));
+	CHECK(has(help, "slirp[,hostfwd=FWD...]  (not in this build)"));
+}
+#endif
+
 TEST_CASE("options: forwards and adapter settings need what they act through")
 {
+#if HAVE_SLIRP
 	CHECK(parse({"--slip-redir=tcp:1:10.0.2.15:2", "--serial-a=pty", "--scsi4=daynaport"})
 			  .netRedirs.size() == 1); // the upstream spelling
 	LaunchConfig lc;
@@ -303,6 +331,7 @@ TEST_CASE("options: forwards and adapter settings need what they act through")
 #ifndef _WIN32
 	lc.eth = "hub";
 	CHECK(has(CheckLaunchConfig(lc), "--net-redir needs"));
+#endif
 #endif
 
 	LaunchConfig bare;

@@ -200,7 +200,7 @@ $4E750000
 |---------|-------------|
 | `x[/FMT] <addr>` | Examine memory at address |
 
-Format: `x/[count][size][format] <addr>`
+Format: `x/[count][size][format] <addr>` (size and format in either order)
 
 - **count**: number of units (default 1)
 - **size**: `b` byte, `w` word (2), `l` long (4) — default `w`
@@ -365,6 +365,11 @@ When breakpoint 1 fires, the debugger:
 2. Runs `finish` (execute until GetResource returns)
 3. Disables instruction logging
 4. Resumes execution
+
+What follows a `step`, `next`, `finish` or `until` among the commands runs
+when that is done; if another breakpoint comes first, the rest is dropped
+with a message.  `continue` and `run` have no end to wait for, so nothing
+may follow them: the debugger says which command it does not run.
 
 This lets Beatrix capture exactly the instructions inside a trap call
 without drowning in output.

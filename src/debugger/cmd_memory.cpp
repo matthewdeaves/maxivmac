@@ -104,6 +104,13 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 			break;
 		}
 		if (!fmtStr.empty()) fmt = ParseFmtSpec(fmtStr);
+		if (fmt.rest)
+		{
+			ScriptError(dbg,
+						"Error: x/%s: the format is [count][b|w|l][x|d|s|i|t], as in x/8bx",
+						fmtStr.c_str());
+			return;
+		}
 	}
 
 	if (argIdx >= static_cast<int>(args.size()) || args[argIdx].isEnd())
@@ -180,12 +187,14 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 		for (int i = argIdx; i < static_cast<int>(args.size()); ++i)
 		{
 			if (args[i].isEnd()) break;
-			if (args[i].isWord())
+			if (args[i].isWord() && typeName.empty())
+				typeName = args[i].text;
+			else if (args[i].isWord() && variant.empty())
+				variant = args[i].text;
+			else
 			{
-				if (typeName.empty())
-					typeName = args[i].text;
-				else if (variant.empty())
-					variant = args[i].text;
+				NoMoreArgs(dbg, args, i);
+				return;
 			}
 		}
 
@@ -493,14 +502,18 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 
 	uint32_t start = 0, end = 0;
 	if (args[0].isNumber())
-		start = args[0].numValue;
+	{
+		if (!NumberArg(dbg, args[0], start)) return;
+	}
 	else
 	{
 		ScriptError(dbg, "Expected start address");
 		return;
 	}
 	if (args[1].isNumber())
-		end = args[1].numValue;
+	{
+		if (!NumberArg(dbg, args[1], end)) return;
+	}
 	else
 	{
 		ScriptError(dbg, "Expected end address");
@@ -580,7 +593,11 @@ static bool DisasEnd(Debugger &dbg, const std::vector<Token> &args, const ExprCo
 	end = start + 64; /* default: 64 bytes */
 	if (args.size() < 2 || args[1].isEnd()) return true;
 	if (plusLen) /* the tokenizer splits "+64" */
-		end = start + static_cast<uint32_t>(args[2].numValue);
+	{
+		uint32_t len;
+		if (!NumberArg(dbg, args[2], len)) return false;
+		end = start + len;
+	}
 	else if (!args[1].text.empty() && args[1].text[0] == '+')
 	{
 		uint32_t len;

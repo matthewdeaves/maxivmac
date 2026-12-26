@@ -243,7 +243,9 @@ static void InfoSymbol(Debugger &dbg, const std::vector<Token> &args)
 
 	uint32_t addr = 0;
 	if (args[1].isNumber())
-		addr = args[1].numValue;
+	{
+		if (!NumberArg(dbg, args[1], addr)) return;
+	}
 	else
 	{
 		ScriptError(dbg, "Expected address");
@@ -532,8 +534,10 @@ static void InfoKeys(Debugger &dbg)
 
 static void InfoText(Debugger &dbg, const std::vector<Token> &args)
 {
-	size_t n = 20;
-	if (args.size() > 1 && args[1].isNumber()) n = static_cast<size_t>(args[1].numValue);
+	uint32_t n = 20;
+	if (args.size() > 1 && !args[1].isEnd() &&
+		(!NumberArg(dbg, args[1], n) || !NoMoreArgs(dbg, args, 2)))
+		return;
 	auto s = FormatTextHistory(ScriptTextHistory(), n, ScriptUnitsPerSecond());
 	dbg.io().write("%s", s.c_str());
 }

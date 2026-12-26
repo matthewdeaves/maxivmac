@@ -18,6 +18,7 @@
 #include "core/machine_config.h"
 #include "core/state_recorder.hpp"
 #include "core/abnormal_ids.h"
+#include "core/exit_status.h"
 
 #include <utility>
 #include <cinttypes>
@@ -757,7 +758,7 @@ static void m68k_go_MaxCycles()
 				}
 				if (g_instructionCount == g_logEnd)
 				{
-					std::exit(0);
+					EndRun(kExitOk, "--log-count");
 				}
 			}
 
