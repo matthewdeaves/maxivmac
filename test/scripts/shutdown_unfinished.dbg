@@ -1,0 +1,12 @@
+# Special > Shut Down (the row below Restart, y=123) stops the emulated Mac
+# while the script still waits: that run must not count as a pass.
+set default-timeout 120s
+wait text "Special"
+wait for 3s
+mousedown 178 9
+wait for 1s
+move 190 123
+wait for 1s
+mouseup
+wait text "this text never appears"
+log "not reached"

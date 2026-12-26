@@ -899,3 +899,29 @@ TEST_CASE("GetFileInfo with sidecar")
 	CHECK(info.isText == false);
 	DeleteWithSidecar(p);
 }
+
+TEST_CASE("WriteResourceFork refuses a place no resource fork reaches")
+{
+	auto p = writeTempFile("data", "rf_far.txt");
+	std::vector<uint8_t> data(32, 0x55);
+	WriteResourceFork(p, 0, data);
+	WriteResourceFork(p, 0xFFFFFFF0u, data); // wraps to 16 in 32 bits
+	WriteResourceFork(p, 0x7FFFFFFFu, data);
+	CHECK(ResourceForkSize(p) == 32);
+	cleanup(p);
+}
+
+TEST_CASE("a resource fork never grows past the largest that is built in memory")
+{
+	auto p = writeTempFile("data", "rf_cap.txt");
+	std::vector<uint8_t> data(4, 0xAA);
+	WriteResourceFork(p, 0, data);
+	const auto cap = static_cast<uint32_t>(kMaxForkBytes);
+	SetResourceForkSize(p, cap + 1);
+	CHECK(ResourceForkSize(p) == 4);
+	SetResourceForkSize(p, UINT32_MAX);
+	CHECK(ResourceForkSize(p) == 4);
+	WriteResourceFork(p, cap - 3, data); // ends one byte past it
+	CHECK(ResourceForkSize(p) == 4);
+	cleanup(p);
+}

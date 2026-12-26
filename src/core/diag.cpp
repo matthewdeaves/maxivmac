@@ -5,6 +5,8 @@
 #include "core/diag.h"
 #include "debugger/debugger.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -37,6 +39,41 @@ bool DiagConfig::fromName(const char *name, DiagSubsystem &out)
 		}
 	}
 	return false;
+}
+
+std::string DiagNames()
+{
+	std::string names;
+	for (const char *tag : kTags)
+	{
+		if (!names.empty()) names += ',';
+		for (const char *c = tag; *c; ++c)
+			names += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+	}
+	return names;
+}
+
+bool ApplyDiagList(DiagConfig &diag, std::string_view list, std::string &err)
+{
+	if (list == "all")
+	{
+		diag.setAll(true);
+		return true;
+	}
+	for (size_t pos = 0; pos < list.size();)
+	{
+		const size_t comma = std::min(list.find(',', pos), list.size());
+		const std::string name(list.substr(pos, comma - pos));
+		DiagSubsystem s;
+		if (!DiagConfig::fromName(name.c_str(), s))
+		{
+			err = "unknown diag subsystem '" + name + "' (all, or " + DiagNames() + ")";
+			return false;
+		}
+		diag.set(s, true);
+		pos = comma + 1;
+	}
+	return true;
 }
 
 static DiagConfig s_diag;

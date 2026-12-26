@@ -40,7 +40,10 @@ fi
 $DROP ethhub --listen "${ETHHUB_LISTEN:-0.0.0.0:$PORT}" --tap tap0 $ALLOW \
     ${ETHHUB_CONNECT:+--connect "$ETHHUB_CONNECT"} ${ETHHUB_ARGS:-} &
 HUB=$!
-trap 'kill $HUB 2>/dev/null || true' EXIT INT TERM
+PEER=
+trap 'kill $HUB $PEER 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # tap0 already exists, so there is nothing to wait for but a failed start.
 sleep 0.5

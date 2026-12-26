@@ -447,8 +447,8 @@ New flags:
 | `--verify=<path>` | RecorderMode::Verify, goldenPath = path |
 | `--trace=<path>` | TextLog::CpuAndIo, textPath = path (default stderr) |
 | `--trace-cpu=<path>` | TextLog::CpuOnly, textPath = path |
-| `--max-instructions=N` | Override default 50M instruction budget |
-| `--snapshot-interval=N` | Override default 100K |
+| `--max-instructions=N` | Override default 30M instruction budget |
+| `--snapshot-interval=N` | Override default 10,000 |
 
 `--record` and `--verify` are mutually exclusive.  `--trace*` can combine
 with either, or stand alone (for debugging without golden files).

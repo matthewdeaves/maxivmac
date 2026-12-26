@@ -10,6 +10,9 @@
 #include <cstring>
 #include <cstdarg>
 #include <cstdio>
+#include <string>
+
+#include "debugger/debugger.h"
 
 /* ── Guest memory stub ────────────────────────────────── */
 
@@ -38,6 +41,29 @@ uint32_t get_vm_long(uint32_t addr)
 			   (static_cast<uint32_t>(g_ram[addr + 2]) << 8) |
 			   static_cast<uint32_t>(g_ram[addr + 3]);
 	return 0;
+}
+
+/* The debugger's reads (cpu/debug_read.h): g_ram is all the memory there is. */
+bool peek_vm_byte(uint32_t addr, uint8_t &value)
+{
+	if (addr >= sizeof(g_ram)) return false;
+	value = g_ram[addr];
+	return true;
+}
+
+/* extn_extfs.cpp writes to guest memory; what lies beyond g_ram is dropped. */
+void put_vm_byte(uint32_t addr, uint8_t v)
+{
+	if (addr < sizeof(g_ram)) g_ram[addr] = v;
+}
+
+/* The rest of what extn_extfs.cpp needs from the running emulator */
+void DumpRecentDisasm() {}
+void extfsLogTrap(uint16_t, uint32_t, uint16_t, int16_t, uint16_t) {}
+void Debugger::stop(std::string_view) {}
+Debugger *Debugger::instance()
+{
+	return nullptr; // only used with g_debuggerActive
 }
 
 /* ── CPU register stubs ──────────────────────────────── */

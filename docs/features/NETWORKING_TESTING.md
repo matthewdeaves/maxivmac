@@ -147,7 +147,7 @@ and the cursor lags).
 ### Control runs
 
 `MAXIVMAC_ARGS=--eth-latency=0 test/net/run-ping.sh` fails: Ping shows
-`success` for echo 1 and `timeout` for the rest, and the final `wait text` times
+`success` for echo 1 and `timeout` for the rest, and the final `expect text` times
 out (exit 1). The 2-4 ms the guest takes to come back for a reply is too short;
 see "Receive latency" in `NETWORKING_DAYNAPORT.md` for the measured table
 (fails below 6 ms, default 10 ms).
@@ -175,7 +175,7 @@ final screenshot), `control-nolatency/`, `lat<N>ms/` (latency sweep).
 ## Not covered
 
 - **TCP**: there is no TCP client on this test's disk (Net Tools only has MacTCP
-  Ping), so TCP through slirp and host forwards are not exercised by this test.
+  Ping), so TCP through slirp and port forwards are not exercised by this test.
   TCP between the guest and a POSIX peer over an ethhub LAN is covered by the
   containerised end-to-end test, [NETWORKING_E2E.md](NETWORKING_E2E.md), which
   reuses this disk preparation and adds PeerTalk's 68k test apps
@@ -183,7 +183,7 @@ final screenshot), `control-nolatency/`, `lat<N>ms/` (latency sweep).
   (`test/net/mactcp-config.py`).
 - DNS name resolution (the DNS server is configured and reachable, a name was
   never resolved), ICMP to hosts beyond slirp's gateway/DNS addresses.
-- Real-time (`--speed=0`) behaviour; the run uses the maximum headless speed,
+- Real-time (`--speed=0`) behaviour on the Plus; its run uses the maximum headless speed,
   where guest-side timeouts (Ping's 60-tick interval) take about 25 s of
   emulated time each.
 - Other MacTCP clients (does 10 ms of receive latency suit them all?).

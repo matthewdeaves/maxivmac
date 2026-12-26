@@ -5,9 +5,8 @@
 #include "debugger/duration.h"
 #include "debugger/cmd_parser.h"
 
-#include <cctype>
-#include <cerrno>
-#include <cstdlib>
+#include <charconv>
+#include <optional>
 
 /* a * b without wrap-around; false on overflow. */
 static bool MulFits(uint64_t a, uint64_t b, uint64_t &out)
@@ -15,6 +14,23 @@ static bool MulFits(uint64_t a, uint64_t b, uint64_t &out)
 	if (a != 0 && b > UINT64_MAX / a) return false;
 	out = a * b;
 	return true;
+}
+
+/* The units written after a number (a bare number and "c" are cycles, "t" is
+   guest ticks): cycles = number * mul / div, without wrapping. */
+struct Scale
+{
+	uint64_t mul, div;
+};
+
+static std::optional<Scale> UnitScale(std::string_view unit, uint64_t clockHz)
+{
+	if (unit == "c") return Scale{1, 1};
+	if (unit == "s") return Scale{clockHz, 1};
+	if (unit == "ms") return Scale{clockHz, 1000};
+	if (unit == "M") return Scale{1'000'000, 1};
+	if (unit == "k" || unit == "K") return Scale{1'000, 1};
+	return std::nullopt;
 }
 
 bool ParseDuration(std::string_view text, uint64_t clockHz,
@@ -32,38 +48,25 @@ bool ParseDuration(std::string_view text, uint64_t clockHz,
 	// Try to parse numeric prefix
 	const char *start = text.data();
 	const char *end = start + text.size();
-	char *numEnd = nullptr;
-	errno = 0;
-	unsigned long long val = std::strtoull(start, &numEnd, 10);
+	// digits only, and nothing beyond the view: strtoull reads on and takes "-1"
+	uint64_t val = 0;
+	const auto [numEnd, error] = std::from_chars(start, end, val);
 
-	if (numEnd == start) return false; // no digits at all
-	if (errno == ERANGE) return false; // does not fit 64 bits (strtoull saturates)
+	if (error != std::errc{}) return false; // no digits, or more than 64 bits hold
 
 	std::string_view suffix(numEnd, static_cast<size_t>(end - numEnd));
 
-	if (suffix.empty() || suffix == "c")
+	if (suffix.empty())
 	{
 		// Raw cycle count
 		outCycles = val;
 		return true;
 	}
 
-	/* unit -> {multiplier, divisor}: cycles = val * mul / div, without wrapping */
-	uint64_t mul, div = 1;
-	if (suffix == "s")
-		mul = clockHz;
-	else if (suffix == "ms")
-		mul = clockHz, div = 1000;
-	else if (suffix == "M")
-		mul = 1'000'000;
-	else if (suffix == "k" || suffix == "K")
-		mul = 1'000;
-	else
-		return false;
-
+	const auto scale = UnitScale(suffix, clockHz);
 	uint64_t prod;
-	if (!MulFits(val, mul, prod)) return false;
-	outCycles = prod / div;
+	if (!scale || !MulFits(val, scale->mul, prod)) return false;
+	outCycles = prod / scale->div;
 	return true;
 }
 
@@ -101,11 +104,27 @@ std::string FormatDuration(uint64_t cycles, uint64_t clockHz)
 	return std::to_string(cycles);
 }
 
+bool IsDurationUnit(std::string_view u)
+{
+	return u == "t" || UnitScale(u, 1).has_value();
+}
+
+/* A number followed by a unit word: nothing when the word is no unit.  A unit
+   was given, so an overflowing value is an error, not "number, then junk". */
+static std::optional<bool> ParseUnit(uint64_t n, const std::string &u, uint64_t unitsPerSecond,
+									 uint64_t unitsPerTick, uint64_t &out)
+{
+	if (u == "t") return unitsPerTick != 0 && MulFits(n, unitsPerTick, out);
+	if (!IsDurationUnit(u)) return std::nullopt;
+	return ParseDuration(std::to_string(n) + u, unitsPerSecond, out);
+}
+
 bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
-						 uint64_t unitsPerSecond, uint64_t &out, size_t &used)
+						 uint64_t unitsPerSecond, uint64_t &out, size_t &used,
+						 uint64_t unitsPerTick)
 {
 	used = 0;
-	if (idx >= toks.size() || toks[idx].isEnd()) return false;
+	if (idx >= toks.size()) return false;
 	const Token &t = toks[idx];
 
 	if (t.isWord("off") || t.isWord("none"))
@@ -116,17 +135,19 @@ bool ParseDurationTokens(const std::vector<Token> &toks, size_t idx,
 	}
 	if (!t.isNumber()) return false;
 
-	if (idx + 1 < toks.size() && toks[idx + 1].isWord())
+	// Mutant let through: one past the end, only a sanitizer sees it
+	const Token *next = idx + 1 < toks.size() ? &toks[idx + 1] : nullptr; // mull-ignore: cxx_lt_to_le, cxx_replace_scalar_call
+	// Mutant let through: no other kind of token spells a unit
+	if (next && next->isWord()) // mull-ignore: cxx_replace_scalar_call
 	{
-		const std::string &u = toks[idx + 1].text;
-		if (u == "s" || u == "ms" || u == "M" || u == "k" || u == "K" || u == "c")
+		if (const auto ok = ParseUnit(t.numValue, next->text, unitsPerSecond, unitsPerTick, out))
 		{
-			/* a unit was given: an overflowing value is an error, not "number, then junk" */
-			if (!ParseDuration(std::to_string(t.numValue) + u, unitsPerSecond, out)) return false;
-			used = 2;
-			return true;
+			used = *ok ? 2 : 0;
+			return *ok;
 		}
 	}
+	/* "5x" is a mistyped unit, not 5 units followed by a word */
+	if (next && next->glued && next->isWord()) return false;
 	out = t.numValue;
 	used = 1;
 	return true;

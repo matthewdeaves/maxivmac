@@ -15,10 +15,9 @@ namespace
 {
 bool parsePort(std::string_view s, uint16_t &out)
 {
-	unsigned v = 0;
-	if (s.empty()) return false;
+	unsigned v = 0; // mull-ignore: cxx_init_const, an empty text leaves from_chars with an error
 	auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-	if (ec != std::errc() || p != s.data() + s.size() || v > 65535) return false;
+	if (ec != std::errc() || p != s.data() + s.size() || v == 0 || v > 65535) return false;
 	out = uint16_t(v);
 	return true;
 }
@@ -39,10 +38,11 @@ bool validIpv4(std::string_view s)
 	while (i <= s.size())
 	{
 		size_t j = s.find('.', i);
-		if (j == std::string_view::npos) j = s.size();
-		unsigned v = 0;
+		// Mutant let through: substr stops at the end, and a part has 3 characters at most
+		if (j == std::string_view::npos) j = s.size(); // mull-ignore: cxx_assign_const, cxx_replace_scalar_call
+		unsigned v = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
 		std::string_view p = s.substr(i, j - i);
-		if (p.empty() || p.size() > 3) return false;
+		if (p.size() > 3) return false;
 		auto [e, ec] = std::from_chars(p.data(), p.data() + p.size(), v);
 		if (ec != std::errc() || e != p.data() + p.size() || v > 255) return false;
 		parts++;
@@ -116,8 +116,8 @@ std::string legacyRedirAllInterfaces(const std::string &spec)
 {
 	HostFwdSpec f;
 	if (!parseNetRedir(spec, f) || !f.hostIp.empty()) return spec;
-	return std::string(f.udp ? "udp:" : "tcp:") + "0.0.0.0:" + std::to_string(f.hostPort) + ":" + f.guestIp + ":" +
-		   std::to_string(f.guestPort);
+	return std::string(f.udp ? "udp:" : "tcp:") + "0.0.0.0:" + std::to_string(f.hostPort) + ":" +
+		   f.guestIp + ":" + std::to_string(f.guestPort);
 }
 
 bool parseMac(std::string_view s, std::array<uint8_t, 6> &out)
@@ -128,9 +128,9 @@ bool parseMac(std::string_view s, std::array<uint8_t, 6> &out)
 	{
 		const std::string_view p = s.substr(size_t(i) * 3, 2);
 		if (i < 5 && s[size_t(i) * 3 + 2] != ':' && s[size_t(i) * 3 + 2] != '-') return false;
-		unsigned v = 0;
-		auto [e, ec] = std::from_chars(p.data(), p.data() + 2, v, 16);
-		if (ec != std::errc() || e != p.data() + 2) return false;
+		unsigned v = 0; // mull-ignore: cxx_init_const, from_chars sets it or is refused
+		auto [e, ec] = std::from_chars(p.data(), p.data() + p.size(), v, 16);
+		if (ec != std::errc() || e != p.data() + p.size()) return false;
 		m[size_t(i)] = uint8_t(v);
 	}
 	if (m[0] & 1) return false; // group address cannot be a station address
@@ -153,7 +153,7 @@ bool parseEthLatency(std::string_view s, uint64_t unitsPerSecond, uint64_t &out,
 	while (digits < s.size() && s[digits] >= '0' && s[digits] <= '9') digits++;
 	const std::string_view unit = s.substr(digits);
 	if (digits == 0 || digits > 7) return fail("expected a duration");
-	uint64_t units = 0;
+	uint64_t units = 0; // mull-ignore: cxx_init_const, set on every path that uses it
 	if (unit == "us")
 		units = std::stoull(std::string(s.substr(0, digits))) * unitsPerSecond / 1'000'000;
 	else if (unit == "ms" || unit == "s")
@@ -165,6 +165,85 @@ bool parseEthLatency(std::string_view s, uint64_t unitsPerSecond, uint64_t &out,
 	if (units > unitsPerSecond) return fail("at most 1s");
 	out = units;
 	return true;
+}
+
+/* "slirp, hub, none" */
+static std::string ethKindNames()
+{
+	std::string names;
+	for (const auto &k : kEthKinds)
+		names += (names.empty() ? "" : ", ") + std::string(k.name);
+	return names;
+}
+
+const EthKindDef *findEthKind(std::string_view name)
+{
+	for (const auto &k : kEthKinds)
+		if (k.name == name) return &k;
+	return nullptr;
+}
+
+const char *ethKindMissing(EthKind kind)
+{
+#if !HAVE_SLIRP
+	if (kind == EthKind::Slirp)
+		return "--eth=slirp is not in this build (it needs libslirp >= 4.9 when built)";
+#endif
+#if !HAVE_ETH_HUB
+	if (kind == EthKind::Hub) return "--eth=hub is not in this build (it needs POSIX sockets)";
+#endif
+	(void)kind;
+	return "";
+}
+
+bool parseHubAddress(std::string_view arg, std::string &host, uint16_t &port, std::string &err)
+{
+	const size_t colon = arg.rfind(':');
+	host = std::string(arg.substr(0, colon));
+	port = kHubDefaultPort;
+	if (arg.empty())
+		host = kHubDefaultHost;
+	else if (host.empty() || host.find(':') != std::string::npos)
+	{
+		err =
+			"--eth=hub needs HOST[:PORT] (e.g. hub:127.0.0.1:5555), got '" + std::string(arg) + "'";
+		return false;
+	}
+	if (colon != std::string_view::npos && (!parsePort(arg.substr(colon + 1), port) || port == 0))
+	{
+		err = "bad hub port in '" + std::string(arg) + "' (1..65535)";
+		return false;
+	}
+	return true;
+}
+
+bool checkEthSpec(const EthSpec &spec, std::string &err)
+{
+	const EthKindDef *def = findEthKind(spec.kind);
+	if (!def)
+	{
+		err = "unknown --eth kind '" + spec.kind + "' (" + ethKindNames() + ")";
+		return false;
+	}
+	if (!def->takesAddress && !spec.arg.empty())
+	{
+		err = "--eth=" + spec.kind + " takes no address ('" + spec.arg + "')";
+		return false;
+	}
+	for (const auto &[key, value] : spec.options)
+	{
+		if (key == def->option) continue;
+		if (def->kind == EthKind::Hub && key == "hostfwd")
+			err = "--eth=hub takes no hostfwd: host forwards need slirp";
+		else
+			err = "unknown --eth=" + spec.kind + " option '" + key + "'" +
+				  (def->option.empty() ? " (" + spec.kind + " takes none)"
+									   : " (known: " + std::string(def->option) + ")");
+		return false;
+	}
+	std::string host;
+	uint16_t port = 0; // mull-ignore: cxx_init_const, only there to be written to
+	return def->kind != EthKind::Hub || parseHubAddress(spec.arg, host, port, err);
 }
 
 bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
@@ -182,7 +261,7 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 	if (colon != std::string_view::npos) r.arg = std::string(head.substr(colon + 1));
 	if (r.kind.empty())
 	{
-		err = "--eth needs a kind (slirp, none)";
+		err = "--eth needs a kind (" + ethKindNames() + ")";
 		return false;
 	}
 	while (comma != std::string_view::npos)
@@ -191,7 +270,7 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 		comma = s.find(',');
 		const std::string_view opt = s.substr(0, comma);
 		const size_t eq = opt.find('=');
-		if (opt.empty() || eq == std::string_view::npos || eq == 0)
+		if (eq == std::string_view::npos || eq == 0 || eq + 1 == opt.size())
 		{
 			err = "bad --eth option '" + std::string(opt) + "' (expected key=value)";
 			return false;
@@ -207,6 +286,13 @@ bool parseEthSpec(std::string_view s, EthSpec &out, std::string &err)
 			}
 			r.hostfwds.push_back(f);
 		}
+		// only hostfwd may repeat: a second value of anything else would be dropped
+		for (const auto &seen : r.options)
+			if (seen.first == key && key != "hostfwd")
+			{
+				err = "--eth option '" + key + "' is given twice";
+				return false;
+			}
 		r.options.emplace_back(key, val);
 	}
 	out = std::move(r);

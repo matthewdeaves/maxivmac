@@ -32,4 +32,4 @@ current application:
 
 ## Design
 
-See [TRACING_DESIGN.md](TRACING_DESIGN.md).
+See [TRACING_ORIGINAL_DESIGN.md](TRACING_ORIGINAL_DESIGN.md).

@@ -16,8 +16,8 @@ OUT="${1:?usage: build-peertalk-68k.sh OUTDIR [app ...]}"; shift || true
 APPS=("$@"); [ ${#APPS[@]} -gt 0 ] || APPS=(test_mesh test_chat)
 [ -n "${RETRO68_DIR:-}" ] || die "RETRO68_DIR is not set: point it at the Retro68 toolchain prefix (the directory holding m68k-apple-macos/)"
 R68="$RETRO68_DIR"
-[ -n "${PEERTALK_DIR:-}" ] && [ -f "$PEERTALK_DIR/CMakeLists.txt" ] || skip "PeerTalk checkout not found (set \$PEERTALK_DIR)"
-[ -n "${CLOG_DIR:-}" ] && [ -f "$CLOG_DIR/CMakeLists.txt" ] || skip "clog not found (set \$CLOG_DIR)"
+{ [ -n "${PEERTALK_DIR:-}" ] && [ -f "$PEERTALK_DIR/CMakeLists.txt" ]; } || skip "PeerTalk checkout not found (set \$PEERTALK_DIR)"
+{ [ -n "${CLOG_DIR:-}" ] && [ -f "$CLOG_DIR/CMakeLists.txt" ]; } || skip "clog not found (set \$CLOG_DIR)"
 TC="$R68/m68k-apple-macos/cmake/retro68.toolchain.cmake"
 [ -f "$TC" ] || skip "Retro68 toolchain not found at $R68 (set \$RETRO68_DIR)"
 need_tool cmake

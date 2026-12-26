@@ -32,15 +32,15 @@ public:
 	void onSlirpOutput(const uint8_t *pkt, size_t len);
 
 	/* Add a host->guest port forward.  Call after construction. */
-	bool addHostFwd(bool isUDP, uint16_t hostPort, const char *guestIP, uint16_t guestPort);
-	bool addHostFwd(bool isUDP, const char *hostAddr, uint16_t hostPort, const char *guestIP, uint16_t guestPort);
+	bool addHostFwd(bool isUDP, const char *hostAddr, uint16_t hostPort, const char *guestIP,
+					uint16_t guestPort);
 
 private:
 	void handleArp(const uint8_t *frame, size_t len);
 
-	SlirpStack stack_;
 	slip::Decoder decoder_;			/* guest TX: decode SLIP -> IP */
 	std::queue<uint8_t> txToGuest_; /* guest RX: SLIP-encoded queue */
+	SlirpStack stack_; /* last: it goes first, and may still call back into the above */
 };
 
 #endif /* HAVE_SLIRP */

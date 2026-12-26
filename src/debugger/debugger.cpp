@@ -2,9 +2,14 @@
 	debugger.cpp — Debugger singleton, state machine, and command loop
 */
 
+#include "core/exit_status.h"
+#include "cpu/debug_read.h"
+#include "core/extn_extfs.h"
+#include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
+#include "debugger/cmd_script.h"
 #include "debugger/symbols.h"
 #include "debugger/expr.h"
 #include "debugger/script_suspend.h"
@@ -23,10 +28,14 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <utility>
+#include <fstream>
 #include <unordered_map>
 
 /* ── Forward declarations for command handlers ──────── */
 
+const char *InfoHelp(); // cmd_info.cpp
 void CmdRun(Debugger &dbg, const std::vector<Token> &args);
 void CmdContinue(Debugger &dbg, const std::vector<Token> &args);
 void CmdStep(Debugger &dbg, const std::vector<Token> &args);
@@ -82,12 +91,40 @@ void CmdShutdown(Debugger &dbg, const std::vector<Token> &args);
 void CmdClick(Debugger &dbg, const std::vector<Token> &args);
 void CmdDialog(Debugger &dbg, const std::vector<Token> &args);
 
-static void CmdDebugger(Debugger &dbg, const std::vector<Token> &)
+static void CmdDebugger(Debugger &dbg, const std::vector<Token> &args)
 {
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	dbg.io().write("[script break — type 'continue' to resume]\n");
-	dbg.setScriptMode(false); // override auto-exit
-	dbg.requestScriptBreak();
+	dbg.breakIntoPrompt();
 }
+
+/* The help texts that name a default take it from the constant. */
+static const std::string kRecentDefault = std::to_string(kDefaultRecentSeconds) + "s";
+static const std::string kWaitHelp =
+	"wait text \"pattern\" [timeout] [recent [window]]\n"
+	"  Resume until text appears (script suspends).\n"
+	"  'recent' also accepts text drawn within the last <window> (default " + kRecentDefault +
+	") of emulated time.\n"
+	"wait screen \"ref.png\" [timeout] [pct]\n  Resume until screen matches reference.\n"
+	"wait for <duration>\n  Resume for a fixed amount of emulated time (5s, 500ms, raw units).\n"
+	"wait off [timeout]\n  Resume until guest power-off.\n"
+	"wait <addr|symbol> [timeout]\n  Resume until address is reached.\n"
+	"wait trap <name> [timeout]\n  Resume until trap fires.\n"
+	"  Timeout accepts: 5s, 500ms (emulated time: at the default 16x speed the guest sees\n"
+	"  1/16 of it), 2t (guest ticks), 1M, 100k, raw scheduler units, off.\n"
+	"  Default: 'set default-timeout', " + std::to_string(kDefaultScriptTimeoutTicks / 60) +
+	" s of guest time. An unattended script exits with status 4 on a timeout.\n";
+static const std::string kIfHelp =
+	"if text \"pattern\" [recent [window]] then <command> [else <command>]\n"
+	"  Look at the text the guest drew in the last <window> (default " + kRecentDefault +
+	") and run the\n"
+	"  'then' command if it is there, else the 'else' command (if any).  The command may\n"
+	"  be a wait; the rest of the script resumes after it.  One level: no nested else.\n";
+static const std::string kLaunchHelp =
+	"launch \"path\" [timeout]\n"
+	"  Launch through the maxivmac INIT and wait until the program runs\n"
+	"  (default: " + std::to_string(kDefaultLaunchTicks / 60) +
+	"s of guest time); if it does not, the script fails.\n";
 
 /* ── Command table ──────────────────────────────────── */
 
@@ -154,7 +191,7 @@ static CmdEntry s_commands[] = {
 	 "print <expr>\n  Evaluate expression and print result as hex.\n",
 	 "Memory"},
 	{"set", "", CmdSet, "Set register, memory, or setting",
-	 "set <target> = <value>\n  target: register name, or *<addr>[.w/.l] for memory.\n"
+	 "set <target> = <value>\n  target: *<addr>[.b/.w/.l], memory.  Registers cannot be written.\n"
 	 "set <setting> <value>\n  Set a debugger setting (e.g. set confirm on).\n",
 	 "Memory"},
 	{"show", "", CmdShow, "Show debugger settings",
@@ -175,8 +212,7 @@ static CmdEntry s_commands[] = {
 	 "  diag all on/off — toggle everything.\n",
 	 "Tracing"},
 	{"info", "i", CmdInfo, "Show info about debugger state",
-	 "info <break|reg|traps|globals|symbol|insn|via|scrap|console|script|keys>\n  Show various debugger "
-	 "information.\n",
+	 InfoHelp(),
 	 "Information"},
 	{"log", "", CmdLog, "Show guest log / log to file / print a message",
 	 "log \"message\"\n  Print the message with the emulated time, e.g. '[   23.456s] message'.\n"
@@ -186,7 +222,7 @@ static CmdEntry s_commands[] = {
 	 "log file <path>\n  Mirror all debugger output to <path> (append mode).\n"
 	 "log file off\n  Stop logging to file.\n"
 	 "log file\n  Show current log file status.\n",
-	 "Information"},
+	 "Information", true},
 	{"backtrace", "bt", CmdBacktrace, "Heuristic stack backtrace",
 	 "backtrace\n  Scan stack for return addresses (heuristic, best-effort).\n",
 	 "Information"},
@@ -201,7 +237,7 @@ static CmdEntry s_commands[] = {
 	 "Other"},
 	{"exit", "", CmdExit, "Exit with optional code",
 	 "exit [code]\n  Exit the emulator with the given exit code (default 0).\n",
-	 "Scripting"},
+	 "Scripting", true},
 	{"drive", "dr", CmdDrive, "Mount/unmount shared drives",
 	 "drive mount <path>\n  Mount a host directory as a new shared drive.\n"
 	 "drive unmount <slot>\n  Unmount and release shared drive by slot number.\n"
@@ -209,20 +245,12 @@ static CmdEntry s_commands[] = {
 	 "Guest"},
 	{"showtext", "", CmdShowtext, "Toggle text capture display",
 	 "showtext [on|off]\n  Show/hide text captured from guest DrawString/ParamText calls.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"screenshot", "", CmdScreenshot, "Save framebuffer to PNG",
 	 "screenshot <filename>\n  Save the current framebuffer to a PNG file.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"wait", "", CmdWait, "Wait for condition",
-	 "wait text \"pattern\" [timeout] [recent [window]]\n  Resume until text appears (script suspends).\n"
-	 "  'recent' also accepts text drawn within the last <window> (default 5s) of emulated time.\n"
-	 "wait screen \"ref.png\" [timeout] [pct]\n  Resume until screen matches reference.\n"
-	 "wait for <duration>\n  Resume for a fixed amount of emulated time (5s, 500ms, raw units).\n"
-	 "wait off [timeout]\n  Resume until guest power-off.\n"
-	 "wait <addr|symbol> [timeout]\n  Resume until address is reached.\n"
-	 "wait trap <name> [timeout]\n  Resume until trap fires.\n"
-	 "  Timeout accepts: 5s, 500ms (emulated time), 1M, 100k, raw scheduler units, off.\n"
-	 "  Default: 'set default-timeout' (60s). A timeout exits the emulator with status 1.\n",
+	 kWaitHelp.c_str(),
 	 "Scripting"},
 	{"expect", "", CmdExpect, "Wait, failing with a report if it does not happen",
 	 "expect text \"pattern\" [timeout] [recent [window]]\n"
@@ -231,77 +259,88 @@ static CmdEntry s_commands[] = {
 	 "  file:line and the text the guest drew last, save timeout-screenshot.png and exit 1.\n",
 	 "Scripting"},
 	{"if", "", CmdIf, "Run a command depending on recently drawn text",
-	 "if text \"pattern\" [recent [window]] then <command> [else <command>]\n"
-	 "  Look at the text the guest drew in the last <window> (default 5s) and run the\n"
-	 "  'then' command if it is there, else the 'else' command (if any).  The command may\n"
-	 "  be a wait; the rest of the script resumes after it.  One level: no nested else.\n",
+	 kIfHelp.c_str(),
 	 "Scripting"},
 	{"on", "", CmdOn, "Run a command whenever text is drawn",
-	 "on text \"pattern\" [once] do <command>\n"
-	 "  Whenever the guest draws text containing the pattern run <command> (key, type,\n"
-	 "  click, drag, move, mousedown, mouseup, screenshot, log, fail, exit; nothing that\n"
-	 "  waits).  'once' removes the handler after it first fires.\n"
-	 "on list\n  Show the handlers.\non clear\n  Remove them all.\n",
+	 "", // made from this table, below
 	 "Scripting"},
 	{"clear", "", CmdClear, "Forget recently drawn text",
 	 "clear text\n  Empty the buffer of recently drawn text, so 'wait text ... recent' only sees\n"
 	 "  text drawn from now on.\n",
-	 "Scripting"},
-	{"timeout", "", CmdTimeout, "Set default wait timeout",
-	 "timeout <duration>\n  Same as 'set default-timeout'. Accepts 5s, 500ms, 1M, 100k, off, or raw\n"
+	 "Scripting", true},
+	{"timeout", "", CmdTimeout, "Old spelling of 'set default-timeout'",
+	 "timeout <duration>\n"
+	 "  Same as 'set default-timeout'. Accepts 5s, 500ms, 1M, 100k, off, or raw\n"
 	 "  scheduler units (1/64 CPU cycle; 501,350,400 per emulated second on a Plus).\n",
-	 "Scripting"},
+	 "Old spelling" /* not a heading of `help`, so not listed there */},
 	{"fail", "", CmdFail, "Abort with error",
 	 "fail [\"message\"]\n  Print error, save screenshot, exit with code 1.\n",
-	 "Scripting"},
+	 "Scripting", true},
 	{"type", "", CmdType, "Inject text as keystrokes",
 	 "type \"text\"\n  Convert text to Mac key events and inject into event queue.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"key", "", CmdKey, "Inject a key press",
-	 "key <keyspec>\n  Inject a single key press (e.g. cmd-S, return, cmd-shift-N).\n",
-	 "Guest"},
+	 "key <keyspec> [hold <duration>]\n"
+	 "  Press one key (e.g. cmd-S, return, cmd-shift-N).  Without hold it\n"
+	 "  stays down for two of the guest's ticks.\n",
+	 "Guest", true},
 	{"clearkeys", "", CmdClearKeys, "Clear pending key events",
 	 "clearkeys\n  Remove all pending future key events from the queue.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"launch", "", CmdLaunch, "Launch app via INIT",
-	 "launch \"path\"\n  Queue a launch command for the SharedDrive INIT.\n",
-	 "Guest"},
+	 kLaunchHelp.c_str(),
+	 "Guest", true},
 	{"exittoshell", "", CmdExitToShell, "Quit current app via INIT",
-	 "exittoshell\n  Queue an ExitToShell command for the SharedDrive INIT.\n",
-	 "Guest"},
+	 "exittoshell\n  Queue an ExitToShell command for the maxivmac INIT.\n",
+	 "Guest", true},
 	{"shutdown", "", CmdShutdown, "Shut down guest via INIT",
-	 "shutdown\n  Queue a shutdown command for the SharedDrive INIT.\n",
-	 "Guest"},
+	 "shutdown\n  Queue a shutdown command for the maxivmac INIT.\n",
+	 "Guest", true},
 	{"click", "", CmdClick, "Click at coords or dialog button",
 	 "click button \"title\"\n  Click a dialog button by title.\n"
-	 "click <x> <y>\n  Quick click at screen coordinates (button held ~4 ticks).\n"
-	 "click <x> <y> hold <duration>\n  Press, hold for <duration> (min 5 ticks), release.\n"
-	 "click <x1> <y1> <x2> <y2> [hold <duration>]\n  Same as drag.\n"
+	 "click <x> <y>\n  Quick click at screen coordinates (button held about 4 guest ticks).\n"
+	 "click <x> <y> hold <duration>\n  Press, hold for <duration> (at least 83ms), release.\n"
+	 "To press, move and release, use drag.\n"
 	 "  Gestures are queued; use 'wait for' to let them play out.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"drag", "", CmdDrag, "Press, glide, release",
-	 "drag <x1> <y1> <x2> <y2> [hold <duration>]\n  Press at (x1,y1), glide to (x2,y2) in 10 steps\n"
+	 "drag <x1> <y1> <x2> <y2> [hold <duration>]\n"
+	 "  Press at (x1,y1), glide to (x2,y2) in 10 steps\n"
 	 "  (1 s total), dwell <duration> (default 300ms), release. For pull-down menus.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"move", "", CmdMove, "Move the pointer",
 	 "move <x> <y>\n  Move the emulated pointer.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"mousedown", "", CmdMouseDown, "Press the mouse button",
 	 "mousedown [<x> <y>]\n  Press the button, optionally after moving to (x,y).\n",
-	 "Guest"},
+	 "Guest", true},
 	{"mouseup", "", CmdMouseUp, "Release the mouse button",
 	 "mouseup\n  Release the button. Queued after earlier mouse gestures.\n",
-	 "Guest"},
+	 "Guest", true},
 	{"dialog", "", CmdDialog, "Dump front dialog structure",
 	 "dialog\n  Show all items in the front dialog window.\n",
 	 "Guest"},
 	{"debugger", "", CmdDebugger, "Break from script to interactive prompt",
 	 "debugger\n  Pause script execution and drop to the interactive debugger.\n"
-	 "  The remaining script lines are saved; type 'continue' to resume.\n",
+	 "  The remaining script lines are saved; type 'continue' to resume.\n"
+	 "  Input ending here with lines left to run ends the run with status 1.\n",
 	 "Scripting"},
 };
 
 static constexpr int kNumCommands = sizeof(s_commands) / sizeof(s_commands[0]);
+
+static const std::string kOnHelp =
+	"on text \"pattern\" [once] do <command>\n"
+	"  Whenever the guest draws text containing the pattern run <command>, one of\n  " +
+	HandlerCommandNames(s_commands, kNumCommands) +
+	"\n  (nothing that waits).  'once' removes the handler after it first fires.\n"
+	"on list\n  Show the handlers.\non clear\n  Remove them all.\n";
+[[maybe_unused]] static const bool s_onHelpSet = []
+{
+	for (auto &entry : s_commands)
+		if (entry.name == "on") entry.helpFull = kOnHelp;
+	return true;
+}();
 
 /* ── SIGINT handling ────────────────────────────────── */
 
@@ -360,12 +399,16 @@ struct Debugger::Impl
 
 	/* Pending script (scripting suspension/resumption) */
 	PendingScript pendingScript;
+	/* a breakpoint's commands still to run when the step or finish is done */
+	std::vector<ScriptLine> heldCommands;
 	std::vector<ScriptLine> *activeLines = nullptr; /* lines of the loop now running */
 	size_t activeIndex = 0;							/* the line being executed in it */
 	ScriptLine activeLine;							/* copy of that line (handlers may splice) */
 	bool inScriptLine = false;
 	bool scriptBreak = false;
+	bool resumeAfterExec = false; /* a script line is stepping */
 	bool scriptMode = false;
+	bool brokeFromScript = false; // a script line said `debugger`
 
 	/* I/O transport */
 	std::unique_ptr<DbgIO> io;
@@ -463,6 +506,14 @@ void Debugger::setScriptMode(bool on)
 	impl_->scriptMode = on;
 }
 
+void Debugger::breakIntoPrompt()
+{
+	/* What is left of the script is still owed: scriptUnfinished() */
+	if (impl_->inScriptLine) impl_->brokeFromScript = true;
+	setScriptMode(false); // override auto-exit
+	requestScriptBreak();
+}
+
 bool Debugger::scriptMode() const
 {
 	return impl_->scriptMode;
@@ -486,12 +537,14 @@ void Debugger::setRunning()
 
 void Debugger::setStepping(uint32_t n)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->stepsRemaining = n;
 	impl_->state = DbgState::Stepping;
 }
 
 void Debugger::setFinishing(uint32_t savedSP)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->finishing = true;
 	impl_->finishSP = savedSP;
 	impl_->state = DbgState::Running;
@@ -499,6 +552,7 @@ void Debugger::setFinishing(uint32_t savedSP)
 
 void Debugger::setNexting(uint32_t savedSP, uint32_t count)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->nexting = true;
 	impl_->nextSP = savedSP;
 	impl_->nextRemaining = count;
@@ -507,6 +561,7 @@ void Debugger::setNexting(uint32_t savedSP, uint32_t count)
 
 void Debugger::setUntil(uint32_t addr)
 {
+	impl_->resumeAfterExec = impl_->inScriptLine;
 	impl_->untilAddr = addr;
 	impl_->state = DbgState::Running;
 }
@@ -814,12 +869,53 @@ int Debugger::commandTableSize() const
 
 /* ── Command execution for breakpoint auto-commands ─── */
 
-void Debugger::executeCommands(const std::vector<std::string> &cmds)
+bool Debugger::runBreakpointCommands(std::vector<ScriptLine> lines)
 {
-	std::vector<ScriptLine> lines;
-	lines.reserve(cmds.size());
-	for (auto &c : cmds) lines.push_back({c, std::string(), 0});
+	/* with the guest stopped and a waiting script left as it is */
+	PendingScript waiting = std::exchange(impl_->pendingScript, {});
+	const bool stepping = std::exchange(impl_->resumeAfterExec, false);
 	executeScript(std::move(lines));
+
+	auto &rest = impl_->pendingScript;
+	if (!rest.exhausted())
+	{
+		if (impl_->resumeAfterExec)
+			impl_->heldCommands.assign(rest.lines.begin() + rest.nextLine, rest.lines.end());
+		else /* `continue` and `run` have no end to take the rest up at */
+			ScriptError(*this, "Error: nothing may follow 'continue' or 'run' in a "
+							   "breakpoint's commands; '%s' is not run",
+						rest.lines[static_cast<size_t>(rest.nextLine)].text.c_str());
+	}
+	impl_->pendingScript = std::move(waiting);
+	impl_->resumeAfterExec = stepping;
+	return impl_->state != DbgState::Stopped;
+}
+
+bool Debugger::fireBreakpoint(const Breakpoint &bp)
+{
+	// taken first: the commands may delete the breakpoint
+	const bool temporary = bp.temporary, scriptOwned = bp.scriptOwned;
+	const uint32_t id = bp.id;
+	const std::vector<std::string> cmds = bp.commands;
+
+	stop("");
+	bool resumed = false;
+	if (!impl_->heldCommands.empty())
+	{
+		impl_->io->write("[another breakpoint: the rest of the earlier one's commands is "
+						 "dropped]\n");
+		impl_->heldCommands.clear();
+	}
+	if (!cmds.empty())
+	{
+		std::vector<ScriptLine> lines;
+		lines.reserve(cmds.size());
+		for (const auto &c : cmds) lines.push_back({c, std::string(), 0});
+		resumed = runBreakpointCommands(std::move(lines));
+	}
+
+	if (temporary) deleteById(id);
+	return resumed || (scriptOwned && tryResumeScript(nullptr));
 }
 
 bool Debugger::spliceScript(std::vector<ScriptLine> &lines)
@@ -836,30 +932,57 @@ const ScriptLine *Debugger::currentScriptLine() const
 	return impl_->inScriptLine ? &impl_->activeLine : nullptr;
 }
 
+/* Remember the enclosing run (a breakpoint's commands can fire while a script
+   line is executing) and restore it however this one ends. */
+struct Debugger::RunScope
+{
+	Impl *impl;
+	std::vector<ScriptLine> *lines;
+	size_t index;
+	ScriptLine line;
+	bool in;
+	explicit RunScope(Impl *i)
+		: impl(i), lines(i->activeLines), index(i->activeIndex), line(i->activeLine),
+		  in(i->inScriptLine)
+	{
+	}
+	~RunScope()
+	{
+		impl->activeLines = lines;
+		impl->activeIndex = index;
+		impl->activeLine = line;
+		impl->inScriptLine = in;
+	}
+};
+
+/* False after reporting a quote that was opened and never closed. */
+static bool ClosedQuotes(Debugger &dbg, const std::vector<Token> &tokens)
+{
+	for (const auto &t : tokens)
+		if (t.unterminated)
+		{
+			ScriptError(dbg, "Error: the quote before '%s' is never closed", t.text.c_str());
+			return false;
+		}
+	return true;
+}
+
+/* One typed or scripted line: runs its command and returns it.  `unknown` is
+   set when the line names no command (DispatchCommand has said so). */
+const CmdEntry *Debugger::runLine(std::string_view line, bool &unknown)
+{
+	auto tokens = Tokenize(line);
+	if (tokens.empty() || tokens[0].isEnd() || !ClosedQuotes(*this, tokens)) return nullptr;
+	const CmdEntry *entry =
+		DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
+	unknown = !entry;
+	if (entry) entry->handler(*this, std::vector<Token>(tokens.begin() + 1, tokens.end()));
+	return entry;
+}
+
 void Debugger::executeScript(std::vector<ScriptLine> cmds)
 {
-	/* Remember the enclosing run (a breakpoint's commands can fire while a
-	   script line is executing) and restore it however this one ends. */
-	struct Scope
-	{
-		Impl *impl;
-		std::vector<ScriptLine> *lines;
-		size_t index;
-		ScriptLine line;
-		bool in;
-		explicit Scope(Impl *i)
-			: impl(i), lines(i->activeLines), index(i->activeIndex), line(i->activeLine),
-			  in(i->inScriptLine)
-		{
-		}
-		~Scope()
-		{
-			impl->activeLines = lines;
-			impl->activeIndex = index;
-			impl->activeLine = line;
-			impl->inScriptLine = in;
-		}
-	} scope(impl_);
+	RunScope scope(impl_);
 	impl_->activeLines = &cmds;
 
 	for (size_t i = 0; i < cmds.size(); ++i)
@@ -871,14 +994,12 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 		if (auto p = line.find_first_not_of(" \t"); p != std::string::npos && line[p] == '#')
 			continue;
 
-		auto tokens = Tokenize(line);
-		if (tokens.empty() || tokens[0].isEnd()) continue;
-
-		auto *entry = DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
-		if (entry)
+		bool unknown = false;
+		impl_->resumeAfterExec = false; // set by a line that steps, however it is written
+		if (runLine(line, unknown))
 		{
-			std::vector<Token> args(tokens.begin() + 1, tokens.end());
-			entry->handler(*this, args);
+			/* so that whoever reads a pipe sees each line's result as it comes */
+			std::fflush(stdout);
 			if (impl_->state != DbgState::Stopped || impl_->scriptBreak)
 			{
 				// Script suspended — save remaining lines for resumption
@@ -890,12 +1011,11 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 				return;
 			}
 		}
-		else if (impl_->scriptMode)
+		else if (unknown && impl_->scriptMode)
 		{
 			/* Unknown/ambiguous command (already reported by DispatchCommand):
 			   an unattended script must not carry on and exit 0. */
-			impl_->io->write("FAIL: cannot run script line: %s\n", line.c_str());
-			std::exit(2);
+			ScriptError(*this, "Error: cannot run script line: %s", line.c_str());
 		}
 	}
 	impl_->inScriptLine = false;
@@ -903,11 +1023,82 @@ void Debugger::executeScript(std::vector<ScriptLine> cmds)
 	impl_->pendingScript.clear();
 
 	// Script-mode auto-exit: if no pending waits, exit cleanly
-	if (impl_->scriptMode && impl_->state == DbgState::Stopped)
-	{
-		impl_->io->write("[script completed]\n");
-		std::exit(0);
-	}
+	if (impl_->scriptMode && impl_->state == DbgState::Stopped) completeScript();
+}
+
+/* The end of an unattended script: exit 0, unless something it asked the
+   guest to do was never taken up. */
+void Debugger::completeScript()
+{
+	if (ExtFS_GuestCmdPending())
+		failUnfinishedScript("the guest never took the last launch, exittoshell or shutdown "
+							 "(follow it with a wait; is the INIT installed?)");
+	/* from an `on` handler, so no line of the script was waiting for it */
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.kind == Breakpoint::Kind::Launch)
+			failUnfinishedScript("a launched program had not yet appeared");
+	impl_->io->write("[script completed]\n");
+	EndRun(kExitOk);
+}
+
+/* Neither blank nor a comment */
+static bool IsCommandLine(const std::string &text)
+{
+	const auto p = text.find_first_not_of(" \t\r");
+	return p != std::string::npos && text[p] != '#';
+}
+
+bool Debugger::scriptUnfinished() const
+{
+	if (!impl_->scriptMode && !impl_->brokeFromScript) return false;
+	const auto &ps = impl_->pendingScript;
+	for (size_t i = static_cast<size_t>(ps.nextLine); i < ps.lines.size(); ++i)
+		if (IsCommandLine(ps.lines[i].text)) return true;
+	/* A wait for something still outstanding.  `wait for` is not in this
+	   list: a guest that shuts down during a final pause is no failure. */
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.scriptOwned) return true;
+	return ExtFS_GuestCmdPending();
+}
+
+/* The wait it stood in, else the first line not run, else the guest command
+   nobody took up. */
+std::string Debugger::unfinishedAt() const
+{
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.scriptOwned) return bp.origin;
+	const auto &ps = impl_->pendingScript;
+	for (size_t i = static_cast<size_t>(ps.nextLine); i < ps.lines.size(); ++i)
+		if (IsCommandLine(ps.lines[i].text)) return ScriptLineOrigin(ps.lines[i]);
+	if (ExtFS_GuestCmdPending()) return ScriptGuestCmdOrigin();
+	for (const auto &bp : impl_->breakpoints)
+		if (bp.kind == Breakpoint::Kind::Launch) return bp.origin;
+	// a final `wait for`, or a step: the line that was last started
+	if (ps.nextLine > 0) return ScriptLineOrigin(ps.lines[static_cast<size_t>(ps.nextLine) - 1]);
+	return {};
+}
+
+void Debugger::printUnfinished(const char *why)
+{
+	impl_->io->write("FAIL: script did not finish: %s\n", why);
+	const std::string at = unfinishedAt();
+	if (!at.empty()) ScriptPrintFailureContext(*this, at);
+}
+
+void Debugger::failUnfinishedScript(const char *why)
+{
+	printUnfinished(why);
+	std::exit(kExitScriptFailed);
+}
+
+/* Runs what is left of the script that was waiting */
+void Debugger::resumePendingScript()
+{
+	auto &ps = impl_->pendingScript;
+	std::vector<ScriptLine> remaining(std::make_move_iterator(ps.lines.begin() + ps.nextLine),
+									  std::make_move_iterator(ps.lines.end()));
+	ps.clear();
+	executeScript(std::move(remaining));
 }
 
 bool Debugger::tryResumeScript(const Breakpoint *firedBp)
@@ -918,11 +1109,7 @@ bool Debugger::tryResumeScript(const Breakpoint *firedBp)
 	if (!firedBp || firedBp->scriptOwned)
 	{
 		// Condition met — resume the pending script from where it left off
-		auto &ps = impl_->pendingScript;
-		std::vector<ScriptLine> remaining(std::make_move_iterator(ps.lines.begin() + ps.nextLine),
-										  std::make_move_iterator(ps.lines.end()));
-		ps.clear();
-		executeScript(std::move(remaining));
+		resumePendingScript();
 		return (impl_->state != DbgState::Stopped);
 	}
 	// Non-scriptOwned breakpoint → drop to interactive prompt
@@ -930,33 +1117,61 @@ bool Debugger::tryResumeScript(const Breakpoint *firedBp)
 	return false;
 }
 
+/* A `step`, `next`, `finish` or `until` written in a script: the lines after
+   it run when it is done (and an empty remainder ends the script).  One typed
+   at the prompt stays at the prompt. */
+bool Debugger::resumeAfterExecution()
+{
+	if (!impl_->heldCommands.empty() &&
+		runBreakpointCommands(std::exchange(impl_->heldCommands, {})))
+		return true;
+	if (!std::exchange(impl_->resumeAfterExec, false)) return false;
+	resumePendingScript();
+	return impl_->state != DbgState::Stopped;
+}
+
 /* ── Source file ─────────────────────────────────────── */
 
-static bool ReadScriptFile(Debugger &dbg, const std::string &path, std::vector<ScriptLine> &out)
+static bool ReadScriptFile(Debugger &dbg, const std::string &path, std::vector<ScriptLine> &out,
+						   int depth = 1)
 {
-	std::FILE *f = std::fopen(path.c_str(), "r");
-	if (!f)
+	/* A directory opens, and reads as an empty script that succeeds */
+	std::error_code ec;
+	std::ifstream f(path);
+	if (!f || std::filesystem::is_directory(path, ec))
 	{
 		dbg.io().write("source: cannot open '%s'\n", path.c_str());
 		return false;
 	}
 
-	char buf[1024];
+	std::string text;
 	int lineNo = 0;
-	while (std::fgets(buf, sizeof(buf), f))
+	while (std::getline(f, text))
+		out.push_back({text, path, ++lineNo, depth});
+	if (f.bad())
 	{
-		size_t len = std::strlen(buf);
-		if (len > 0 && buf[len - 1] == '\n') buf[len - 1] = '\0';
-		out.push_back({buf, path, ++lineNo});
+		dbg.io().write("source: cannot read '%s'\n", path.c_str());
+		return false;
 	}
-	std::fclose(f);
 	return true;
 }
 
+/* A file that sources itself would otherwise never end. */
+static constexpr int kMaxSourceDepth = 16;
+
 bool SourceFile(Debugger &dbg, std::string_view path)
 {
+	const ScriptLine *from = dbg.currentScriptLine();
+	const int depth = from ? from->depth + 1 : 1;
+	if (depth > kMaxSourceDepth)
+	{
+		dbg.io().write("source: %s:%d: files nested more than %d deep (does one source itself?)\n",
+					   from->file.c_str(), from->line, kMaxSourceDepth);
+		return false;
+	}
+
 	std::vector<ScriptLine> lines;
-	if (!ReadScriptFile(dbg, std::string(path), lines)) return false;
+	if (!ReadScriptFile(dbg, std::string(path), lines, depth)) return false;
 
 	/* Inside a running script the file's lines run in place, before the
 	   lines that follow the `source`: a wait in the file suspends the whole
@@ -968,7 +1183,7 @@ bool SourceFile(Debugger &dbg, std::string_view path)
 bool SourceFiles(Debugger &dbg, const std::vector<std::string> &paths, std::string *badPath)
 {
 	std::vector<ScriptLine> lines;
-	for (auto &p : paths)
+	for (const auto &p : paths)
 	{
 		if (!ReadScriptFile(dbg, p, lines))
 		{
@@ -982,15 +1197,16 @@ bool SourceFiles(Debugger &dbg, const std::vector<std::string> &paths, std::stri
 
 /* ── Build ExprContext from live CPU state ───────────── */
 
-static ExprContext BuildExprContext()
+ExprContext BuildExprContext()
 {
 	ExprContext ctx{};
 	m68k_getRegs(ctx.dregs, ctx.aregs);
 	ctx.pc = m68k_getPC_public();
 	ctx.sr = m68k_getSR_public();
-	ctx.readLong = [](uint32_t addr) -> uint32_t { return get_vm_long(addr); };
-	ctx.readWord = [](uint32_t addr) -> uint16_t { return get_vm_word(addr); };
-	ctx.readByte = [](uint32_t addr) -> uint8_t { return get_vm_byte(addr); };
+	ctx.readLong = [](uint32_t addr) -> uint32_t { return DbgLong(addr); };
+	ctx.readWord = [](uint32_t addr) -> uint16_t { return DbgWord(addr); };
+	ctx.readByte = [](uint32_t addr) -> uint8_t { return DbgByte(addr); };
+	ctx.readable = DbgReadable;
 	return ctx;
 }
 
@@ -1003,11 +1219,7 @@ void Debugger::commandLoop()
 
 	/* Script-mode auto-exit: if the script is exhausted and we've
 	   returned to the command loop, exit cleanly. */
-	if (impl_->scriptMode && impl_->pendingScript.exhausted())
-	{
-		impl_->io->write("[script completed]\n");
-		std::exit(0);
-	}
+	if (impl_->scriptMode && impl_->pendingScript.exhausted()) completeScript();
 
 	/* For socket mode: ensure a client is connected */
 	if (out.isSocket() && !impl_->clientConnected)
@@ -1021,7 +1233,7 @@ void Debugger::commandLoop()
 		/* Show PC and current instruction */
 		{
 			uint32_t pc = m68k_getPC_public();
-			uint16_t opcode = get_vm_word(pc);
+			uint16_t opcode = DbgWord(pc);
 			uint32_t disasmPC = pc;
 			auto disasm = Disassemble(disasmPC);
 			out.write("$%08X: %04X  %s\n", pc, opcode, disasm.c_str());
@@ -1043,7 +1255,8 @@ void Debugger::commandLoop()
 				continue;
 			}
 			out.write("\n");
-			std::exit(0);
+			if (scriptUnfinished()) failUnfinishedScript("end of input at the debugger prompt");
+			EndRun(kExitOk);
 		}
 
 		/* Strip trailing newline */
@@ -1063,19 +1276,27 @@ void Debugger::commandLoop()
 			impl_->lastLine = std::string(line);
 		}
 
-		auto tokens = Tokenize(line);
-		if (tokens.empty() || tokens[0].isEnd()) continue;
-
-		auto *entry = DispatchCommand(tokens[0].text, s_commands, kNumCommands, impl_->io.get());
-		if (entry)
-		{
-			std::vector<Token> args(tokens.begin() + 1, tokens.end());
-			entry->handler(*this, args);
-		}
+		bool unknown = false;
+		runLine(line, unknown);
 	}
 }
 
 /* ── CPU hooks ──────────────────────────────────────── */
+
+/* A step, until, finish or next is done: the script goes on, or the prompt. */
+bool Debugger::afterExecution()
+{
+	if (!resumeAfterExecution()) commandLoop();
+	return true;
+}
+
+/* ^C: whatever was still to run is dropped and the prompt comes up. */
+void Debugger::interrupted()
+{
+	impl_->heldCommands.clear();
+	stop("interrupted");
+	commandLoop();
+}
 
 bool Debugger::instructionHook(uint32_t pc)
 {
@@ -1083,8 +1304,7 @@ bool Debugger::instructionHook(uint32_t pc)
 	if (s_interrupted)
 	{
 		s_interrupted = 0;
-		stop("interrupted");
-		commandLoop();
+		interrupted();
 		return true;
 	}
 
@@ -1101,12 +1321,11 @@ bool Debugger::instructionHook(uint32_t pc)
 		if (--impl_->stepsRemaining == 0)
 		{
 			stop("step completed");
-			commandLoop();
-			return true;
+			return afterExecution();
 		}
 		/* Show each intermediate instruction */
 		{
-			uint16_t opcode = get_vm_word(pc);
+			uint16_t opcode = DbgWord(pc);
 			uint32_t disasmPC = pc;
 			auto disasm = Disassemble(disasmPC);
 			impl_->io->write("$%08X: %04X  %s\n", pc, opcode, disasm.c_str());
@@ -1117,8 +1336,7 @@ bool Debugger::instructionHook(uint32_t pc)
 	if (impl_->untilAddr != 0 && pc == impl_->untilAddr)
 	{
 		stop("until reached");
-		commandLoop();
-		return true;
+		return afterExecution();
 	}
 
 	/* Finish check: SP >= saved SP and RTS/RTD/RTE */
@@ -1129,12 +1347,11 @@ bool Debugger::instructionHook(uint32_t pc)
 		uint32_t sp = a[7];
 		if (sp >= impl_->finishSP)
 		{
-			uint16_t opcode = get_vm_word(pc);
+			uint16_t opcode = DbgWord(pc);
 			if (opcode == 0x4E75 || opcode == 0x4E74 || opcode == 0x4E73)
 			{
 				stop("finish completed");
-				commandLoop();
-				return true;
+				return afterExecution();
 			}
 		}
 	}
@@ -1151,7 +1368,7 @@ bool Debugger::instructionHook(uint32_t pc)
 			/* If there are remaining steps from a 'next N', keep stepping */
 			if (impl_->nextRemaining > 1)
 			{
-				uint16_t opcode = get_vm_word(pc);
+				uint16_t opcode = DbgWord(pc);
 				uint32_t disasmPC = pc;
 				auto disasm = Disassemble(disasmPC);
 				impl_->io->write("$%08X: %04X  %s\n", pc, opcode, disasm.c_str());
@@ -1174,8 +1391,7 @@ bool Debugger::instructionHook(uint32_t pc)
 				return true;
 			}
 			stop("next completed");
-			commandLoop();
-			return true;
+			return afterExecution();
 		}
 	}
 
@@ -1202,7 +1418,7 @@ bool Debugger::instructionHook(uint32_t pc)
 		bool wasScriptOwned = impl_->cycleBreakScriptOwned;
 		impl_->cycleBreakCount = 0; /* one-shot */
 		impl_->cycleBreakScriptOwned = false;
-		impl_->io->write("Breakpoint %u at cycle %" PRIu64 "\n", id, target);
+		impl_->io->write("Breakpoint %u at unit %" PRIu64 "\n", id, target);
 		stop("");
 		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
 		commandLoop();
@@ -1234,23 +1450,7 @@ bool Debugger::instructionHook(uint32_t pc)
 
 		impl_->io->write("Breakpoint %u at $%08X\n", bp->id, pc);
 
-		/* Auto-execute commands */
-		if (!bp->commands.empty())
-		{
-			executeCommands(bp->commands);
-			if (impl_->state != DbgState::Stopped) return true;
-		}
-
-		/* Temporary breakpoints are one-shot — delete after firing */
-		bool wasTemporary = bp->temporary;
-		bool wasScriptOwned = bp->scriptOwned;
-		uint32_t bpId = bp->id;
-		if (wasTemporary) deleteById(bpId);
-
-		stop("");
-
-		// If a scriptOwned BP fired, try resuming the pending script
-		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
+		if (fireBreakpoint(*bp)) return true;
 
 		commandLoop();
 		return true;
@@ -1259,7 +1459,7 @@ bool Debugger::instructionHook(uint32_t pc)
 	/* Instruction tracing */
 	if (impl_->trInsn)
 	{
-		uint16_t opcode = get_vm_word(pc);
+		uint16_t opcode = DbgWord(pc);
 		uint32_t disasmPC = pc;
 		auto disasm = Disassemble(disasmPC);
 		uint32_t d[8], a[8];
@@ -1273,29 +1473,29 @@ bool Debugger::instructionHook(uint32_t pc)
 	return false;
 }
 
+/* The selector of a dispatch trap, where it is passed in a register.
+   ParamLoc::Stack is 0, so idx would be -1: a selector on the stack is not read
+   (reading dregs[-1] was an out-of-bounds read). */
+static bool RegisterSelector(uint16_t trapWord, uint16_t &selector)
+{
+	const auto *info = g_trapDefs.dispatchInfo(trapWord);
+	const int idx = info ? static_cast<int>(info->selectorParam.loc) - 1 : -1;
+	if (idx < 0) return false;
+	uint32_t dregs[8], aregs[8];
+	m68k_getRegs(dregs, aregs);
+	selector = static_cast<uint16_t>(idx < 8 ? dregs[idx] : aregs[idx - 8]);
+	return true;
+}
+
 bool Debugger::trapHook(uint16_t trapWord)
 {
 	/* Trap breakpoint check */
 	auto *bp = lookupByTrap(trapWord);
 
 	/* Check for subtrap breakpoints on dispatch traps */
-	if (!bp && g_trapDefs.isDispatch(trapWord))
-	{
-		auto *info = g_trapDefs.dispatchInfo(trapWord);
-		if (info)
-		{
-			/* Register selectors only.  ParamLoc::Stack is 0, so idx would be -1: the selector
-			   is on the stack, not in a register (reading dregs[-1] was an out-of-bounds read). */
-			int idx = static_cast<int>(info->selectorParam.loc) - 1;
-			if (idx >= 0)
-			{
-				uint32_t dregs[8], aregs[8];
-				m68k_getRegs(dregs, aregs);
-				uint16_t selector = static_cast<uint16_t>(idx < 8 ? dregs[idx] : aregs[idx - 8]);
-				bp = lookupBySubtrap(trapWord, selector);
-			}
-		}
-	}
+	uint16_t selector = 0;
+	if (!bp && g_trapDefs.isDispatch(trapWord) && RegisterSelector(trapWord, selector))
+		bp = lookupBySubtrap(trapWord, selector);
 
 	if (bp)
 	{
@@ -1326,22 +1526,7 @@ bool Debugger::trapHook(uint16_t trapWord)
 			impl_->io->write("Breakpoint %u on trap %s ($%04X)\n", bp->id,
 							 SymbolsTrapName(trapWord), trapWord);
 
-		if (!bp->commands.empty())
-		{
-			executeCommands(bp->commands);
-			if (impl_->state != DbgState::Stopped) return true;
-		}
-
-		/* Temporary breakpoints are one-shot — delete after firing */
-		bool wasTemporary = bp->temporary;
-		bool wasScriptOwned = bp->scriptOwned;
-		uint32_t bpId = bp->id;
-		if (wasTemporary) deleteById(bpId);
-
-		stop("");
-
-		// If a scriptOwned BP fired, try resuming the pending script
-		if (wasScriptOwned && tryResumeScript(nullptr)) return true;
+		fireBreakpoint(*bp);
 
 		return true; /* instructionHook will enter command loop */
 	}

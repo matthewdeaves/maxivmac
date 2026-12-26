@@ -26,6 +26,7 @@ public:
 	bool send(std::span<const uint8_t> frame) override;
 	size_t peekSize() const override { return rx_.peekSize(); }
 	size_t receive(std::span<uint8_t> dst) override { return rx_.pop(dst); }
+	void clear() override { rx_.clear(); }
 	void poll() override { stack_.poll(); }
 	uint64_t droppedFrames() const override { return rx_.dropped(); }
 	const char *name() const override { return "slirp"; }

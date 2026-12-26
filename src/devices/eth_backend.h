@@ -34,6 +34,14 @@ public:
 	// Dequeue the next frame into dst; returns its length.
 	// Precondition: dst.size() >= peekSize().  Returns 0 if none.
 	virtual size_t receive(std::span<uint8_t> dst) = 0;
+	// Discard every frame that has arrived and not been delivered, including any
+	// a backend or decorator still holds back (peekSize() does not show those).
+	virtual void clear()
+	{
+		uint8_t frame[kEthMaxFrame];
+		for (size_t i = 0; i <= kEthRxQueueFrames && peekSize(); i++)
+			receive(frame);
+	}
 	// Once per emulated tick; do host I/O here, non-blocking.
 	virtual void poll() = 0;
 	// Frames dropped by the backend's receive queue (overflow) since start.

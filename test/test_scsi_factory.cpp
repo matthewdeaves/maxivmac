@@ -30,9 +30,7 @@ TEST_CASE("scsi factory: daynaport packs one frame per READ unless 'multiframe' 
 	auto b = CreateScsiTarget("daynaport,multiframe", 4, o);
 	REQUIRE(asDayna(b));
 	CHECK(asDayna(b)->options().multiFrame);
-	auto c = CreateScsiTarget("daynaport,bogus", 4, o); // warns, still created
-	REQUIRE(asDayna(c));
-	CHECK_FALSE(asDayna(c)->options().multiFrame);
+	CHECK(CreateScsiTarget("daynaport,bogus", 4, o) == nullptr); // nothing asked for is dropped
 }
 
 TEST_CASE("scsi factory: an unattended run without --eth gets no network, an explicit --eth wins")
@@ -55,4 +53,19 @@ TEST_CASE("scsi factory: an unattended run without --eth gets no network, an exp
 	auto d = CreateScsiTarget("daynaport", 4, i);
 	CHECK(std::string(asDayna(d)->backend().name()) == "slirp");
 #endif
+}
+
+TEST_CASE("scsi factory: a bad MAC or latency gives no adapter, not a default one")
+{
+	ScsiTargetOptions o;
+	o.unattended = true;
+	o.ethMac = "nonsense";
+	CHECK(CreateScsiTarget("daynaport", 4, o) == nullptr);
+	o.ethMac.clear();
+	o.clock = [] { return uint64_t{0}; };
+	o.clockUnitsPerSecond = 1'000'000;
+	o.ethLatency = "soon";
+	CHECK(CreateScsiTarget("daynaport", 4, o) == nullptr);
+	o.ethLatency = "1ms";
+	CHECK(CreateScsiTarget("daynaport", 4, o) != nullptr);
 }

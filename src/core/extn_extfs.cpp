@@ -9,6 +9,7 @@
 #include "core/extn_extfs.h"
 #include "classic/mac_time.h"
 #include "core/extn_clip.h"
+#include "core/extfs_limits.h"
 #include "core/extfs_log.h"
 #include "core/diag.h"
 #include "debugger/debugger.h"
@@ -57,15 +58,29 @@ static constexpr uint16_t kExtFSGuestCmd = 0x220;
 static uint16_t s_pendingGuestCmd = 0;
 static std::string s_guestCmdPath; // MacRoman pascal-string content
 
-void ExtFS_QueueGuestCmd(uint16_t cmd, std::string_view path)
+bool ExtFS_QueueGuestCmd(uint16_t cmd, std::string_view path)
 {
+	const bool wasIdle = s_pendingGuestCmd == 0;
 	s_pendingGuestCmd = cmd;
 	s_guestCmdPath = path;
+	return wasIdle;
+}
+
+bool ExtFS_GuestCmdPending()
+{
+	return s_pendingGuestCmd != 0;
 }
 
 /* ── DriveManager instance ─────────────────────────── */
 
 static storage::DriveManager s_drives;
+
+/* The guest restarted: it has a fresh table of open files and will never
+   close the ones it held */
+void ExtFSReset()
+{
+	s_drives.forEach([](int, storage::HostVolume &vol) { vol.closeAllForks(); });
+}
 
 static constexpr uint32_t kRootParentID = storage::HostVolume::kRootParentID;
 static constexpr uint32_t kRootDirID = storage::HostVolume::kRootDirID;
@@ -1029,16 +1044,12 @@ static void RegGetVol(uint32_t regParam[], uint16_t &regResult)
 	DIAG(ExtFS, "GetVol → %u files, %u dirs, %u bytes\n", files, dirs, bytes);
 }
 
-/* Largest single read/write the host will buffer for the guest.  `count` comes straight from
-   the guest's ioReqCount (up to 4 GiB); a std::vector of that size is a host DoS. */
-static constexpr uint32_t kMaxForkTransfer = 64u * 1024 * 1024;
-
 /* Read bytes from an open fork into guest RAM. */
 static void RegRead(uint32_t regParam[], uint16_t &regResult)
 {
 	uint32_t handle = regParam[0];
 	uint32_t offset = regParam[1];
-	uint32_t count = std::min(regParam[2], kMaxForkTransfer); /* short read is reported in regParam[0] */
+	uint32_t count = regParam[2]; /* a short read is reported in regParam[0] */
 	uint32_t guestBuf = regParam[3];
 
 	auto [vol, local] = volumeFromHandle(handle);
@@ -1050,17 +1061,14 @@ static void RegRead(uint32_t regParam[], uint16_t &regResult)
 
 	DIAG(ExtFS, "Read h=%u(s%d l%u) off=%u cnt=%u\n", handle, vol->slot(), local, offset, count);
 
-	std::vector<uint8_t> buf(count);
 	uint32_t got = 0;
-	auto err = vol->readFork(local, offset, buf, got);
+	const auto put = [](uint32_t addr, uint8_t v) { put_vm_byte(addr, v); };
+	auto err = readForkForGuest(*vol, local, offset, count, guestBuf, put, got);
 	if (err != kNoErr)
 	{
 		regResult = err;
 		return;
 	}
-
-	for (uint32_t i = 0; i < got; i++)
-		put_vm_byte(guestBuf + i, buf[i]);
 	regParam[0] = got;
 	DIAG(ExtFS, "  → read %u bytes\n", got);
 	regResult = 0;
@@ -1154,7 +1162,7 @@ static void RegWrite(uint32_t regParam[], uint16_t &regResult)
 {
 	uint32_t handle = regParam[0];
 	uint32_t offset = regParam[1];
-	uint32_t count = std::min(regParam[2], kMaxForkTransfer); /* short write is reported in regParam[0] */
+	uint32_t count = regParam[2]; /* a short write is reported in regParam[0] */
 	uint32_t guestBuf = regParam[3];
 
 	auto [vol, local] = volumeFromHandle(handle);
@@ -1166,12 +1174,9 @@ static void RegWrite(uint32_t regParam[], uint16_t &regResult)
 
 	DIAG(ExtFS, "Write h=%u(s%d l%u) off=%u cnt=%u\n", handle, vol->slot(), local, offset, count);
 
-	std::vector<uint8_t> data(count);
-	for (uint32_t i = 0; i < count; i++)
-		data[i] = get_vm_byte(guestBuf + i);
-
 	uint32_t written = 0;
-	auto err = vol->writeFork(local, offset, data, written);
+	const auto get = [](uint32_t addr) -> uint8_t { return get_vm_byte(addr); };
+	auto err = writeForkForGuest(*vol, local, offset, count, guestBuf, get, written);
 	if (err != kNoErr)
 	{
 		regResult = err;

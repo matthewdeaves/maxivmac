@@ -406,25 +406,27 @@ std::vector<uint8_t> ReadResourceFork(const std::filesystem::path &hostPath, uin
 	return {sc.resourceForkData.begin() + offset, sc.resourceForkData.begin() + offset + toRead};
 }
 
+namespace
+{
+/* What a sidecar holds, to be changed and written back */
+std::pair<std::vector<uint8_t>, std::optional<FinderInfo>> ForkAndFinder(
+	const std::filesystem::path &sidecarPath)
+{
+	auto sc = detail::ParseSidecar(sidecarPath);
+	if (!sc.valid) return {};
+	std::optional<FinderInfo> finder;
+	if (sc.HasFinderInfo()) finder = detail::FinderInfoFromBlob(sc.finderInfoData);
+	return {std::move(sc.resourceForkData), finder};
+}
+} // namespace
+
 void WriteResourceFork(const std::filesystem::path &hostPath, uint32_t offset,
 					   std::span<const uint8_t> data)
 {
-	if (data.empty()) return;
+	if (data.empty() || uint64_t{offset} + data.size() > kMaxForkBytes) return;
 
 	auto sidecarPath = SidecarPathFor(hostPath);
-	auto sc = detail::ParseSidecar(sidecarPath);
-
-	std::vector<uint8_t> fork;
-	std::optional<FinderInfo> finder;
-
-	if (sc.valid)
-	{
-		fork = std::move(sc.resourceForkData);
-		if (sc.HasFinderInfo())
-		{
-			finder = detail::FinderInfoFromBlob(sc.finderInfoData);
-		}
-	}
+	auto [fork, finder] = ForkAndFinder(sidecarPath);
 
 	// Grow the fork if needed
 	uint32_t needed = offset + static_cast<uint32_t>(data.size());
@@ -442,20 +444,9 @@ void WriteResourceFork(const std::filesystem::path &hostPath, uint32_t offset,
 void SetResourceForkSize(const std::filesystem::path &hostPath, uint32_t newSize,
 						 const TypeMap &typeMap)
 {
+	if (newSize > kMaxForkBytes) return;
 	auto sidecarPath = SidecarPathFor(hostPath);
-	auto sc = detail::ParseSidecar(sidecarPath);
-
-	std::vector<uint8_t> fork;
-	std::optional<FinderInfo> finder;
-
-	if (sc.valid)
-	{
-		fork = std::move(sc.resourceForkData);
-		if (sc.HasFinderInfo())
-		{
-			finder = detail::FinderInfoFromBlob(sc.finderInfoData);
-		}
-	}
+	auto [fork, finder] = ForkAndFinder(sidecarPath);
 
 	fork.resize(newSize, 0);
 

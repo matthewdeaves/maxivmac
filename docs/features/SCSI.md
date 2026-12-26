@@ -53,4 +53,4 @@ a SCSI disk can be added as a self-contained class; see
 `test/test_ncr5380.cpp` drives the chip with the same register sequences a
 SCSI Manager driver uses, against `test/scsi_scripted_target.h`, a target
 that records the CDBs it receives and plays canned data and status.
-It links only `src/devices/ncr5380.cpp`, so it needs no emulator rig.
+It links only `src/devices/ncr5380.cpp` and `ncr5380_legacy.cpp`, so it needs no emulator rig.

@@ -31,7 +31,7 @@ static std::vector<uint8_t> s_passWhite;
 /* Metadata from the first pass. */
 static int s_passWidth = 0;
 static int s_passHeight = 0;
-static int s_passDepth = 0; /* 1 or 32 */
+static int s_passDepth = 0;
 static int s_passRowBytes = 0;
 static bool s_haveWhitePass = false;
 
@@ -58,6 +58,9 @@ static bool s_justImported = false;
 	  +34 word   pixelSize     (bits per pixel)
 
 	Discrimination: if rawRowBytes & 0x8000 → PixMap.
+
+	All of it is the guest's word.  `pixels` stays empty for a shape that the
+	compositing would read past, or that is too big to hold.
 */
 static void ReadPixelsFromGuest(uint32_t structPtr, std::vector<uint8_t> &pixels, int &width,
 								int &height, int &depth, int &rowBytes)
@@ -76,7 +79,11 @@ static void ReadPixelsFromGuest(uint32_t structPtr, std::vector<uint8_t> &pixels
 	depth = isPixMap ? get_vm_word(structPtr + 34) : 1;
 
 	uint32_t baseAddr = get_vm_long(structPtr);
-	size_t bufSize = static_cast<size_t>(rowBytes) * height;
+	if (width <= 0 || height <= 0 || (depth != 1 && depth != 32)) return;
+	const int rowNeeds = depth == 1 ? (width + 7) / 8 : width * 4;
+	const size_t bufSize = static_cast<size_t>(rowBytes) * height;
+	const uint64_t rgbaSize = uint64_t{4} * width * height;
+	if (rowBytes < rowNeeds || bufSize > kClipMaxBytes || rgbaSize > kClipMaxBytes) return;
 
 	pixels.resize(bufSize);
 	for (size_t i = 0; i < bufSize; ++i)
@@ -97,7 +104,7 @@ void HandlePictExport(uint32_t regParam[], uint16_t &regResult)
 	DIAG(CLIP, "PictExport: pass=%u %dx%d depth=%d rb=%d struct=$%08X\n", pass, width, height,
 		 depth, rowBytes, structPtr);
 
-	if (width <= 0 || height <= 0 || pixels.empty())
+	if (pixels.empty())
 	{
 		regResult = 1;
 		return;
@@ -117,7 +124,8 @@ void HandlePictExport(uint32_t regParam[], uint16_t &regResult)
 	}
 
 	/* Black-background pass — composite and push to host clipboard */
-	if (!s_haveWhitePass || width != s_passWidth || height != s_passHeight)
+	if (!s_haveWhitePass || width != s_passWidth || height != s_passHeight ||
+		depth != s_passDepth || rowBytes != s_passRowBytes)
 	{
 		s_haveWhitePass = false;
 		regResult = 1;

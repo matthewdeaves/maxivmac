@@ -225,6 +225,8 @@ KeySpec ParseKeySpec(std::string_view spec)
 			result.modifiers |= kModOption;
 		else if (mod == "ctrl" || mod == "control")
 			result.modifiers |= kModCtrl;
+		else
+			return result; // "cm-s" is a mistake, not an "s"
 	}
 
 	result.keycode = LookupKeyName(parts.back());
@@ -239,8 +241,10 @@ std::vector<KeyEdge> PlanKeyPress(uint8_t modifiers, uint8_t keycode, uint64_t h
 		uint8_t key;
 	};
 	// Press in this order, release in the reverse order.
-	static constexpr Mod kMods[] = {
-		{kModCmd, MKC_Command}, {kModShift, MKC_Shift}, {kModOption, MKC_Option}, {kModCtrl, MKC_Control}};
+	static constexpr Mod kMods[] = {{kModCmd, MKC_Command},
+									{kModShift, MKC_Shift},
+									{kModOption, MKC_Option},
+									{kModCtrl, MKC_Control}};
 
 	std::vector<KeyEdge> plan;
 	for (auto m : kMods)

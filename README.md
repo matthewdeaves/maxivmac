@@ -2,6 +2,14 @@
 
 > Just works. Finally hackable.
 
+**This is a fork** of [fstark/maxivmac](https://github.com/fstark/maxivmac), made
+to run old Mac software unattended, for tests.  It adds headless scripting with
+an exit status you can check, an emulated Ethernet adapter with a virtual LAN,
+and disk snapshots, so a test run can leave its disk image untouched.  Everything that
+differs from upstream is listed in [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md),
+and the other documents are indexed in [docs/README.md](docs/README.md).
+Upstream does not maintain these additions.
+
 <!-- TODO: replace with actual logo once media/logo.png is created -->
 <!-- ![maxivmac logo](media/logo.png) -->
 
@@ -67,10 +75,10 @@ line-ending translation) and **images** (PICT ↔ PNG with alpha compositing).
 
 Drag any host folder onto the emulator window and it instantly mounts as
 a read-write HFS volume on the Mac desktop — no disk image required.  Mount
-up to six drives simultaneously.  Unmount by dragging to the Trash. Add one by dragging a folder from the host onto the emulated mac.
+up to eight drives simultaneously.  Unmount by dragging to the Trash. Add one by dragging a folder from the host onto the emulated mac.
 
 ```sh
-maxivmac --shared ~/Documents --shared /tmp disk.img
+maxivmac --model=MacPlus --shared ~/Documents --shared /tmp disk.img
 ```
 
 <!-- ![Shared drive demo](media/demo-shared-drive.gif) -->
@@ -96,19 +104,29 @@ using MacTCP 2.0.6 with a third-party SLIP driver (InterSLIP or MacSLIP).  Runs 
 anything else that speaks MacTCP — on System 6.0.8 and a Mac Plus.
 
 ```sh
-maxivmac --serial-a=slip --net-redir=tcp:8080:10.0.2.15:80 disk.img
+maxivmac --model=MacPlus --serial-a=slip --net-redir=tcp:8080:10.0.2.15:80 disk.img
 ```
+
+As with Ethernet below, a SLIP guest can reach **services listening on the
+host's loopback** (address 10.0.2.2): connect only guest software you trust.
 
 ### DaynaPORT Ethernet
 
 A DaynaPORT SCSI/Link adapter gives the guest real Ethernet (EtherTalk,
-MacTCP over Ethernet) with the stock Dayna driver; see
-[docs/features/NETWORKING_DAYNAPORT.md](docs/features/NETWORKING_DAYNAPORT.md). The end-to-end MacTCP ping test and its disk preparation are in
+MacTCP over Ethernet) with the stock Dayna driver, which is not included: you
+supply Dayna's installer.  See
+[docs/features/NETWORKING_DAYNAPORT.md](docs/features/NETWORKING_DAYNAPORT.md);
+the end-to-end MacTCP ping test and its disk preparation are in
 [docs/features/NETWORKING_TESTING.md](docs/features/NETWORKING_TESTING.md).
 
 ```sh
 maxivmac --model=MacPlus --scsi4=daynaport --eth=slirp disk.hfs
 ```
+
+`slirp` is user-mode NAT: the guest shares the host's network without any
+privilege.  It can also reach **services listening on the host's loopback**
+(127.0.0.1) through the address 10.0.2.2, so give a network only to guest
+software you trust.
 
 The adapter sits on an emulated NCR5380 SCSI bus that accepts targets at any
 ID ([docs/features/SCSI.md](docs/features/SCSI.md)).  For a shared virtual
@@ -147,7 +165,7 @@ arguments, and explore Low Memory globals — all from a `(dbg)` prompt or
 via `.dbg` script files.
 
 ```sh
-maxivmac --debugger --dbg-script=my_script.dbg disk.img
+maxivmac --model=MacPlus --debugger --dbg-script=my_script.dbg disk.img
 ```
 
 <!-- ![Debugger](media/screenshot-debugger.png) -->
@@ -162,11 +180,12 @@ shut down. No human in the loop. The same pipeline that builds the maxivmac INIT
 unattended in CI.
 
 ```sh
-maxivmac --dbg-script=build.dbg --verify=expected.golden disk.img
+maxivmac --model=MacPlus --headless --dbg-script=build.dbg disk.img
 ```
 
 Scripts can click, drag, type and wait on drawn text or emulated time
-(`wait for 20s`); see [docs/features/SCRIPTING.md](docs/features/SCRIPTING.md)
+(`wait for 20s`; at the default 16x speed that is 1/16 as long on the guest's
+own clock), and the exit status says whether they passed; see [docs/features/SCRIPTING.md](docs/features/SCRIPTING.md)
 and, for known gaps, [docs/FINDINGS.md](docs/FINDINGS.md).
 
 <!-- ![Scripted build demo](media/demo-scripted-build.gif) -->
@@ -177,6 +196,9 @@ and, for known gaps, [docs/FINDINGS.md](docs/FINDINGS.md).
 ## Getting Started
 
 ### macOS — Homebrew *(coming soon)*
+
+The packages in this section are upstream's and do not have this fork's
+additions; for those, build from source.
 
 ```sh
 brew install fstark/tap/maxivmac
@@ -191,7 +213,7 @@ run `maxivmac.exe`.
 ### Linux — build from source
 
 ```sh
-git clone https://github.com/fstark/maxivmac.git
+git clone https://github.com/matthewdeaves/maxivmac.git
 cd maxivmac
 cmake --preset linux
 cmake --build --preset linux
@@ -204,7 +226,12 @@ for full build instructions.
 
 ## Quick Start
 
-Launch the graphical launcher (no arguments):
+You need a ROM of the model you emulate, named `<MODEL>.ROM` (`MacII.ROM`,
+`MacPlus.ROM`), in the current directory or `data/roms/`, and a System disk.
+The examples assume `maxivmac` is on your `PATH`.
+
+Launch the graphical launcher (no arguments, from the source folder, where it
+finds its `data/`):
 
 ```sh
 maxivmac
@@ -213,15 +240,28 @@ maxivmac
 Boot a specific machine directly:
 
 ```sh
-# Mac Plus with System 6.0.8
-maxivmac MacPlus+System6.mac
-
 # Mac II from the command line
 maxivmac --model=MacII --rom=MacII.ROM system7.img
 
-# Share a host directory
-maxivmac --model=MacPlus --shared ~/Desktop/shared MacPlus.mac
+# A Mac Plus with a host directory shared into it
+maxivmac --model=MacPlus --shared ~/Desktop/shared boot.hfs
 ```
+
+Or keep a machine in a `.mac` file, here `my.mac`:
+
+```
+name = Plus test
+model = Plus
+disk = boot.hfs
+```
+
+```sh
+# from the source folder: a .mac file takes its ROM from data/roms/
+maxivmac my.mac
+```
+
+Options given beside a `.mac` file add to it and win over it; `--model` cannot
+be given with one.
 
 ---
 
@@ -229,22 +269,25 @@ maxivmac --model=MacPlus --shared ~/Desktop/shared MacPlus.mac
 
 | Flag | Description |
 |------|-------------|
-| `--model=MODEL` | `MacPlus` `MacSE` `MacII` `MacIIx` `Classic` `PB100` `Mac128K` `Mac512Ke` … (default: `MacII`) |
+| `--model=MODEL` | `MacPlus` `MacSE` `MacII` `MacIIx` `Classic` `PB100` `Mac128K` `Mac512Ke` … (without it a window opens the launcher; `--headless` needs it or a `.mac` file) |
 | `--rom=PATH` | ROM file (auto-detected from model name if omitted) |
 | `--romdir=DIR` | Additional directory to search for ROMs |
-| `--ram=SIZE` | `1M` `2M` `4M` `8M` (default: model-specific) |
+| `--ram=SIZE` | one the model boots with: `1M` `2M` `4M` (compact Macs and PB100), `2M` `8M` `32M` `128M` (Mac II, IIx); the 128K and Twiggy models are fixed (default: the model's own) |
 | `--screen=WxHxD` | e.g. `512x342x1`, `640x480x8` |
-| `--speed=N` | `0`=1× `1`=2× `2`=4× `3`=8× `4`=16× `5`=32× |
+| `--speed=N` | `0`=1× `1`=2× `2`=4× `3`=8× `4`=16× `5`=32× (also written `1x` to `32x`) |
 | `--fullscreen` | Start in fullscreen mode |
 | `--shared=PATH` | Mount host directory as HFS volume (repeatable) |
 | `--serial-a=MODE` | Modem port: `loopback` `slip` `pty` `file:tx=…` |
-| `--net-redir=SPEC` | Port forward for slirp (SLIP or `--eth=slirp`), listening on 127.0.0.1: `tcp:hostport:guestip:guestport` (`--slip-redir` is an alias) |
+| `--net-redir=SPEC` | Port forward into the guest (SLIP or `--eth=slirp`), listening on 127.0.0.1: `tcp:hostport:guestip:guestport` (`--slip-redir` is the old spelling; it listens on every interface) |
 | `--scsiN=TYPE` | Attach a SCSI target at ID N (0-6): `daynaport[,multiframe]` or `none` (compact Macs; refused on the Mac II family) |
-| `--eth=SPEC` | Ethernet backend for the DaynaPORT: `slirp[,hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT]` `hub:HOST:PORT[,key=FILE]` (join an [ethhub](docs/features/ETHHUB.md) LAN over UDP) or `none`. Default `slirp`, but `none` (cable out) with `--headless` or `--dbg-script` so scripted runs stay repeatable; forwards listen on 127.0.0.1 unless HOSTIP is given |
+| `--eth=SPEC` | Ethernet backend for the DaynaPORT: `slirp[,hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT]` `hub[:HOST[:PORT]][,key=FILE]` (join an [ethhub](docs/features/ETHHUB.md) LAN over UDP) or `none`. Default `slirp`, but `none` (cable out) with `--headless` or `--dbg-script` so scripted runs stay repeatable; forwards listen on 127.0.0.1 unless HOSTIP is given |
 | `--eth-mac=MAC` | DaynaPORT MAC address (default `02:6d:78:76:6d:01`; random `02:6d:78:xx:xx:xx` on a hub) |
 | `--eth-latency=D` | Minimum delay of received frames on the emulated clock: `10ms` (default), `500us`, `1s`, `0` = off. Needed because slirp answers before the guest's send has returned (MacTCP Ping) |
 | `--debugger` | Start paused at first instruction with `(dbg)` prompt |
 | `--dbg-script=FILE` | Load and execute a `.dbg` script at startup (repeatable) |
+| `--disk-snapshot` | Never write to the disk images: the guest works on a temporary copy |
+| `--headless` | No window, maximum speed; needs `--model` or a `.mac` file |
+| `--report-odd-access` | Report word and long accesses at odd addresses (68000 models) |
 | `--record=PATH` | Record a golden file for non-regression testing |
 | `--verify=PATH` | Verify against a golden file (exit 0 = pass) |
 | `-h` / `--help` | Full option list |

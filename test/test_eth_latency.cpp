@@ -1,6 +1,7 @@
 // EthLatency: received frames are held back on the emulated clock.
 #include <doctest/doctest.h>
 
+#include "core/exit_status.h"
 #include "devices/eth_latency.h"
 #include "devices/scsi_daynaport.h"
 #include "devices/scsi_factory.h"
@@ -149,6 +150,33 @@ TEST_CASE("eth latency: the DaynaPORT READ after a WRITE is empty until the late
 	CHECK(t.stats().rxFrames == 1);
 }
 
+TEST_CASE("eth latency: a bus reset or ENABLE also drops the frames still being held")
+{
+	for (const bool reset : {true, false})
+	{
+		CAPTURE(reset);
+		Rig r(100);
+		Echo *fake = r.fake;
+		DaynaPortTarget t(std::move(r.lat));
+		const uint8_t enable[6] = {0x0E, 0, 0, 0, 0, 0x80};
+		t.command(0, enable);
+		fake->inject(makeFrame(60, 7));
+		t.backend().poll(); // held, not yet visible
+		if (reset)
+		{
+			t.busReset();
+			r.now += 100;
+			CHECK(t.backend().peekSize() == 0); // ENABLE below would drop it too
+		}
+		t.command(0, enable);
+		r.now += 100;
+		const uint8_t read[6] = {0x08, 0, 0, 0x05, 0xF4, 0xC0};
+		const scsi::Step s = t.command(0, read);
+		CHECK(s.in.size() == 6); // the empty record: nothing from before
+		CHECK(t.stats().rxFrames == 0);
+	}
+}
+
 TEST_CASE("eth latency: --eth-latency durations")
 {
 	const uint64_t hz = 7'833'600ull * 8;
@@ -166,9 +194,14 @@ TEST_CASE("eth latency: --eth-latency durations")
 		REQUIRE(parseEthLatency(off, hz, v, err));
 		CHECK(v == 0);
 	}
-	for (const char *bad : {"", "2", "ms", "-1ms", "2 ms", "2c", "2k", "1.5ms", "2h", "2s5", "2001ms", "2s1", "99999999s"})
+	for (const char *bad : {"", "2", "ms", "-1ms", "2 ms", "2c", "2k", "1.5ms", "2h", "2s5",
+							"2001ms", "2s1", "99999999s"})
 		CHECK_MESSAGE(!parseEthLatency(bad, hz, v, err), bad);
 	CHECK(err.find("--eth-latency") != std::string::npos);
+	// a clock so fast that the units do not fit is an error, not a wrapped number
+	err.clear();
+	CHECK_FALSE(parseEthLatency("2s", UINT64_MAX, v, err));
+	CHECK(err.find("expected a duration") != std::string::npos);
 }
 
 TEST_CASE("eth latency: the scsi factory wraps the backend (default 10 ms) only when given a clock")
@@ -176,7 +209,8 @@ TEST_CASE("eth latency: the scsi factory wraps the backend (default 10 ms) only 
 	ScsiTargetOptions o;
 	o.eth = "none";
 	auto plain = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(plain.get())->backend()) == nullptr);
+	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(plain.get())->backend()) ==
+		  nullptr);
 
 	uint64_t now = 0;
 	o.clock = [&] { return now; };
@@ -188,13 +222,16 @@ TEST_CASE("eth latency: the scsi factory wraps the backend (default 10 ms) only 
 
 	o.ethLatency = "0";
 	auto off = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(off.get())->backend()) == nullptr);
+	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(off.get())->backend()) ==
+		  nullptr);
 
 	o.ethLatency = "25ms";
 	auto more = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(more.get())->backend())->latency() == 25);
+	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(more.get())->backend())
+			  ->latency() == 25);
 
-	o.ethLatency = "bogus"; // warns and falls back to the default
-	auto bad = CreateScsiTarget("daynaport", 4, o);
-	CHECK(dynamic_cast<EthLatency *>(&dynamic_cast<DaynaPortTarget *>(bad.get())->backend())->latency() == 10);
+	o.ethLatency = "bogus"; // no adapter rather than a latency nobody asked for
+	CHECK(CreateScsiTarget("daynaport", 4, o) == nullptr);
+	CHECK(g_startupFailed);
+	g_startupFailed = false;
 }

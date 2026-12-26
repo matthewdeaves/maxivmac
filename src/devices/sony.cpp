@@ -586,6 +586,13 @@ static tMacErr Drive_EjectDelete(DriveIndex driveNo)
 	return result;
 }
 
+void SonyDevice::updateChecksums()
+{
+	/* only a mounted image's layout is known */
+	for (DriveIndex i = 0; i < NumDrives; ++i)
+		if (vSonyIsMounted(i) && vSonyIsInserted(i)) Drive_UpdateChecksums(i);
+}
+
 void SonyDevice::ejectAllDisks()
 {
 	DriveIndex i;
@@ -608,6 +615,7 @@ void SonyDevice::reset()
 	   RESET instruction only resets the devices and the ROM runs again with
 	   the images still inserted, so they have to be offered to the reopened
 	   driver as pending inserts again, else the ROM shows the flashing "?". */
+	updateChecksums(); // while it is still known what is mounted
 	s_sonyMountedMask = 0;
 	s_delayUntilNextInsert = 0;
 	s_quitOnEject = false;

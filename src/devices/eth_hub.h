@@ -80,7 +80,8 @@ public:
 	// "HOST:PORT" (HOST an IPv4 address or a name, PORT 1..65535).  nullptr and
 	// `err` set when the spec is malformed, the name does not resolve or the
 	// socket cannot be made.
-	static std::unique_ptr<EthHub> create(const std::string &hostPort, std::string &err, Options opt = {});
+	static std::unique_ptr<EthHub> create(const std::string &hostPort, std::string &err,
+										  Options opt = {});
 
 	~EthHub() override;
 	EthHub(const EthHub &) = delete;
@@ -90,6 +91,12 @@ public:
 	bool send(std::span<const uint8_t> frame) override;
 	size_t peekSize() const override { return rx_.peekSize(); }
 	size_t receive(std::span<uint8_t> dst) override { return rx_.pop(dst); }
+	// Datagrams already waiting in the socket arrived before now: take them too.
+	void clear() override
+	{
+		poll();
+		rx_.clear();
+	}
 	void poll() override;
 	uint64_t droppedFrames() const override { return rx_.dropped(); }
 	bool sharesLan() const override { return true; }
@@ -117,7 +124,7 @@ private:
 	struct Peer;
 	std::unique_ptr<Peer> peer_;
 	Options opt_;
-	int64_t lastHelloMs_ = 0;	// poll()-driven keepalive (an injected clock); unused with the thread
+	int64_t lastHelloMs_ = 0; // poll()-driven keepalive (an injected clock); unused with the thread
 	int64_t startMs_ = 0;
 	FrameQueue rx_;
 	mutable Stats stats_;

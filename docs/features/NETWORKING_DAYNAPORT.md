@@ -3,7 +3,9 @@
 maxivmac can present a DaynaPORT SCSI/Link Ethernet adapter on the SCSI bus.
 Unlike the SLIP serial route ([NETWORKING.md](NETWORKING.md)) the guest sees a
 real Ethernet link: EtherTalk, and MacTCP over Ethernet, with the stock Dayna
-driver. It needs a Mac with SCSI (Plus, SE, Classic). The Mac II family is not
+driver. The driver is Dayna's software and is **not included** with maxivmac:
+you have to supply the "DaynaPORT Installer" yourself (the steps are in
+[NETWORKING_TESTING.md](NETWORKING_TESTING.md)). It needs a Mac with SCSI (Plus, SE, Classic). The Mac II family is not
 supported: `--scsiN` there is refused with an error, because /DACK pseudo-DMA
 is not decoded on that path and a driver could not transfer data.
 
@@ -13,16 +15,55 @@ maxivmac --model=MacPlus --scsi4=daynaport \
          --eth=slirp,hostfwd=tcp::8080-10.0.2.15:80 --eth-mac=02:00:00:aa:bb:cc disk.hfs
 ```
 
+## Two emulated Macs on one network
+
+You need: a ROM and a System 6 disk (each Mac gets **its own copy** of the
+disk), Dayna's "DaynaPORT Installer" as an HFS floppy image (not included,
+[NETWORKING_TESTING.md](NETWORKING_TESTING.md#inputs-none-of-them-is-in-the-repository)),
+and the hub:
+
+```sh
+cmake --build bld/linux --target ethhub
+cp system.hfs mac1.hfs && cp system.hfs mac2.hfs
+bld/linux/ethhub --listen 127.0.0.1:5555 &
+
+# one terminal for each Mac
+maxivmac --model=MacSE --rom=MacSE.ROM --speed=0 --scsi4=daynaport --eth=hub:127.0.0.1:5555 mac1.hfs installer.hfs
+maxivmac --model=MacSE --rom=MacSE.ROM --speed=0 --scsi4=daynaport --eth=hub:127.0.0.1:5555 mac2.hfs installer.hfs
+```
+
+Then, inside **each** Mac:
+
+1. **Driver.** Open the installer floppy, start *Installer*, *Custom Install*,
+   tick "AppleTalk" and "DaynaPORT SCSI/Link", install and restart. This is
+   needed once per disk.
+2. **EtherTalk.** In the Chooser set AppleTalk **Active**; in Control Panel >
+   Network choose **EtherTalk**.
+3. **MacTCP, only if you need TCP/IP, and only after step 2.** With MacTCP
+   already in the System Folder the switch to EtherTalk fails for lack of
+   memory (FINDINGS F24). Keep it outside, switch, then drag it in and
+   restart. A hub has no gateway and no DHCP: give each Mac its own manual
+   address.
+
+**Speed.** Keep `--speed=0` (the speed of a real Mac): on the SE, AppleTalk
+start-up stops with "divide by zero" at anything faster (FINDINGS F41), and
+network time-outs assume a real network's pace.
+
+What is checked: one System 6 guest talking to a program on the hub
+([NETWORKING_E2E.md](NETWORKING_E2E.md)), and frames between several emulator
+network backends on a real `ethhub` (test `eth_hub_ethhub`). Two guests talking
+to each other has no automated test.
+
 ## Options
 
 | Option | Meaning |
 |--------|---------|
 | `--scsiN=daynaport[,multiframe]` / `none` | Attach (or not) a DaynaPORT at SCSI ID N, 0-6. Any ID works; the Mac is ID 7. `multiframe` packs several received frames into one READ (default: one frame per READ, like BlueSCSI; unverified against the real driver). |
-| `--eth=slirp[,hostfwd=...]` | Backend. `slirp` is user-mode NAT; `hub:HOST:PORT` joins an ethhub virtual LAN (below); `none` is a cable that is out. **Default:** `slirp` in an interactive run (when built with libslirp), `none` with `--headless` or `--dbg-script`. libslirp runs on the host clock and real sockets, so a live link would make scripted runs non-deterministic; give `--eth=slirp` explicitly to get one there (a note is printed when the default applies). |
-| `hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT` | Host-to-guest forward, TCP or `udp`; `GUESTIP` may be empty (= 10.0.2.15). `HOSTIP` is the host address to listen on, a dotted quad; **empty means 127.0.0.1**, so the forward is reachable from this machine only. `0.0.0.0` (or an interface address) exposes it to the network and prints a warning. Repeatable. |
+| `--eth=slirp[,hostfwd=...]` | Backend. A key with no value or given twice (except `hostfwd`), and `hostfwd` with a hub, are refused. `slirp` is user-mode NAT, and **the guest can reach services on the host's loopback through it** (see [What a slirp guest can reach](#what-a-slirp-guest-can-reach)); `hub[:HOST[:PORT]]` joins an ethhub virtual LAN (below; default `127.0.0.1:5555`); `none` is a cable that is out. **Default:** `slirp` in an interactive run (when built with libslirp), `none` with `--headless` or `--dbg-script`. libslirp runs on the host clock and real sockets, so a live link would make scripted runs non-deterministic; give `--eth=slirp` explicitly to get one there (a note is printed when the default applies). |
+| `hostfwd=tcp:[HOSTIP]:HOSTPORT-GUESTIP:GUESTPORT` | Port forward from the host into the guest, TCP or `udp`; `GUESTIP` may be empty (= 10.0.2.15). `HOSTIP` is the host address to listen on, a dotted quad; **empty means 127.0.0.1**, so the forward is reachable from this machine only. `0.0.0.0` (or an interface address) exposes it to the network and prints a warning. Repeatable. |
 | `--eth-mac=xx:xx:xx:xx:xx:xx` | Adapter MAC. Default `02:6d:78:76:6d:01` (locally administered); with `--eth=hub:` the default is a random `02:6d:78:xx:xx:xx`, printed at start. A guest can override it with the driver's set-MAC command. |
 | `--eth-latency=DURATION` | Minimum delay before a received frame is visible to the guest, measured on the **emulated** clock. Default `10ms`; `500us`, `1s` (at most one second); `0` or `off` disables. A unit is required. See "Receive latency" below. |
-| `--net-redir=tcp:HOST:GUESTIP:GUEST` | Older form of host forward (loopback only, no host address). Applies to `--eth=slirp` and to `--serial-a=slip`. `--slip-redir` is kept as an alias. |
+| `--net-redir=tcp:[HOSTIP:]HOSTPORT:GUESTIP:GUESTPORT` | The same port forward as `hostfwd=`, as an option of its own, so that it also works with `--serial-a=slip`. Loopback only unless `HOSTIP` is given. The old spelling `--slip-redir` still works and, as in upstream, listens on every interface. |
 | `--diag=scsi` | Trace every CDB, data record and status the target sees. |
 
 The same settings exist as `.mac` file keys: `scsi0` ... `scsi6`, `eth`,
@@ -33,99 +74,16 @@ gateway 10.0.2.2, DNS 10.0.2.3, guest 10.0.2.15. Configure MacTCP manually with
 those, or use the gateway as router; there is no DHCP-driven setup in System 6
 MacTCP.
 
-## Architecture
+## What a slirp guest can reach
 
-```
-guest driver --SCSI--> Ncr5380 --ScsiTarget--> DaynaPortTarget --EthernetBackend--> EthSlirp --> SlirpStack --> libslirp
-                                                    |                              EthNull ("none")
-                                                    +-- MAC, multicast list, statistics
-```
-
-`EthernetBackend` (`src/devices/eth_backend.h`) is the seam: `linkUp`,
-`send` (14..1514 bytes, no FCS), `peekSize`/`receive` (peek before dequeue),
-`poll` (once per emulated tick, non-blocking) and a drop counter. Backends run
-on the emulation thread and never block; start-up may be asynchronous
-(`linkUp` false then true). Each backend owns a 64-frame receive queue that
-drops the oldest frame on overflow (`FrameQueue`). `CreateEthBackend()`
-(`eth_factory.cpp`) is table driven, so another backend (a hub, a tap) is one
-table entry. Tests use `FakeEthernet` (`test/eth_fake.h`) only.
-
-`DaynaPortTarget` owns the adapter state: MAC, multicast list, receive filter,
-statistics, enable flag. Presence means "attached"; there is no probe through
-the backend.
-
-## What the target does differently from the donor
-
-The command set comes from the Mini vMac DaynaPORT fork by Mikhail Kandel
-(GPL-2.0-only), whose protocol references are BlueSCSI-v2 and the PiSCSI Dayna Port notes
-(protocol facts only; no code from either is copied here).
-Fixes, each with a test in `test/test_daynaport.cpp`:
-
-1. READ peeks the next frame's size before dequeueing. A frame that cannot
-   fit the READ's allocation length is **dropped** (counted in `rxOversize`)
-   and the READ returns the empty six-byte header. Leaving it queued behind
-   CHECK CONDITION would wedge receive: the real driver never sends REQUEST
-   SENSE and retries with the same length.
-2. A record is `[size:2][flags:4][frame+FCS:n+4]`; flag byte 5 = 0x10 on a
-   record when another frame is still queued. With the `multiframe` option
-   READ packs several records while they fit (the frame after the last one
-   that fits stays queued); by default it returns one. A lone frame is
-   byte-identical to the donor's layout. The 0x10 value is unverified
-   (PiSCSI's `e_more_data_available` may be 0x00000001).
-3. Link down is not a SCSI error: TEST UNIT READY succeeds, READ returns an
-   empty record, WRITE is dropped silently.
-4. Works at any SCSI ID.
-5. Statistics are real: GET MAC returns the MAC plus three big-endian
-   counters (alignment errors, CRC errors, frames lost = backend queue drops).
-   rx/tx/tx-dropped/filtered/oversize counts are kept in the target
-   (saturating). Frames are dequeued when a READ is built, so a READ cut short
-   by a bus reset or ABORT loses them; they are counted in `rxLost`.
-6. MAC override (`0x0C` with flag `0x40`) is accepted; `0x0D` replaces the
-   multicast list; receive filtering passes our MAC, broadcast and listed
-   multicast only.
-7. Bus reset and BUS DEVICE RESET restore the power-on state (disabled,
-   default MAC, empty multicast list, queue and sense cleared). ABORT does not.
-   Sense data lasts until the next command other than INQUIRY and REQUEST SENSE.
-
-The NCR5380 bus gained `ScsiTarget::cdbLength()` so the Dayna vendor opcode
-`0x80` is a 6-byte CDB rather than the group-4 length of 16.
-
-## What the real driver does
-
-Observed with the System 6.0.8 image with the original Dayna SCSI/Link driver
-(Network control panel, "EtherTalk Alternative"), `--scsi4=daynaport --diag=scsi`:
-
-```
-reset                                       (SCSI bus reset by the SCSI Manager, twice at boot)
-08 00 00 00 01 00   READ, 1 byte   -> CHECK CONDITION   (boot-time probe, twice; no INQUIRY at boot)
--- user chooses EtherTalk in the Network cdev --
-12 00 00 00 25 00   INQUIRY 37     -> "Dayna   SCSI/Link       2.0f"
-0E 00 00 00 00 80   ENABLE
-09 00 00 00 12 00   GET MAC (18 bytes)
-0D 00 00 00 06 00   SET MULTICAST, 6 bytes = 09:00:07:FF:FF:FF (AppleTalk)
-09 00 00 00 12 00   GET MAC
-0A 00 00 00 32 80   WRITE, framed: 4-byte header (00 32 00 00), 50-byte frame, 4-byte zero header
-08 00 00 05 F4 C0   READ 1524, polled ~every 10 ms between WRITEs; empty record (6 bytes)
-```
-
-The 50-byte frames are AppleTalk AARP probes (802.3/SNAP, `AA AA 03 00 00 00 80 F3`)
-to `09:00:07:FF:FF:FF`, followed by 42- and 69-byte frames (NBP). The switch to
-EtherTalk completes without error, with `--eth=slirp` and with `--eth=none`.
-The driver never issued REQUEST SENSE, MODE SENSE or the vendor 0x80 command in
-this session. Not exercised: receiving a real frame, multi-frame READ and MacTCP.
-
-## Timing and the wall clock
-
-REQ is asserted with zero latency; nothing is paced by the wall clock, and the
-driver worked without delays. libslirp, however, runs on the host's steady
-clock (TCP retransmit and ARP timers) while `poll()` runs once per emulated
-tick. At high `--speed` the guest runs many times faster than real time, so
-network round trips look very slow to it, MacTCP may time out and
-retransmit in bursts ("retransmit storms"), and a stalled host leaves the guest
-believing the network is gone. On the Mac SE, AppleTalk start-up needs `--speed=0` (real-time) or it bombs with
-"divide by zero" (FINDINGS F41). Keep the speed at 1x for networking until this
-is measured with MacTCP. libslirp's timers are fired from `poll()` (their
-expiry is in milliseconds on the clock `clock_get_ns()` reports in nanoseconds).
+slirp is NAT, not a firewall.  The guest can open connections to any machine the
+host can reach, **including services that listen only on the host's own
+loopback address**: the guest's 10.0.2.2 is the host's 127.0.0.1.  Development
+servers, databases and other services that trust local connections are exposed
+to whatever runs in the emulated Mac.  Run untrusted guest software with
+`--eth=none`, or on a host (or container) that has nothing on loopback.  Port
+forwards go the other way, from the host into the guest, and listen on
+127.0.0.1 unless you give a host address.
 
 ## Joining an ethhub: `--eth=hub:HOST:PORT`
 
@@ -135,9 +93,9 @@ datagram, a zero-length datagram as hello/keepalive. Start a hub, then point
 each emulator at it:
 
 ```sh
-ethhub --listen 127.0.0.1:5555 &
-maxivmac --scsi4=daynaport --eth=hub:127.0.0.1:5555 disk1.hfs
-maxivmac --scsi4=daynaport --eth=hub:127.0.0.1:5555 disk2.hfs     # another instance, same LAN
+bld/linux/ethhub --listen 127.0.0.1:5555 &      # cmake --build bld/linux --target ethhub
+maxivmac --model=MacPlus --scsi4=daynaport --eth=hub:127.0.0.1:5555 disk1.hfs
+maxivmac --model=MacPlus --scsi4=daynaport --eth=hub:127.0.0.1:5555 disk2.hfs     # another instance, same LAN
 ```
 
 - The socket is non-blocking; the emulation thread never waits. A frame is
@@ -173,7 +131,7 @@ maxivmac --scsi4=daynaport --eth=hub:127.0.0.1:5555 disk2.hfs     # another inst
   RFC 4231 HMAC vectors, key files) and the
   ctest `eth_hub_ethhub`, which (plain, then with a key) starts the real `ethhub` and runs three
   `EthHub` backends through broadcast, unicast and unknown-unicast flooding
-  (`test/eth_hub_it.cpp`, driver `test/eth_hub_it.py`; needs `MAXIVMAC_ETHHUB`).
+  (`test/eth_hub_it.cpp`; needs `MAXIVMAC_ETHHUB`).
 - `--eth-latency` applies to hub frames too (default 10 ms of emulated time).
   Frames are collected once per emulated tick, so a hub frame reaches the
   guest up to one tick (1/60 s) after it arrives at the socket.
@@ -192,7 +150,8 @@ exchange). A real LAN never answers within microseconds either.
 `EthernetBackend`. It time-stamps each received frame when it first sees it
 (right after every `send()`, and in `poll()`) and shows it to the target only
 `--eth-latency` later. The clock is the emulator's cycle counter
-(`g_ict.getCurrent()`), so the delay is guest time: deterministic for a given
+(`g_ict.getCurrent()`), so the delay is emulated CPU time (script time,
+[SCRIPTING.md](SCRIPTING.md#script-time-and-guest-time)): deterministic for a given
 emulated run, independent of `--speed`, of the host clock and of how often the
 driver polls. Frame order is kept and the held queue is bounded like every
 backend's queue (64 frames, drop-oldest, counted in the lost-frames statistic).
@@ -227,7 +186,108 @@ of the classic TCP/IP tools.
 - The multi-frame flag value (0x10 in the last flag byte) follows the
   BlueSCSI/PiSCSI protocol notes and has not been checked against the Dayna
   driver with more than one frame pending; hence packing is opt-in.
-- Two DaynaPORTs (`--scsi3=daynaport --scsi4=daynaport`) each get their own
-  slirp instance with the same addressing, MAC and host forwards: the second
-  adapter's forwards fail to bind (a warning is printed) and the two guests
-  would share the 10.0.2.15 address. Use `--eth=none` on one of them.
+- Two DaynaPORTs in one Mac (`--scsi3=daynaport --scsi4=daynaport`) each get
+  their own slirp instance with the same addressing, MAC and port forwards
+  (`--eth` is for the whole machine). With a `hostfwd` the second cannot bind
+  and the emulator ends with status 3. Use one adapter.
+
+## For maintainers
+
+### Architecture
+
+```
+guest driver --SCSI--> Ncr5380 --ScsiTarget--> DaynaPortTarget --EthernetBackend--> EthSlirp --> SlirpStack --> libslirp
+                                                    |                              EthNull ("none")
+                                                    +-- MAC, multicast list, statistics
+```
+
+`EthernetBackend` (`src/devices/eth_backend.h`) is the seam: `linkUp`,
+`send` (14..1514 bytes, no FCS), `peekSize`/`receive` (peek before dequeue),
+`poll` (once per emulated tick, non-blocking) and a drop counter. Backends run
+on the emulation thread and never block; start-up may be asynchronous
+(`linkUp` false then true). Each backend owns a 64-frame receive queue that
+drops the oldest frame on overflow (`FrameQueue`). `CreateEthBackend()`
+(`eth_factory.cpp`) is table driven, so another backend (a hub, a tap) is one
+table entry. Tests use `FakeEthernet` (`test/eth_fake.h`) only.
+
+`DaynaPortTarget` owns the adapter state: MAC, multicast list, receive filter,
+statistics, enable flag. Presence means "attached"; there is no probe through
+the backend.
+
+### What the target does differently from the donor
+
+The command set comes from the Mini vMac DaynaPORT fork by Mikhail Kandel
+(GPL-2.0-only), whose protocol references are BlueSCSI-v2 and the PiSCSI Dayna Port notes
+(protocol facts only; no code from either is copied here).
+Fixes, each with a test in `test/test_daynaport.cpp`:
+
+1. READ peeks the next frame's size before dequeueing. A frame that cannot
+   fit the READ's allocation length is **dropped** (counted in `rxOversize`)
+   and the READ returns the empty six-byte header. Leaving it queued behind
+   CHECK CONDITION would wedge receive: the real driver never sends REQUEST
+   SENSE and retries with the same length.
+2. A record is `[size:2][flags:4][frame+FCS:n+4]`; flag byte 5 = 0x10 on a
+   record when another frame is still queued. With the `multiframe` option
+   READ packs several records while they fit (the frame after the last one
+   that fits stays queued); by default it returns one. A lone frame is
+   byte-identical to the donor's layout. The 0x10 value is unverified
+   (PiSCSI's `e_more_data_available` may be 0x00000001).
+3. Link down is not a SCSI error: TEST UNIT READY succeeds, READ returns an
+   empty record, WRITE is dropped silently.
+4. Works at any SCSI ID.
+5. Statistics are real: GET MAC returns the MAC plus three big-endian
+   counters (alignment errors, CRC errors, frames lost = backend queue drops).
+   rx/tx/tx-dropped/filtered/oversize counts are kept in the target
+   (saturating). Frames are dequeued when a READ is built, so a READ cut short
+   by a bus reset or ABORT loses them; they are counted in `rxLost`.
+6. MAC override (`0x0C` with flag `0x40`) is accepted; `0x0D` replaces the
+   multicast list; receive filtering passes our MAC, broadcast and listed
+   multicast only.
+7. Bus reset and BUS DEVICE RESET restore the power-on state (disabled,
+   default MAC, empty multicast list, queue and sense cleared, including frames
+   still held back by `--eth-latency`; ENABLE and disable discard them too).
+   ABORT does not.
+   Sense data lasts until the next command other than INQUIRY and REQUEST SENSE.
+
+The NCR5380 bus gained `ScsiTarget::cdbLength()` so the Dayna vendor opcode
+`0x80` is a 6-byte CDB rather than the group-4 length of 16.
+
+### What the real driver does
+
+Observed with the System 6.0.8 image with the original Dayna SCSI/Link driver
+(Network control panel, "EtherTalk Alternative"), `--scsi4=daynaport --diag=scsi`:
+
+```
+reset                                       (SCSI bus reset by the SCSI Manager, twice at boot)
+08 00 00 00 01 00   READ, 1 byte   -> CHECK CONDITION   (boot-time probe, twice; no INQUIRY at boot)
+-- user chooses EtherTalk in the Network cdev --
+12 00 00 00 25 00   INQUIRY 37     -> "Dayna   SCSI/Link       2.0f"
+0E 00 00 00 00 80   ENABLE
+09 00 00 00 12 00   GET MAC (18 bytes)
+0D 00 00 00 06 00   SET MULTICAST, 6 bytes = 09:00:07:FF:FF:FF (AppleTalk)
+09 00 00 00 12 00   GET MAC
+0A 00 00 00 32 80   WRITE, framed: 4-byte header (00 32 00 00), 50-byte frame, 4-byte zero header
+08 00 00 05 F4 C0   READ 1524, polled ~every 10 ms between WRITEs; empty record (6 bytes)
+```
+
+The 50-byte frames are AppleTalk AARP probes (802.3/SNAP, `AA AA 03 00 00 00 80 F3`)
+to `09:00:07:FF:FF:FF`, followed by 42- and 69-byte frames (NBP). The switch to
+EtherTalk completes without error, with `--eth=slirp` and with `--eth=none`.
+The driver never issued REQUEST SENSE, MODE SENSE or the vendor 0x80 command in
+this session, which did not exercise receiving a real frame, multi-frame READ or
+MacTCP (for MacTCP see [NETWORKING_TESTING.md](NETWORKING_TESTING.md)).
+
+### Timing and the wall clock
+
+REQ is asserted with zero latency; nothing is paced by the wall clock, and the
+driver worked without delays. libslirp, however, runs on the host's steady
+clock (TCP retransmit and ARP timers) while `poll()` runs once per emulated
+tick. At high `--speed` the guest runs many times faster than real time, so
+network round trips look very slow to it, MacTCP may time out and
+retransmit in bursts ("retransmit storms"), and a stalled host leaves the guest
+believing the network is gone. On the Mac SE, AppleTalk start-up needs `--speed=0` (real-time) or it bombs with
+"divide by zero" (FINDINGS F41). The MacTCP ping of
+[NETWORKING_TESTING.md](NETWORKING_TESTING.md) passes on the Plus at maximum
+speed; a TCP connection at high speed has not been measured, so use 1x if one
+stalls or repeats itself. libslirp's timers are fired from `poll()` (their
+expiry is in milliseconds on the clock `clock_get_ns()` reports in nanoseconds).

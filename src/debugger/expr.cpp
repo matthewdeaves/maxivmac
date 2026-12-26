@@ -12,6 +12,8 @@
 */
 
 #include "debugger/expr.h"
+
+#include <cstdio>
 #include "debugger/symbols.h"
 
 #include <cctype>
@@ -36,7 +38,14 @@ static std::string_view ReadWord(std::string_view text, int &pos)
 	return text.substr(start, pos - start);
 }
 
-static bool ParseHex(std::string_view hex, uint32_t &outVal)
+/* A number too large for 32 bits is refused, not cut to its low digits. */
+static bool TooLarge(std::string_view text, std::string &outErr)
+{
+	outErr = "the number does not fit 32 bits: '" + std::string(text) + "'";
+	return false;
+}
+
+static bool ParseHex(std::string_view hex, uint32_t &outVal, std::string &outErr)
 {
 	if (hex.empty()) return false;
 	uint32_t val = 0;
@@ -51,20 +60,23 @@ static bool ParseHex(std::string_view hex, uint32_t &outVal)
 			digit = 10 + (c - 'A');
 		else
 			return false;
+		if (val > UINT32_MAX >> 4) return TooLarge(hex, outErr);
 		val = (val << 4) | digit;
 	}
 	outVal = val;
 	return true;
 }
 
-static bool ParseDecimal(std::string_view dec, uint32_t &outVal)
+static bool ParseDecimal(std::string_view dec, uint32_t &outVal, std::string &outErr)
 {
 	if (dec.empty()) return false;
 	uint32_t val = 0;
 	for (char c : dec)
 	{
 		if (c < '0' || c > '9') return false;
-		val = val * 10 + (c - '0');
+		const uint32_t d = static_cast<uint32_t>(c - '0');
+		if (val > (UINT32_MAX - d) / 10) return TooLarge(dec, outErr);
+		val = val * 10 + d;
 	}
 	outVal = val;
 	return true;
@@ -79,6 +91,36 @@ static bool CIEqual(std::string_view a, std::string_view b)
 			std::tolower(static_cast<unsigned char>(b[i])))
 			return false;
 	}
+	return true;
+}
+
+/* The size a ".b", ".w" or ".l" after a dereference asks for, stepping over it; else 4. */
+static uint32_t SizeSuffix(std::string_view text, int &pos)
+{
+	if (pos + 1 >= static_cast<int>(text.size()) || text[pos] != '.') return 4;
+	const int sz = std::tolower(static_cast<unsigned char>(text[pos + 1]));
+	if (sz != 'b' && sz != 'w' && sz != 'l') return 4;
+	pos += 2;
+	return sz == 'b' ? 1 : sz == 'w' ? 2 : 4;
+}
+
+/* What `size` bytes at addr hold; 0 without a reader, an error where they are not memory. */
+static bool Deref(const ExprContext &ctx, uint32_t addr, uint32_t size, uint32_t &outVal,
+				  std::string &outErr)
+{
+	if (ctx.readable && !ctx.readable(addr, size))
+	{
+		char where[16];
+		std::snprintf(where, sizeof(where), "$%08X", addr);
+		outErr = std::string("not memory: ") + where;
+		return false;
+	}
+	if (size == 1)
+		outVal = ctx.readByte ? ctx.readByte(addr) : 0;
+	else if (size == 2)
+		outVal = ctx.readWord ? ctx.readWord(addr) : 0;
+	else
+		outVal = ctx.readLong ? ctx.readLong(addr) : 0;
 	return true;
 }
 
@@ -122,33 +164,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 		}
 		++pos;
 
-		/* Check for size suffix: .b, .w, .l */
-		if (pos + 1 < static_cast<int>(text.size()) && text[pos] == '.')
-		{
-			char sz = std::tolower(static_cast<unsigned char>(text[pos + 1]));
-			if (sz == 'b')
-			{
-				pos += 2;
-				outVal = ctx.readByte ? ctx.readByte(addr) : 0;
-				return true;
-			}
-			else if (sz == 'w')
-			{
-				pos += 2;
-				outVal = ctx.readWord ? ctx.readWord(addr) : 0;
-				return true;
-			}
-			else if (sz == 'l')
-			{
-				pos += 2;
-				/* fall through to readLong below */
-			}
-		}
-		if (ctx.readLong)
-			outVal = ctx.readLong(addr);
-		else
-			outVal = 0;
-		return true;
+		return Deref(ctx, addr, SizeSuffix(text, pos), outVal, outErr);
 	}
 
 	/* $ hex literal */
@@ -164,7 +180,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 			outErr = "expected hex digits after '$'";
 			return false;
 		}
-		return ParseHex(text.substr(start, pos - start), outVal);
+		return ParseHex(text.substr(start, pos - start), outVal, outErr);
 	}
 
 	/* 0x hex literal */
@@ -181,7 +197,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 			outErr = "expected hex digits after '0x'";
 			return false;
 		}
-		return ParseHex(text.substr(start, pos - start), outVal);
+		return ParseHex(text.substr(start, pos - start), outVal, outErr);
 	}
 
 	/* Pure decimal */
@@ -191,7 +207,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 		while (pos < static_cast<int>(text.size()) &&
 			   std::isdigit(static_cast<unsigned char>(text[pos])))
 			++pos;
-		return ParseDecimal(text.substr(start, pos - start), outVal);
+		return ParseDecimal(text.substr(start, pos - start), outVal, outErr);
 	}
 
 	/* Word: register name or symbol */

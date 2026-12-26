@@ -8,7 +8,7 @@
 
 TEST_CASE("key plan: a plain key keeps the legacy timing at the default hold")
 {
-	auto p = PlanKeyPress(0, MKC_Return, kKeyDefaultHold);
+	auto p = PlanKeyPress(0, MKC_Return, 80000);
 	REQUIRE(p.size() == 2);
 	CHECK(p[0].key == MKC_Return);
 	CHECK(p[0].down);

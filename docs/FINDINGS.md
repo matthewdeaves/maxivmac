@@ -460,9 +460,8 @@ commit on `fix/static-findings`.
 - **Status:** fixed after reading the shift code (both sets are written with
   the same values, so the change only matters in the overwritten case, which
   is the bug). All six goldens verify unchanged, which says the golden runs do
-  not hit the case; there is **no test that exercises it directly** (the CPU
-  core is not linked into `tests`). Worth a CPU-level test if one is ever
-  built.
+  not hit the case. Tested by `test/scripts/xflag_lazy.dbg`, which runs a few
+  instructions in the emulator (`test/run_script_tests.sh`).
 
 ### F31. Debugger number/duration parsers wrapped or kept garbage
 
@@ -495,14 +494,16 @@ commit on `fix/static-findings`.
 - **Symptom:** the guest's 32-bit request count sized a `std::vector` (up to
   4 GiB) on the host.
 - **Status:** fixed: one call transfers at most 64 MiB; the short count is
-  returned in the reply like any short read/write. Not covered by a test (the
-  extfs glue needs a running guest).
+  returned in the reply like any short read/write. The limit and the body of
+  both calls are in `src/core/extfs_limits.h`, tested in
+  `test/test_extfs_limits.cpp` with a guest that asks for 4 GiB; the glue only
+  finds the volume and hands over the guest's memory.
 
 ### F35. `extn_clip` printf-style formatting took guest-sized widths
 
-- **Status:** fixed: a run of more than 2 digits in a flag/width/precision is
-  dropped (`%.2000000000x` took seconds). Consequence: widths above 99 are not
-  honoured. No test (the glue needs a running guest).
+- **Status:** fixed: digits past the third in a width or precision are
+  dropped (`%.2000000000x` took seconds), so no width above 999 is honoured.
+  Unit tested in `test/test_guest_log_format.cpp`.
 
 ### F36. `CpuSnapshot` reserved field was uninitialised
 
@@ -516,7 +517,7 @@ commit on `fix/static-findings`.
 
 - `--speed=` / `--scale=` (and the two-argument forms) used `atoi`: `abc` and
   out-of-range numbers were silently taken. Now whole-string, range-checked
-  (speed 0..5, scale 1..16), with a warning and the default on error.
+  (speed 0..5, scale 1..16); a bad value ends the run with exit status 2.
 - Missing `<cerrno>` / `<array>` includes added (they compiled by accident).
 - `test/debugger_smoke.sh` removed `/tmp/maxivmac-dbg-*.sock`, i.e. the sockets
   of every other running emulator; it now removes only its own.
@@ -546,8 +547,8 @@ commit on `fix/static-findings`.
 
 ### F40. Static analysis tooling and what is left
 
-- **Status:** `tools/static-analysis.sh` runs clang-tidy, cppcheck, shellcheck,
-  ruff and lizard against a ratcheted baseline; configs are the root, `src/`,
+- **Status:** `tools/static-analysis.sh` runs clang-tidy, cppcheck, and
+  shellcheck against a ratcheted baseline; configs are the root, `src/`,
   `src/cpu/` and `test/` `.clang-tidy` files and `tools/cppcheck.suppressions`.
   See `docs/STATIC_ANALYSIS.md`.
 - **Left open** (counts are in the baseline): the clang-tidy and cppcheck
@@ -601,8 +602,9 @@ command mix are the same as on the Plus.
 - **Status:** fixed. `CustomReset()` calls `Sony_RestoreStartupDisks()` on those
   models (an image that is still inserted is skipped), and `SonyDevice::reset()`
   forgets the mount state so a still-inserted image is offered to the reopened
-  driver as a pending insert again. The second part is by reasoning, not by a
-  test of its own: in the observed case the Finder had ejected the images.
+  driver as a pending insert again. The second part is covered by "a reset with
+  the disk still in boots from it again" (`test/scripts/reset_inserted_disk.dbg`,
+  Mac II), which ends at the "?" without it.
   Covered by `test/run_script_tests.sh` ("Mac SE: Restart boots from the same
   disk again", skipped without `MAXIVMAC_TEST_ROM_SE` / `data/roms/MacSE.ROM`);
   the unfixed build times out there.
@@ -611,7 +613,7 @@ command mix are the same as on the Plus.
 ## 2026-10: ethhub hardening
 
 Follow-up to F15 and the static-analysis review of `tools/ethhub/ethhub.c`.
-Each item has tests in `tools/ethhub/test/test_ethhub.py` (written first; they
+Each item has tests in `tools/ethhub/test/test_ethhub.c` (written first; they
 fail against the old hub) and `test/test_eth_hub.cpp`.
 
 ### F43. ethhub tables: linear scans, and a hello flood could lock the client table
@@ -689,7 +691,7 @@ fail against the old hub) and `test/test_eth_hub.cpp`.
 ### F47. ethhub review round: pinning bypass, trunks, replay, hellos on the emulation tick
 
 An independent review of F43 to F46 found these; all fixed, each with tests in
-`tools/ethhub/test/test_ethhub.py` and `test/test_eth_hub.cpp`.
+`tools/ethhub/test/test_ethhub.c` and `test/test_eth_hub.cpp`.
 
 - **MAC pinning could be bypassed and then used to lock a victim out.** A full
   MAC table evicted the LRU entry whatever its owner; ~1000 frames with random

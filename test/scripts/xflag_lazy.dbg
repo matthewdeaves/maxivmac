@@ -1,0 +1,36 @@
+# The X flag is evaluated lazily, from its own copy of the shift's operands
+# (FINDINGS F30).  A later instruction that sets the other flags but not X must
+# not change it: ASR or ASL, then CMP, then ADDX.L D4,D3 with D3 = D4 = 0 leaves
+# X in D3.  The code is poked into RAM and entered through the level 1 interrupt
+# vector (the next vertical blank); no system is needed.
+set default-timeout 60s
+wait for 30s
+
+# move #$2700,sr
+set *$100000.l = $46FC2700
+#   moveq #1,d1 ; moveq #0,d2
+set *$100004.l = $72017400
+#   moveq #0,d4 ; moveq #0,d3
+set *$100008.l = $78007600
+#   moveq #1,d0 ; asr.l #1,d0     (bit 0 goes to X)
+set *$10000C.l = $7001E280
+#   cmp.l d1,d2 ; addx.l d4,d3
+set *$100010.l = $B481D784
+#   move.l d3,$100100
+set *$100014.l = $23C30010
+#   ; moveq #1,d0
+set *$100018.l = $01007001
+#   ror.l #1,d0 ; asl.l #1,d0    (bit 31 goes to X)
+set *$10001C.l = $E298E380
+#   moveq #0,d3 ; cmp.l d1,d2
+set *$100020.l = $7600B481
+#   addx.l d4,d3 ; move.l d3,$100104
+set *$100024.l = $D78423C3
+set *$100028.l = $00100104
+#   bra to itself
+set *$10002C.w = $60FE
+set *$64.l = $00100000
+
+wait $10002C 5s
+log "X after ASR, then after ASL"
+x/4xw $100100

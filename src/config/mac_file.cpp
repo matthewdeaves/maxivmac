@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -33,124 +34,6 @@ static std::string_view trim(std::string_view s)
 	while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
 		s.remove_suffix(1);
 	return s;
-}
-
-// Parse RAM size: "4M", "8M" etc. Returns MB or 0 on error.
-static uint32_t parseRamSpec(std::string_view val, std::string &errorOut)
-{
-	if (val.empty())
-	{
-		errorOut = "empty RAM value";
-		return 0;
-	}
-
-	// Strip trailing whitespace
-	val = trim(val);
-
-	char suffix = val.back();
-	bool hasMB = (suffix == 'M' || suffix == 'm');
-	bool hasKB = (suffix == 'K' || suffix == 'k');
-
-	if (!hasMB && !hasKB)
-	{
-		errorOut = "RAM size must end with M or K";
-		return 0;
-	}
-
-	std::string_view digits = val.substr(0, val.size() - 1);
-	if (digits.empty())
-	{
-		errorOut = "RAM size has no numeric value";
-		return 0;
-	}
-
-	unsigned long n = 0;
-	for (char c : digits)
-	{
-		if (!std::isdigit(static_cast<unsigned char>(c)))
-		{
-			errorOut = "RAM size contains non-digit";
-			return 0;
-		}
-		n = n * 10 + (c - '0');
-	}
-
-	if (hasMB) return static_cast<uint32_t>(n);
-
-	// KB: v1.0 only supports MB granularity
-	if (n % 1024 != 0)
-	{
-		errorOut = "sub-MB RAM sizes not supported (use whole MB)";
-		return 0;
-	}
-	return static_cast<uint32_t>(n / 1024);
-}
-
-// Parse screen spec: "640x480x8" → W, H, depth (log2 bpp)
-static bool parseScreenSpec(std::string_view val, uint16_t &w, uint16_t &h, uint8_t &depth,
-							std::string &errorOut)
-{
-	unsigned int tw = 0, th = 0, td = 0;
-	// manual parse since string_view doesn't work with sscanf easily
-	std::string s(val);
-	if (sscanf(s.c_str(), "%ux%ux%u", &tw, &th, &td) == 3)
-	{
-		if (td == 0 || (td & (td - 1)) != 0 || td > 32)
-		{
-			errorOut = "invalid bit depth: must be 1, 2, 4, 8, 16, or 32";
-			return false;
-		}
-		w = static_cast<uint16_t>(tw);
-		h = static_cast<uint16_t>(th);
-		uint8_t d = 0;
-		unsigned int bits = td;
-		while (bits > 1)
-		{
-			bits >>= 1;
-			d++;
-		}
-		depth = d;
-		return true;
-	}
-	errorOut = "invalid screen spec (expected WxHxD)";
-	return false;
-}
-
-// Parse speed spec: "1x", "2x", "4x", "8x", "16x", "32x", "max", or raw 0-5.
-// Returns the g_speedValue shift count, or -1 on error.
-static int parseSpeedSpec(std::string_view val, std::string &errorOut)
-{
-	struct
-	{
-		const char *label;
-		int value;
-	} presets[] = {
-		{"1x", 0}, {"2x", 1}, {"4x", 2}, {"8x", 3}, {"16x", 4}, {"32x", 5}, {"max", -2},
-	};
-	std::string lower;
-	for (char c : val)
-		lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	for (const auto &p : presets)
-		if (lower == p.label) return (p.value == -2) ? 255 : p.value;
-
-	// Try raw integer
-	if (!val.empty() && std::isdigit(static_cast<unsigned char>(val[0])))
-	{
-		int n = 0;
-		for (char c : val)
-		{
-			if (!std::isdigit(static_cast<unsigned char>(c)))
-			{
-				n = -1;
-				break;
-			}
-			n = n * 10 + (c - '0');
-		}
-		if (n >= 0 && n <= 5) return n;
-	}
-
-	errorOut = "invalid speed (expected 1x, 2x, 4x, 8x, 16x, 32x, or max)";
-	return -1;
 }
 
 // Parse booleans: true/false, yes/no, on/off, or 1/0.
@@ -175,6 +58,15 @@ static bool parseBoolSpec(std::string_view val, bool &outValue, std::string &err
 	return false;
 }
 
+/* The command line option that a .mac key stands for, if it is one */
+static const LaunchOption *FindMacOption(std::string_view key)
+{
+	for (const auto &o : LaunchOptions())
+		// cppcheck-suppress returnDanglingLifetime ; the span views a static table
+		if (o.macKey && key == o.macKey) return &o;
+	return nullptr;
+}
+
 bool ParseMacFileFromString(std::string_view content, std::string_view path, MacFileEntry &out,
 							std::string &errorOut)
 {
@@ -187,8 +79,8 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 	std::istringstream stream(contentStr);
 	std::string line;
 	int lineNum = 0;
-	bool hasName = false;
-	bool hasModel = false;
+	std::set<std::string> keys;
+	LaunchConfig launch;
 
 	while (std::getline(stream, line))
 	{
@@ -209,122 +101,78 @@ bool ParseMacFileFromString(std::string_view content, std::string_view path, Mac
 			return false;
 		}
 
+		const std::string at = std::string(path) + ":" + std::to_string(lineNum) + ": ";
 		auto key = trim(trimmed.substr(0, eqPos));
 		auto val = trim(trimmed.substr(eqPos + 1));
 
-		if (key == "name")
+		/* A key without a value, or given a second time, would be dropped
+		   without a word.  disk is a list, as are the options that repeat. */
+		const LaunchOption *opt = FindMacOption(key);
+		const bool isList = key == "disk" || (opt && opt->kind == OptionKind::Repeated);
+		const bool doubled = !isList && !keys.insert(std::string(key)).second;
+		if (doubled || (val.empty() && key != "description"))
 		{
+			errorOut = at + std::string(key) + (doubled ? " is given twice" : " has no value");
+			return false;
+		}
+
+		/* The launch settings are the command line's options, read by the same
+		   code; the rest describe the entry itself. */
+		if (opt)
+		{
+			if (!opt->set(launch, std::string(val), errorOut))
+			{
+				errorOut = at + errorOut;
+				return false;
+			}
+		}
+		else if (key == "name")
 			out.name = std::string(val);
-			hasName = true;
-		}
 		else if (key == "description")
-		{
 			out.description = std::string(val);
-		}
+		else if (key == "page")
+			out.page = std::string(val);
+		else if (key == "icon")
+			out.iconPath = std::string(val);
+		else if (key == "disk")
+			out.disks.emplace_back(val);
 		else if (key == "active")
 		{
 			if (!parseBoolSpec(val, out.active, errorOut))
 			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
-				return false;
-			}
-		}
-		else if (key == "page")
-		{
-			out.page = std::string(val);
-			if (out.page.empty())
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) +
-						   ": page must not be empty";
-				return false;
-			}
-		}
-		else if (key == "model")
-		{
-			if (!ParseModelName(std::string(val), out.model))
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": unknown model '" +
-						   std::string(val) + "'";
-				return false;
-			}
-			hasModel = true;
-		}
-		else if (key == "disk")
-		{
-			out.disks.push_back(std::string(val));
-		}
-		else if (key == "shared")
-		{
-			out.sharedDirs.push_back(std::string(val));
-		}
-		else if (key == "serial-a")
-		{
-			out.serialA = std::string(val);
-		}
-		else if (key.size() == 5 && key.substr(0, 4) == "scsi" && key[4] >= '0' && key[4] <= '6')
-		{
-			out.scsiTargets[key[4] - '0'] = std::string(val);
-		}
-		else if (key == "eth")
-		{
-			out.eth = std::string(val);
-		}
-		else if (key == "eth-mac")
-		{
-			out.ethMac = std::string(val);
-		}
-		else if (key == "eth-latency")
-		{
-			out.ethLatency = std::string(val);
-		}
-		else if (key == "net-redir")
-		{
-			out.netRedirs.push_back(std::string(val));
-		}
-		else if (key == "ram")
-		{
-			out.ramOverrideMB = parseRamSpec(val, errorOut);
-			if (!errorOut.empty())
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
-				return false;
-			}
-		}
-		else if (key == "screen")
-		{
-			if (!parseScreenSpec(val, out.screenW, out.screenH, out.screenDepth, errorOut))
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
-				return false;
-			}
-		}
-		else if (key == "icon")
-		{
-			out.iconPath = std::string(val);
-		}
-		else if (key == "speed")
-		{
-			out.speed = parseSpeedSpec(val, errorOut);
-			if (!errorOut.empty())
-			{
-				errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": " + errorOut;
+				errorOut = at + errorOut;
 				return false;
 			}
 		}
 		else
 		{
-			errorOut = std::string(path) + ":" + std::to_string(lineNum) + ": unknown key '" +
-					   std::string(key) + "'";
+			errorOut = at + "unknown key '" + std::string(key) + "'";
 			return false;
 		}
 	}
 
-	if (!hasName)
+	out.model = launch.model;
+	out.sharedDirs = launch.sharedDirs;
+	out.serialA = launch.serialA;
+	out.scsiTargets = launch.scsiTargets;
+	out.eth = launch.eth;
+	out.ethMac = launch.ethMac;
+	out.ethLatency = launch.ethLatency;
+	out.netRedirs = launch.netRedirs;
+	out.ramOverrideMB = launch.ramMB;
+	out.screenW = launch.screenW;
+	out.screenH = launch.screenH;
+	// a .mac entry without a depth has always meant 1 bpp
+	if (launch.screenDepth != LaunchConfig::kScreenDepthDefault)
+		out.screenDepth = launch.screenDepth;
+	out.speed = launch.speed;
+
+	if (out.name.empty())
 	{
 		errorOut = std::string(path) + ": missing required field 'name'";
 		return false;
 	}
-	if (!hasModel)
+	if (!launch.modelExplicit)
 	{
 		errorOut = std::string(path) + ": missing required field 'model'";
 		return false;
@@ -415,7 +263,10 @@ void ValidateMacEntry(MacFileEntry &entry, std::string_view dataDir)
 	std::string romPath = std::string(dataDir) + "/roms/" + std::string(def->rom.filename);
 	if (!fs::exists(romPath))
 	{
-		entry.validationError = "ROM missing: " + std::string(def->rom.filename);
+		entry.validationError = "ROM missing: " + std::string(def->rom.filename) +
+								" (a .mac file takes it from " +
+								(dataDir.empty() ? std::string("data") : std::string(dataDir)) +
+								"/roms/)";
 		return;
 	}
 	entry.romPath = romPath;

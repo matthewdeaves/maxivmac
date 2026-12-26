@@ -28,6 +28,7 @@ public:
 	   The old init() is equivalent to initPlatform() + initMachine(). */
 	bool initPlatform(int argc, char **argv);
 	bool initMachine();
+	bool loadRom();
 
 	bool isMachineInited() const { return machineInited_; }
 	bool isRomLoaded() const { return romLoaded_; }

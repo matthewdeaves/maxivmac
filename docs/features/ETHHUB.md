@@ -223,7 +223,7 @@ endpoints (with `--allow`, on loopback or a trusted segment) that joins the keye
 hub K: `ethhub --connect K:5555 --connect-key FILE` (U sends K a keyed hello with
 that key; K sends U frames as to any client). K lists U with `--trunk U:port` if
 U carries many MACs or a lot of traffic; U's endpoints are then as exposed as
-U is. Tested in `test_ethhub.py` (`test_unkeyed_hub_reaches_keyed_hub_with_connect_key`).
+U is. Tested in `test_ethhub.c` (`unkeyed_hub_reaches_keyed_hub_with_connect_key`).
 
 ### Security
 
@@ -243,14 +243,15 @@ macOS and Linux.
 ## Build and test
 
 - CMake: `-DMAXIVMAC_ETHHUB=ON` (default on UNIX) adds targets `ethhub` and
-  `ethhub-asan`; `ctest -R ethhub` runs `tools/ethhub/test/test_ethhub.py`
-  against the ASan/UBSan binary (about 45 s; includes registration, flooding,
+  `ethhub-tests`; `ctest -R ethhub` builds and runs it: `tools/ethhub/test/test_ethhub.c`
+  compiles the hub into the test program, under ASan/UBSan, and runs eight tests
+  at a time (includes includes registration, flooding,
   unicast, ageing, size limits, table bounds and LRU, MAC pinning, rate and
   flood caps, client eviction, the per-IP cap, authentication, pcap, uplink,
   the loopback default and `--allow`, a 6000-datagram random fuzz).
 - Standalone: `make -C tools/ethhub` (add `SAN=1` for sanitizers), or just
   `cc -std=c11 -O2 -o ethhub tools/ethhub/ethhub.c`.
-- Manual: `python3 -I tools/ethhub/test/test_ethhub.py ./ethhub`.
+- One test or a few: `bld/linux/ethhub-tests keyed` runs those whose name holds `keyed`.
 
 ## Docker peer (`docker/ethhub-peer/`)
 
@@ -262,7 +263,7 @@ docker/ethhub-peer/build.sh                       # builds image "ethhub-peer" (
 docker run --rm --cap-add NET_ADMIN --device /dev/net/tun \
     -p 127.0.0.1:5555:5555/udp ethhub-peer        # default peer: netecho serve 7000
 docker run ... ethhub-peer <your peer command>    # any other peer
-docker/ethhub-peer/selftest.sh                    # the proofs below, end to end
+docker/ethhub-peer/selftest.sh                    # ARP, ping, UDP broadcast and TCP, end to end
 ```
 
 Environment: `ETHHUB_IP` (default `10.88.0.10/24`), `ETHHUB_MAC` (default
@@ -288,36 +289,10 @@ out, e.g. for a peer that needs raw sockets; `docker exec` still gives root).
 - `selftest.sh` runs everything on a private Docker network, so it does not
   depend on host UDP port forwarding.
 
-### How PeerTalk will plug in
-
-PeerTalk's `docker/Dockerfile.posix` is a plain
-`ubuntu:22.04` build/test image (build-essential, python, lcov, cppcheck; code
-mounted at `/workspace`, `CMD /bin/bash`); it has no networking set-up. The
-PeerTalk peer image will be a new image that adds `iproute2`, builds
-`ethhub.c` with `cc` (do not copy the Alpine/musl binary into a glibc image),
-copies `docker/ethhub-peer/entrypoint.sh`, sets it as `ENTRYPOINT`, and uses
-the PeerTalk POSIX peer binary as `CMD`. The entrypoint gives the peer a
-`tap0` interface and an address on 10.88.0.0/24; PeerTalk's UDP broadcast
-discovery (to 10.88.0.255) and TCP then work between that peer and any
-emulator joined to the hub.
-
-## Proofs run (Colima/Docker 29.5.2, Linux VM, aarch64)
-
-From `selftest.sh` (fake client 02:00:00:00:00:20 / 10.88.0.30 in a container
-on the same Docker network as the hub container):
-
-```
-ARP reply: 10.88.0.10 is-at 02:00:00:00:00:0a
-ICMP echo reply from 10.88.0.10, 61 bytes, 0.1 ms
-UDP reply from 10.88.0.10:7000 -> b'ack:hello-bcast'     (broadcast to 10.88.0.255:7000)
-echo: hello-tcp                                          (TCP 10.88.0.20 -> 10.88.0.10)
-64 bytes from 10.88.0.10: seq=0 ttl=64 time=1.110 ms     (ping, container 2 -> container 1)
-```
-
 ## Limits and caveats
 
 - **Abuse limits** (measured against the hub on loopback with scripts before
-  the hardening; each is now covered by a test in `test_ethhub.py`):
+  the hardening; each is now covered by a test in `test_ethhub.c`):
   - *Client table exhaustion* (64 hellos from 64 source ports filled the table
     until `--client-timeout`): idle clients are evicted, one IP is capped at
     `--max-per-ip`. Still possible: a flood of hellos from many *source IPs*
@@ -340,17 +315,10 @@ echo: hello-tcp                                          (TCP 10.88.0.20 -> 10.8
   NAT address/port; replies go back to it, which works while the mapping is
   alive. Send a keepalive periodically so the mapping and the hub entry both
   survive.
-- **Docker UDP port publishing on this machine (Colima, `portForwarder:
-  ssh`)**: published TCP ports work from the macOS host, **published UDP
-  ports do not**: a datagram sent from the macOS host to
-  `127.0.0.1:5555` never reaches the container (hub logged no client), while
-  the same datagram sent from inside the Linux VM does. This is the SSH
-  forwarder, which does not carry UDP; Colima's `--port-forwarder grpc` or
-  `--network-address` (and Docker Desktop, which forwards UDP) are the ways
-  around it. I did not change the user's Colima configuration, so a
-  **host-to-container run of the fake client was not performed**; the proofs
-  above run the client in a container on the same network instead.
-- Also with Docker Desktop/Colima there is no route from the macOS host to
+- **Docker UDP port publishing** does not carry UDP with every forwarder (some
+  macOS Docker VMs forward TCP only). If a host client never appears in the
+  hub's log, run it in a container on the same Docker network instead.
+- On macOS there is no route from the macOS host to
   container IPs, so only the published UDP port is reachable from outside.
 - The TAP interface keeps an IPv6 link-local address (the sysctl to remove it
   is not writable in the container), so a little IPv6 ND/MLD traffic floods

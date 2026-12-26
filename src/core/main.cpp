@@ -3,6 +3,7 @@
 */
 
 #include "core/common.h"
+#include "cpu/debug_read.h"
 
 #include "devices/via.h"
 #include "devices/via2.h"
@@ -24,6 +25,7 @@
 
 
 #include "core/main.h"
+#include "core/exit_status.h"
 #include "core/diag.h"
 #include "core/config_loader.h"
 #include "core/rig.h"
@@ -44,6 +46,7 @@
 #include "lang/type_registry.h"
 #include "lang/global_registry.h"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -249,7 +252,7 @@ bool InitEmulation()
 	/* Load type definitions for structured memory display (must precede trap defs) */
 	{
 		auto &tr = g_typeRegistry();
-		tr.init({get_vm_byte, get_vm_word, get_vm_long});
+		tr.init({DbgByte, DbgWord, DbgLong, DbgReadable});
 		int n = tr.load(ResolveDataPath("data/debug/types.def"));
 		int e = tr.loadErrors(ResolveDataPath("data/debug/errors.def"));
 		if (n > 0) std::fprintf(stderr, "type_registry: loaded %d types, %d error codes\n", n, e);
@@ -257,7 +260,8 @@ bool InitEmulation()
 
 	/* Load low-memory global definitions (must follow type registry) */
 	{
-		int n = g_globalRegistry().load(ResolveDataPath("data/debug/globals.def"), g_typeRegistry());
+		int n =
+			g_globalRegistry().load(ResolveDataPath("data/debug/globals.def"), g_typeRegistry());
 		if (n > 0) std::fprintf(stderr, "global_registry: loaded %d globals\n", n);
 	}
 
@@ -418,20 +422,15 @@ static void DoEmulateOneTick()
 
 	SixtiethEndNotify();
 
-	if ((uint8_t)-1 == g_speedValue)
-	{
-		s_extraSubTicksToDo = (uint32_t)-1;
-	}
-	else
-	{
-		uint32_t ExtraAdd = (kNumSubTicks << g_speedValue) - kNumSubTicks;
-		uint32_t ExtraLimit = ExtraAdd << 3;
+	/* "max" (255) is the fastest step: a tick has to end, because script
+	   timeouts and the screen are looked after once per tick */
+	uint32_t ExtraAdd = (kNumSubTicks << std::min<int>(g_speedValue, 5)) - kNumSubTicks;
+	uint32_t ExtraLimit = ExtraAdd << 3;
 
-		s_extraSubTicksToDo += ExtraAdd;
-		if (s_extraSubTicksToDo > ExtraLimit)
-		{
-			s_extraSubTicksToDo = ExtraLimit;
-		}
+	s_extraSubTicksToDo += ExtraAdd;
+	if (s_extraSubTicksToDo > ExtraLimit)
+	{
+		s_extraSubTicksToDo = ExtraLimit;
 	}
 }
 
@@ -491,40 +490,133 @@ const LaunchConfig &GetLaunchConfig()
 	return s_launchConfig;
 }
 
+/* Starts the recorder if --record, --verify, --trace or --trace-cpu asks */
+static void SetUpRecorder()
+{
+	StateRecorder::Config rc;
+
+	if (!s_launchConfig.recordPath.empty())
+	{
+		rc.mode = RecorderMode::Record;
+		rc.goldenPath = s_launchConfig.recordPath;
+	}
+	else if (!s_launchConfig.verifyPath.empty())
+	{
+		rc.mode = RecorderMode::Verify;
+		rc.goldenPath = s_launchConfig.verifyPath;
+	}
+
+	if (!s_launchConfig.tracePath.empty())
+	{
+		rc.textLog = TextLog::CpuAndIo;
+		rc.textPath = s_launchConfig.tracePath;
+	}
+	else if (!s_launchConfig.traceCpuPath.empty())
+	{
+		rc.textLog = TextLog::CpuOnly;
+		rc.textPath = s_launchConfig.traceCpuPath;
+	}
+
+	if (s_launchConfig.snapshotInterval > 0)
+		rc.snapshotInterval = s_launchConfig.snapshotInterval;
+	if (s_launchConfig.maxInstructions > 0) rc.maxInstructions = s_launchConfig.maxInstructions;
+
+	rc.modelId = static_cast<uint32_t>(s_launchConfig.model);
+	rc.speedValue = static_cast<uint8_t>(s_emulatorConfig.speed);
+	rc.ramSize = s_machineConfig.ramSize();
+	rc.screenWidth = s_machineConfig.screenWidth;
+	rc.screenHeight = s_machineConfig.screenHeight;
+	rc.screenDepth = s_machineConfig.screenDepth;
+
+	// Hash ROM file
+	std::string resolvedRom =
+		ResolveRomPath(s_launchConfig.romPath, s_launchConfig.model, s_launchConfig.romDir);
+	if (!resolvedRom.empty()) md5_file(resolvedRom.c_str(), rc.romHash);
+	// Hash first disk
+	if (!s_launchConfig.diskPaths.empty())
+		md5_file(s_launchConfig.diskPaths[0].c_str(), rc.diskHash);
+
+	if (rc.mode != RecorderMode::Off || rc.textLog != TextLog::None)
+	{
+		if (!g_recorder.init(rc))
+		{
+			std::fprintf(stderr, "StateRecorder init failed, aborting.\n");
+			std::exit(kExitStartupFailed);
+		}
+	}
+}
+
+/*
+	The machine for the settings as they now stand: from the command line, or
+	from SetLaunchConfig() with a .mac file or a choice in the selector.  The
+	one place that sets up the recorder, so that --record, --verify and
+	--trace work whichever way the machine was described.
+*/
+static void CreateMachine()
+{
+	/* When verifying, source emulation params from the golden file */
+	StateRecorder::HeaderInfo goldenHdr;
+	bool haveGoldenHdr = false;
+	if (!s_launchConfig.verifyPath.empty())
+	{
+		if (!StateRecorder::readHeader(s_launchConfig.verifyPath, goldenHdr))
+		{
+			std::fprintf(stderr, "Cannot read golden file header, aborting.\n");
+			std::exit(kExitStartupFailed);
+		}
+		haveGoldenHdr = true;
+		s_launchConfig.model = static_cast<MacModel>(goldenHdr.modelId);
+		s_launchConfig.modelExplicit = true;
+		s_emulatorConfig.speed = g_speedValue = goldenHdr.speedValue;
+		g_skipThrottle = true;
+	}
+
+	s_machineConfig = BuildMachineConfig(s_launchConfig);
+
+	/* Override MachineConfig with exact values from golden header */
+	if (haveGoldenHdr)
+	{
+		uint32_t ram = goldenHdr.ramSize;
+		if (s_machineConfig.ramBSize > 0)
+		{
+			s_machineConfig.ramASize = ram / 2;
+			s_machineConfig.ramBSize = ram / 2;
+		}
+		else
+		{
+			s_machineConfig.ramASize = ram;
+		}
+		s_machineConfig.screenWidth = goldenHdr.screenWidth;
+		s_machineConfig.screenHeight = goldenHdr.screenHeight;
+		s_machineConfig.screenDepth = goldenHdr.screenDepth;
+	}
+
+	SetUpRecorder();
+
+	s_rig = std::make_unique<Rig>(s_machineConfig);
+	s_rig->init();
+}
+
 // FReD: this is extrelemy error-prone. We need to come with a better way to make sure we have
 // arguments lost. It seems logical at some point that both ways (the commmand line and the
 // selector) should have the exact same configuration elements without having to make sure we
 // copy/past/update several places.
 void SetLaunchConfig(const LaunchConfig &lc)
 {
-	/* Merge selector choices onto the CLI-parsed config.
-	   The selector sets model-specific fields and .mac file fields.
-	   CLI flags like --silent, --romdir, --title, --fullscreen,
-	   --scale must survive — only overwrite fields the caller set. */
-	s_launchConfig.model = lc.model;
-	s_launchConfig.modelExplicit = lc.modelExplicit;
-	s_launchConfig.romPath = lc.romPath;
-	s_launchConfig.ramMB = lc.ramMB;
-	s_launchConfig.speed = lc.speed;
-	s_launchConfig.diskPaths = lc.diskPaths;
-	s_launchConfig.sharedDirs = lc.sharedDirs;
-	if (lc.screenW) s_launchConfig.screenW = lc.screenW;
-	if (lc.screenH) s_launchConfig.screenH = lc.screenH;
-	if (lc.screenDepth != LaunchConfig::kScreenDepthDefault)
-		s_launchConfig.screenDepth = lc.screenDepth;
-	if (!lc.serialA.empty()) s_launchConfig.serialA = lc.serialA;
-	if (!lc.serialB.empty()) s_launchConfig.serialB = lc.serialB;
-	if (!lc.netRedirs.empty()) s_launchConfig.netRedirs = lc.netRedirs;
-	for (size_t i = 0; i < lc.scsiTargets.size(); i++)
-		if (!lc.scsiTargets[i].empty()) s_launchConfig.scsiTargets[i] = lc.scsiTargets[i];
-	if (!lc.eth.empty()) s_launchConfig.eth = lc.eth;
-	if (!lc.ethMac.empty()) s_launchConfig.ethMac = lc.ethMac;
-	if (!lc.ethLatency.empty()) s_launchConfig.ethLatency = lc.ethLatency;
+	/* Onto the command line as typed, not onto an earlier choice */
+	static const LaunchConfig commandLine = s_launchConfig;
+	s_launchConfig = MergeLaunchConfig(commandLine, lc);
 
-	s_machineConfig = BuildMachineConfig(s_launchConfig);
+	const std::string err = CheckLaunchConfig(s_launchConfig);
+	if (!err.empty())
+	{
+		const bool stop = s_launchConfig.headless || s_launchConfig.unattended();
+		fprintf(stderr, "%s: %s\n", stop ? "Error" : "Warning", err.c_str());
+		if (stop) std::exit(kExitBadUsage);
+	}
+
 	s_emulatorConfig = BuildEmulatorConfig(s_launchConfig);
-	s_rig = std::make_unique<Rig>(s_machineConfig);
-	s_rig->init();
+	CreateMachine();
 }
 
 const EmulatorConfig &GetEmulatorConfig()
@@ -539,29 +631,8 @@ EmulatorConfig &GetEmulatorConfigMut()
 
 static void ApplyDiagFlags(const std::string &flags)
 {
-	if (flags.empty()) return;
-	if (flags == "all")
-	{
-		Diag().setAll(true);
-		return;
-	}
-	std::string list = flags;
-	size_t pos = 0;
-	while (pos < list.size())
-	{
-		size_t comma = list.find(',', pos);
-		if (comma == std::string::npos) comma = list.size();
-		std::string name = list.substr(pos, comma - pos);
-		DiagSubsystem s;
-		if (DiagConfig::fromName(name.c_str(), s))
-			Diag().set(s, true);
-		else
-		{
-			fprintf(stderr, "Error: unknown diag subsystem '%s'\n", name.c_str());
-			std::exit(1);
-		}
-		pos = comma + 1;
-	}
+	std::string err; // the list was checked when the option was read
+	ApplyDiagList(Diag(), flags, err);
 }
 
 /*
@@ -583,15 +654,9 @@ void ProgramEarlyInit(int argc, char *argv[])
 	/* Apply --diag= early so device init can log */
 	ApplyDiagFlags(s_launchConfig.diagSubsystems);
 
-	if (s_launchConfig.modelExplicit && !s_launchConfig.macFilePath.empty())
-	{
-		fprintf(stderr, "Error: --model and a .mac file cannot be used together\n");
-		std::exit(1);
-	}
-
 	if (s_launchConfig.help)
 	{
-		PrintUsage(argv[0]);
+		PrintUsage(argv[0], stdout); // asked for, so it can be piped
 		// Help flag will be checked by caller to exit early
 	}
 
@@ -614,114 +679,22 @@ void ProgramEarlyInit(int argc, char *argv[])
 		auto path = s_launchConfig.debugServerPath;
 		if (path == "auto") path = "/tmp/maxivmac-dbg-" + std::to_string(getpid()) + ".sock";
 		int listenFd = CreateListenSocket(path);
-		if (listenFd < 0) std::exit(1);
+		if (listenFd < 0) std::exit(kExitStartupFailed);
 		std::fprintf(stderr, "debugserver: listening on %s\n", path.c_str());
 		Debugger::create(CreateSocketIO(listenFd).release());
 		g_debuggerActive = true;
 #else
 		std::fprintf(stderr, "Debug server is not supported on Windows.\n");
-		std::exit(1);
+		std::exit(kExitStartupFailed);
 #endif
 	}
 
-	/* No model specified — defer machine creation to SetLaunchConfig().
-	   --verify implies a model (read from the golden header below). */
+	/* A .mac file, or no model yet: SetLaunchConfig() creates the machine.
+	   --verify implies a model (read from the golden header). */
+	if (!s_launchConfig.macFilePath.empty()) return;
 	if (!s_launchConfig.modelExplicit && s_launchConfig.verifyPath.empty()) return;
 
-	/* When verifying, source emulation params from the golden file */
-	StateRecorder::HeaderInfo goldenHdr;
-	bool haveGoldenHdr = false;
-	if (!s_launchConfig.verifyPath.empty())
-	{
-		if (!StateRecorder::readHeader(s_launchConfig.verifyPath, goldenHdr))
-		{
-			std::fprintf(stderr, "Cannot read golden file header, aborting.\n");
-			std::exit(1);
-		}
-		haveGoldenHdr = true;
-		s_launchConfig.model = static_cast<MacModel>(goldenHdr.modelId);
-		s_launchConfig.modelExplicit = true;
-		g_speedValue = goldenHdr.speedValue;
-		g_skipThrottle = true;
-	}
-
-	/* Set up StateRecorder from CLI args */
-	s_machineConfig = BuildMachineConfig(s_launchConfig);
-
-	/* Override MachineConfig with exact values from golden header */
-	if (haveGoldenHdr)
-	{
-		uint32_t ram = goldenHdr.ramSize;
-		if (s_machineConfig.ramBSize > 0)
-		{
-			s_machineConfig.ramASize = ram / 2;
-			s_machineConfig.ramBSize = ram / 2;
-		}
-		else
-		{
-			s_machineConfig.ramASize = ram;
-		}
-		s_machineConfig.screenWidth = goldenHdr.screenWidth;
-		s_machineConfig.screenHeight = goldenHdr.screenHeight;
-		s_machineConfig.screenDepth = goldenHdr.screenDepth;
-	}
-
-	{
-		StateRecorder::Config rc;
-
-		if (!s_launchConfig.recordPath.empty())
-		{
-			rc.mode = RecorderMode::Record;
-			rc.goldenPath = s_launchConfig.recordPath;
-		}
-		else if (!s_launchConfig.verifyPath.empty())
-		{
-			rc.mode = RecorderMode::Verify;
-			rc.goldenPath = s_launchConfig.verifyPath;
-		}
-
-		if (!s_launchConfig.tracePath.empty())
-		{
-			rc.textLog = TextLog::CpuAndIo;
-			rc.textPath = s_launchConfig.tracePath;
-		}
-		else if (!s_launchConfig.traceCpuPath.empty())
-		{
-			rc.textLog = TextLog::CpuOnly;
-			rc.textPath = s_launchConfig.traceCpuPath;
-		}
-
-		if (s_launchConfig.snapshotInterval > 0)
-			rc.snapshotInterval = s_launchConfig.snapshotInterval;
-		if (s_launchConfig.maxInstructions > 0) rc.maxInstructions = s_launchConfig.maxInstructions;
-
-		rc.modelId = static_cast<uint32_t>(s_launchConfig.model);
-		rc.speedValue = g_speedValue;
-		rc.ramSize = s_machineConfig.ramSize();
-		rc.screenWidth = s_machineConfig.screenWidth;
-		rc.screenHeight = s_machineConfig.screenHeight;
-		rc.screenDepth = s_machineConfig.screenDepth;
-
-		// Hash ROM file
-		std::string resolvedRom =
-			ResolveRomPath(s_launchConfig.romPath, s_launchConfig.model, s_launchConfig.romDir);
-		if (!resolvedRom.empty()) md5_file(resolvedRom.c_str(), rc.romHash);
-		// Hash first disk
-		if (!s_launchConfig.diskPaths.empty())
-			md5_file(s_launchConfig.diskPaths[0].c_str(), rc.diskHash);
-
-		if (rc.mode != RecorderMode::Off || rc.textLog != TextLog::None)
-		{
-			if (!g_recorder.init(rc))
-			{
-				std::fprintf(stderr, "StateRecorder init failed, aborting.\n");
-				std::exit(1);
-			}
-		}
-	}
-
-	s_rig = std::make_unique<Rig>(std::move(s_machineConfig));
-	s_rig->init();
+	CreateMachine();
 }
 
 void ProgramCleanup()
@@ -729,9 +702,17 @@ void ProgramCleanup()
 	s_rig.reset();
 }
 
+void FlushDiskImages()
+{
+	if (!s_rig) return;
+	if (auto *d = s_rig->findDevice<SonyDevice>()) d->updateChecksums();
+}
+
 bool ProgramMain()
 {
 	if (!InitEmulation()) return false;
+	/* a script's end, `exit` and `fail` leave through std::exit */
+	std::atexit(FlushDiskImages);
 
 	g_reportOddAccess = s_launchConfig.reportOddAccess;
 
@@ -744,7 +725,13 @@ bool ProgramMain()
 	/* Apply --diag= subsystem flags (may re-apply; idempotent) */
 	ApplyDiagFlags(s_launchConfig.diagSubsystems);
 
-	/* Execute startup debug scripts (after registries so trap names resolve) */
+	return true;
+}
+
+/* Execute the startup debug scripts.  Called once the whole machine is put
+   together (and the registries loaded, so trap names resolve). */
+void RunStartupScripts()
+{
 	if (auto *dbg = Debugger::instance())
 	{
 		if (!s_launchConfig.dbgScripts.empty() && !s_launchConfig.explicitDebugger)
@@ -756,9 +743,7 @@ bool ProgramMain()
 		{
 			/* Unattended run: a missing script must not look like success. */
 			std::fprintf(stderr, "FAIL: cannot read script '%s'\n", bad.c_str());
-			std::exit(2);
+			std::exit(kExitBadUsage);
 		}
 	}
-
-	return true;
 }

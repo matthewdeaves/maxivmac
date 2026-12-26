@@ -324,9 +324,8 @@ the disk with hfsutils), screenshots.
 - Real-time (`--speed=0`) behaviour of the guest (the scripts cannot run there).
 - Only System 6.0.8 on the Plus ROM with MacTCP 2.0.6 and the Dayna driver;
   Open Transport and PPC are not exercised.
-- u26 itself: the container flags follow its conventions but this has only been
-  run under Colima (arm64 VM). `/dev/net/tun` and `NET_ADMIN` must be allowed
-  there for the tap.
+- The container has only been run under Colima (arm64 VM). On another Docker
+  host `/dev/net/tun` and `NET_ADMIN` must be allowed for the tap.
 - R4 asserts discovery and connection (logs, one TCP connection) and a human
   looks at the Mac lobby screenshot; it does not start a game: that is R5.
 - R6 plays one round to its end, but only in one direction (the POSIX side is killed, the guest is the non-authority); the case where the guest is killed is not covered.

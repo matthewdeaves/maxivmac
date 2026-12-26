@@ -12,7 +12,8 @@
 /* ── Setting definitions ────────────────────────────── */
 
 static const std::vector<SettingDef> s_defs = {
-	{"default-timeout", SettingType::UInt64, "Default timeout for 'wait' commands: 5s, 500ms, raw scheduler units, or off (= infinite)"},
+	{"default-timeout", SettingType::UInt64,
+	 "Default timeout for 'wait' commands: 5s, 500ms, 2t (guest ticks), raw units, or off (= infinite)"},
 	{"confirm", SettingType::Bool, "Require y/n confirmation for destructive commands"},
 };
 
@@ -24,9 +25,8 @@ static std::unordered_map<std::string, SettingValue> s_values;
 
 void SettingsInit()
 {
-	/* 60 s of emulated time on a 1x-clock machine (Plus/SE/Classic):
-	   7,833,600 Hz * 64 units per cycle * 60. */
-	s_values["default-timeout"] = uint64_t{kDefaultScriptTimeoutUnits};
+	/* Unset means 60 s of guest time, counted in ticks (ScriptDefaultTimeout). */
+	s_values["default-timeout"] = uint64_t{kDefaultScriptTimeoutUnset};
 	s_values["confirm"] = false;
 }
 
@@ -99,8 +99,14 @@ bool SettingFormat(std::string_view name, std::string &out)
 		return true;
 	case SettingType::UInt64:
 	{
+		const uint64_t v = std::get<uint64_t>(it->second);
+		if (v == kDefaultScriptTimeoutUnset) // default-timeout, the one number here
+		{
+			out = "60s of guest time";
+			return true;
+		}
 		char buf[64];
-		std::snprintf(buf, sizeof(buf), "%" PRIu64, std::get<uint64_t>(it->second));
+		std::snprintf(buf, sizeof(buf), "%" PRIu64, v);
 		out = buf;
 		return true;
 	}

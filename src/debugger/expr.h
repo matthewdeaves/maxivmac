@@ -20,7 +20,13 @@ struct ExprContext
 	uint32_t (*readLong)(uint32_t addr);
 	uint16_t (*readWord)(uint32_t addr);
 	uint8_t (*readByte)(uint32_t addr);
+	/* false where [addr, addr + len) is not memory; nullptr: all of it is */
+	bool (*readable)(uint32_t addr, uint32_t len);
 };
+
+// The context of the running machine (debugger.cpp): registers, and reads that
+// reach memory only.
+ExprContext BuildExprContext();
 
 // Evaluate a value expression (for `print`).
 // Returns true on success, sets outVal.  On error, sets outErr.

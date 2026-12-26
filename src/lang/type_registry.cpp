@@ -1,6 +1,7 @@
 #include "lang/type_registry.h"
 #include "util/macroman.h"
 
+#include <format>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -59,6 +60,8 @@ static const PrimitiveInfo *FindPrimitive(std::string_view name)
 	}
 	return nullptr;
 }
+
+static constexpr const char *kNotMemory = "(not memory)";
 
 /* ── FormatFourCC ─────────────────────────────────────── */
 
@@ -451,6 +454,7 @@ uint16_t TypeRegistry::stackSize(std::string_view typeName) const
 	uint16_t sz = sizeOf(typeName);
 	if (sz == 0) return 2; /* unknown -> assume word */
 	if (sz == 1) return 2; /* byte/Boolean pushed as word on 68K stack */
+	if (sz > 4) return 4;  /* Pascal passes a larger structure (Rect) by address */
 	return sz;
 }
 
@@ -687,10 +691,33 @@ void TypeRegistry::collectFieldNames(const StructDef &sd, std::string_view prefi
 	}
 }
 
+/* What to show for a string type whose text is not memory; empty when it is,
+   or when the type is no string. */
+std::string TypeRegistry::unreadableString(std::string_view typeName, uint32_t raw) const
+{
+	const auto kind = FindPrimitive(typeName)->kind;
+	const bool inlined = kind == PrimitiveKind::Str255 || kind == PrimitiveKind::Str63 ||
+						 kind == PrimitiveKind::Str31;
+	if (kind != PrimitiveKind::PStr && !inlined) return {};
+	if ((kind == PrimitiveKind::PStr && raw == 0) || readable(raw, 1)) return {};
+	return inlined ? std::string(kNotMemory) : std::format("${:08X} {}", raw, kNotMemory);
+}
+
+/* A handle and the master pointer behind it. */
+std::string TypeRegistry::formatHandle(uint32_t raw) const
+{
+	if (raw != 0 && !readable(raw, 4)) return std::format("${:08X}->{}", raw, kNotMemory);
+	const uint32_t master = raw != 0 && mem_.readLong ? mem_.readLong(raw) : 0;
+	return std::format("${:08X}->${:08X}", raw, master);
+}
+
 std::string TypeRegistry::formatValue(std::string_view typeName, uint32_t raw) const
 {
 	const auto *prim = FindPrimitive(typeName);
 	if (!prim) return {};
+
+	const std::string none = unreadableString(typeName, raw);
+	if (!none.empty()) return none;
 
 	char buf[280];
 
@@ -721,13 +748,7 @@ std::string TypeRegistry::formatValue(std::string_view typeName, uint32_t raw) c
 			std::snprintf(buf, sizeof(buf), "$%08X", raw);
 			break;
 		case PrimitiveKind::Handle:
-		{
-			/* Show master pointer dereference for handles */
-			uint32_t deref = 0;
-			if (raw != 0 && mem_.readLong) deref = mem_.readLong(raw);
-			std::snprintf(buf, sizeof(buf), "$%08X->$%08X", raw, deref);
-			break;
-		}
+			return formatHandle(raw);
 		case PrimitiveKind::OSType:
 			return FormatFourCC(raw);
 		case PrimitiveKind::OSErr:
@@ -802,6 +823,7 @@ std::string TypeRegistry::formatPrimitive(std::string_view typeName, uint32_t ad
 	if (!prim) return {};
 
 	/* Read the raw value from guest memory, then delegate to formatValue */
+	if (!readable(addr, prim->size)) return kNotMemory;
 	uint32_t raw = 0;
 	switch (prim->size)
 	{

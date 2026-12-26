@@ -14,6 +14,7 @@
 #include "devices/eth_hub.h"
 #include "devices/eth_factory.h"
 #include "devices/scsi_daynaport.h"
+#include "../tools/ethhub/hub_key.h"
 #include "devices/scsi_factory.h"
 #include "eth_fake.h"
 
@@ -49,7 +50,8 @@ struct FakeHub
 		for (int i = 0; i < 200; i++)
 		{
 			socklen_t l = sizeof lastFrom;
-			const ssize_t n = ::recvfrom(fd, buf, sizeof buf, 0, reinterpret_cast<sockaddr *>(&lastFrom), &l);
+			const ssize_t n =
+				::recvfrom(fd, buf, sizeof buf, 0, reinterpret_cast<sockaddr *>(&lastFrom), &l);
 			if (n >= 0)
 			{
 				out.assign(buf, buf + n);
@@ -134,7 +136,7 @@ TEST_CASE("eth hub: frames from the hub are queued; foreign sources and bad size
 
 	hub.sendTo(client, std::vector<uint8_t>(10, 1));					 // too short
 	hub.sendTo(client, std::vector<uint8_t>(kEthMaxFrame + 1, 1));	 // too long
-	hub.sendTo(client, {});											 // a hello echoed back: not a frame
+	hub.sendTo(client, {}); // a hello echoed back: not a frame
 	hub.sendTo(client, makeFrame(60, 3));								 // then a good one
 	REQUIRE(waitFrame(*h) == 60);
 	CHECK(h->stats().rxBadSize == 2);
@@ -204,16 +206,14 @@ TEST_CASE("eth hub: keepalive every 5 s of wall time, not of emulated time")
 TEST_CASE("eth hub: send never blocks when the socket buffer is full")
 {
 	// Nobody reads the fake hub, so its receive buffer fills; the sender must
-	// drop and count instead of waiting.  (Loopback UDP may also just discard
-	// at the receiver, in which case every send "succeeds"; either way this
-	// test must finish quickly.)
+	// drop and count instead of waiting.  A send that waited would never
+	// return here: ctest's time limit is what catches it, not a wall-clock
+	// figure that a busy machine can miss.  (Loopback UDP may also just
+	// discard at the receiver, in which case every send "succeeds".)
 	FakeHub hub;
 	auto h = make(hub);
 	const auto f = makeFrame(1500, 1);
-	const auto t0 = std::chrono::steady_clock::now();
 	for (int i = 0; i < 20000; i++) h->send(f);
-	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-	CHECK(ms < 5000);
 	CHECK(h->stats().txFrames + h->stats().txDropped == 20000);
 }
 
@@ -240,7 +240,8 @@ TEST_CASE("eth hub: a hub that is not there is not an error; the link stays up")
 TEST_CASE("eth hub: malformed specs and unresolvable hosts are refused with a message")
 {
 	std::string err;
-	for (const char *bad : {"", "localhost", ":5555", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:55x"})
+	for (const char *bad :
+		 {"::1", "a:b:1", ":5555", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:55x"})
 	{
 		err.clear();
 		CHECK_MESSAGE(EthHub::create(bad, err) == nullptr, bad);
@@ -259,7 +260,10 @@ TEST_CASE("eth hub: the factory builds hub:HOST:PORT, falls back to no network o
 	CHECK(std::string(b->name()) == "hub");
 	CHECK(b->linkUp());
 	CHECK(b->sharesLan());
-	auto bad = CreateEthBackend("hub:nonsense", {});
+	auto bare = CreateEthBackend("hub", {}); // ethhub's own default, 127.0.0.1:5555
+	REQUIRE(bare);
+	CHECK(std::string(bare->name()) == "hub");
+	auto bad = CreateEthBackend("hub::1", {}); // no host
 	REQUIRE(bad);
 	CHECK(std::string(bad->name()) == "none");
 	CHECK_FALSE(bad->sharesLan());
@@ -317,8 +321,8 @@ std::string hex(std::span<const uint8_t> b)
 // A key file in the temp directory; the caller removes it.
 std::string writeKey(const std::string &content, mode_t mode, const char *tag)
 {
-	const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/maxivmac_hubkey_" +
-							 tag + "_" + std::to_string(::getpid());
+	const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") +
+							 "/maxivmac_hubkey_" + tag + "_" + std::to_string(::getpid());
 	{
 		std::ofstream f(path, std::ios::binary);
 		REQUIRE(f.good());
@@ -332,7 +336,8 @@ std::string writeKey(const std::string &content, mode_t mode, const char *tag)
 TEST_CASE("eth hub auth: HMAC-SHA256 matches RFC 4231")
 {
 	const auto k1 = std::vector<uint8_t>(20, 0x0b);
-	CHECK(hex(hmacSha256(k1, bytes("Hi There"))) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+	CHECK(hex(hmacSha256(k1, bytes("Hi There"))) ==
+		  "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
 	CHECK(hex(hmacSha256(bytes("Jefe"), bytes("what do ya want for nothing?"))) ==
 		  "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 	// a key longer than the block size is hashed first (RFC 4231 case 6)
@@ -346,7 +351,8 @@ TEST_CASE("eth hub auth: the keyed hello has the documented layout")
 	const auto h = makeHubHello(bytes("correct horse battery staple"), 1700000000);
 	CHECK(h.size() == 13);
 	CHECK(hex(h) == "e76553f100b9c5df5b4db19be1"); // computed independently with Python's hmac
-	CHECK(hex(makeHubHello(bytes("correct horse battery staple"), 1700000000ull + (1ull << 32))) == hex(h));
+	CHECK(hex(makeHubHello(bytes("correct horse battery staple"), 1700000000ull + (1ull << 32))) ==
+		  hex(h));
 }
 
 TEST_CASE("eth hub auth: key files must be private, long enough, newline-trimmed")
@@ -354,8 +360,13 @@ TEST_CASE("eth hub auth: key files must be private, long enough, newline-trimmed
 	std::vector<uint8_t> key;
 	std::string err;
 	const std::string good = writeKey("0123456789abcdef-secret\n", 0600, "good");
+	const int before = ::dup(0); // the lowest free descriptor, before and after
+	::close(before);
 	CHECK(loadHubKey(good, key, err));
 	CHECK(std::string(key.begin(), key.end()) == "0123456789abcdef-secret");
+	const int after = ::dup(0);
+	::close(after);
+	CHECK(after == before); // the key file is closed again
 	const std::string open = writeKey("0123456789abcdef-secret", 0644, "open");
 	CHECK_FALSE(loadHubKey(open, key, err));
 	CHECK(err.find("chmod 600") != std::string::npos);
@@ -399,7 +410,8 @@ TEST_CASE("eth hub auth: --eth=hub:...,key=FILE reads the key; a bad key file me
 	REQUIRE(hub.recv(d));
 	CHECK(d.size() == 13); // keyed
 	::unlink(good.c_str());
-	CHECK(std::string(CreateEthBackend("hub:" + hub.spec() + ",key=/nonexistent/maxivmac_key", {})->name()) == "none");
+	CHECK(std::string(CreateEthBackend("hub:" + hub.spec() + ",key=/nonexistent/maxivmac_key", {})
+						  ->name()) == "none");
 	// no key: a plain empty hello, as always
 	FakeHub hub2;
 	auto plain = CreateEthBackend("hub:" + hub2.spec(), {});
@@ -407,7 +419,35 @@ TEST_CASE("eth hub auth: --eth=hub:...,key=FILE reads the key; a bad key file me
 	CHECK(d.empty());
 }
 
-TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking, and a missing owner match is checked")
+TEST_CASE("eth hub auth: a key file must belong to the user who runs this")
+{
+	struct stat st = {};
+	st.st_mode = S_IFREG | 0600;
+	st.st_uid = 501;
+	st.st_size = 32;
+	CHECK(hub_key_file_fault(&st, 501) == nullptr);
+	const char *fault = hub_key_file_fault(&st, 502);
+	REQUIRE(fault != nullptr);
+	CHECK(std::string(fault).find("owned by another user") != std::string::npos);
+	st.st_uid = 0; // not even root's file, for anyone but root
+	CHECK(hub_key_file_fault(&st, 501) != nullptr);
+}
+
+/* and the loader asks about the user it is given: the hub and the emulator give
+   geteuid() */
+TEST_CASE("eth hub auth: a file of one's own is refused when asked for another user")
+{
+	const std::string path = writeKey("0123456789abcdef-secret", 0600, "owner");
+	uint8_t buf[HUB_KEY_BUF];
+	size_t len = 0;
+	CHECK(hub_key_load(path.c_str(), geteuid(), buf, &len) == nullptr);
+	CHECK(hub_key_load(path.c_str(), geteuid() + 1, buf, &len) != nullptr);
+	CHECK(len == 0);
+	CHECK(buf[0] == 0);
+	::unlink(path.c_str());
+}
+
+TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking")
 {
 	const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") +
 							 "/maxivmac_hubkey_fifo_" + std::to_string(::getpid());
@@ -417,6 +457,16 @@ TEST_CASE("eth hub auth: key loader refuses a FIFO without blocking, and a missi
 	CHECK_FALSE(loadHubKey(path, key, err)); // must return, not wait for a writer
 	CHECK(err.find("regular file") != std::string::npos);
 	::unlink(path.c_str());
+}
+
+TEST_CASE("eth hub: no keepalive interval means no keepalives")
+{
+	FakeHub hub;
+	EthHub::Options o;
+	o.keepaliveMs = 0;
+	auto h = make(hub, o);
+	for (int i = 0; i < 5; i++) h->poll();
+	CHECK(h->stats().hellos == 1); // the start hello
 }
 
 TEST_CASE("eth hub: keepalive hellos do not depend on poll() (the emulation tick)")
@@ -433,6 +483,14 @@ TEST_CASE("eth hub: keepalive hellos do not depend on poll() (the emulation tick
 	CHECK(h->stats().hellos >= 4);
 }
 
+/* Time passes in these as hellos arrive: one every keepaliveMs. */
+static void awaitHellos(FakeHub &hub, int n)
+{
+	std::vector<uint8_t> d;
+	for (int i = 0; i < n; i++)
+		REQUIRE(hub.recv(d));
+}
+
 TEST_CASE("eth hub: the keyed hello thread stops with the backend")
 {
 	FakeHub hub;
@@ -441,9 +499,30 @@ TEST_CASE("eth hub: the keyed hello thread stops with the backend")
 		o.keepaliveMs = 20;
 		o.key = bytes("correct horse battery staple");
 		auto h = make(hub, o);
-		std::this_thread::sleep_for(std::chrono::milliseconds(80));
-	} // destructor joins the thread; a hang or a crash here fails the test
-	CHECK(true);
+		awaitHellos(hub, 3);
+	} // destructor joins the thread
+	std::vector<uint8_t> d;
+	// what was already on its way; with no room to read into, BSD answers 0 for ever
+	char byte = 0;
+	while (::recv(hub.fd, &byte, 1, 0) >= 0)
+	{
+	}
+	CHECK_FALSE(hub.recv(d)); // and nothing after it
+}
+
+TEST_CASE("eth hub: stopping does not wait for the next keepalive")
+{
+	FakeHub hub;
+	const auto start = std::chrono::steady_clock::now();
+	{
+		EthHub::Options o;
+		o.keepaliveMs = 20000;
+		auto h = make(hub, o);
+		awaitHellos(hub, 1);
+		// the keepalive thread has to be waiting, or there is nothing to wake
+		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	}
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 }
 
 TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an answer cancels it")
@@ -455,7 +534,8 @@ TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an an
 		o.hintAfterMs = 100;
 		o.key = bytes("correct horse battery staple");
 		auto h = make(hub, o);
-		for (int i = 0; i < 40 && !h->stats().keyHint; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		for (int i = 0; i < 100 && !h->stats().keyHint; i++)
+			awaitHellos(hub, 1);
 		CHECK(h->stats().keyHint);
 	}
 	{
@@ -465,13 +545,12 @@ TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an an
 		o.hintAfterMs = 100;
 		o.key = bytes("correct horse battery staple");
 		auto h = make(hub, o);
-		std::vector<uint8_t> d;
-		REQUIRE(hub.recv(d));
+		awaitHellos(hub, 1);
 		hub.sendTo(hub.lastFrom, {});
-		for (int i = 0; i < 40; i++)
+		for (int i = 0; i < 8; i++) // past hintAfterMs
 		{
+			awaitHellos(hub, 1);
 			h->poll();
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
 		CHECK_FALSE(h->stats().keyHint);
 	}
@@ -481,12 +560,13 @@ TEST_CASE("eth hub: keyed hellos that are never answered produce one hint; an an
 		o.keepaliveMs = 20;
 		o.hintAfterMs = 50;
 		auto h = make(hub, o);
-		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		awaitHellos(hub, 6);
 		CHECK_FALSE(h->stats().keyHint);
 	}
 }
 
-TEST_CASE("eth hub auth: key length rules match the hub (CR LF allowed after 1024 bytes, nothing cut off)")
+TEST_CASE("eth hub auth: key length rules match the hub (CR LF allowed after 1024 bytes, nothing "
+		  "cut off)")
 {
 	std::string k1024;
 	for (int i = 0; i < 1024; i++) k1024 += char('!' + (i * 7) % 90);
@@ -510,10 +590,118 @@ TEST_CASE("eth hub: an answer that arrives while poll() is not being called stil
 	o.hintAfterMs = 150;
 	o.key = bytes("correct horse battery staple");
 	auto h = make(hub, o);
+	awaitHellos(hub, 1);
+	hub.sendTo(hub.lastFrom, {});
+	awaitHellos(hub, 12); // past hintAfterMs
+	CHECK_FALSE(h->stats().keyHint);
+}
+
+TEST_CASE("eth hub: exactly a header and exactly a full frame pass, in both directions")
+{
+	FakeHub hub;
+	auto h = make(hub);
+	std::vector<uint8_t> d;
+	REQUIRE(hub.recv(d)); // hello
+	CHECK(h->send(makeFrame(kEthHeaderLen, 1)));
+	REQUIRE(hub.recv(d));
+	CHECK(d.size() == kEthHeaderLen);
+	hub.sendTo(hub.lastFrom, makeFrame(kEthHeaderLen, 2));
+	CHECK(waitFrame(*h) == kEthHeaderLen);
+	std::vector<uint8_t> buf(kEthMaxFrame);
+	h->receive(buf);
+	hub.sendTo(hub.lastFrom, makeFrame(kEthMaxFrame, 3));
+	CHECK(waitFrame(*h) == kEthMaxFrame);
+	CHECK(h->stats().rxBadSize == 0);
+}
+
+TEST_CASE("eth hub: one poll reads at most 128 datagrams")
+{
+	FakeHub hub;
+	auto h = make(hub);
 	std::vector<uint8_t> d;
 	REQUIRE(hub.recv(d));
-	hub.sendTo(hub.lastFrom, {});
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	for (int i = 0; i < 130; i++) hub.sendTo(hub.lastFrom, makeFrame(60, uint8_t(i)));
+	std::this_thread::sleep_for(std::chrono::milliseconds(50)); // loopback: all are waiting now
+	h->poll();
+	CHECK(h->stats().rxFrames == 128);
+	h->poll();
+	CHECK(h->stats().rxFrames == 130);
+}
+
+TEST_CASE("eth hub: a frame the socket refuses is counted as dropped")
+{
+	std::string err;
+	auto h = EthHub::create("255.255.255.255:9", err); // no broadcast permission: every send fails
+	REQUIRE(h);
+	CHECK_FALSE(h->send(makeFrame(60, 1)));
+	CHECK(h->stats().txDropped == 1);
+	CHECK(h->stats().txFrames == 0);
+}
+
+TEST_CASE("eth hub: the backend closes its socket")
+{
+	auto nextFd = [] {
+		const int fd = dup(0);
+		close(fd);
+		return fd;
+	};
+	FakeHub hub;
+	const int before = nextFd();
+	make(hub).reset();
+	CHECK(nextFd() == before);
+}
+
+TEST_CASE("eth hub: the hint comes when its time is up, not before, and says how long it waited")
+{
+	FakeHub hub; // never answers
+	int64_t wall = 100'000;
+	EthHub::Options o;
+	o.wallMs = [&] { return wall; };
+	o.hintAfterMs = 30'000;
+	o.key = bytes("correct horse battery staple");
+	auto h = make(hub, o);
+	wall += 29'999;
+	h->poll();
 	CHECK_FALSE(h->stats().keyHint);
+	wall += 1;
+	char log[] = "/tmp/maxivmac_stderr_XXXXXX";
+	const int out = mkstemp(log);
+	const int old = dup(2);
+	dup2(out, 2);
+	h->poll();
+	fflush(stderr);
+	dup2(old, 2);
+	close(old);
+	CHECK(h->stats().keyHint);
+	char said[512] = {};
+	CHECK(pread(out, said, sizeof said - 1, 0) > 0);
+	CHECK(std::string(said).find("for 30 s") != std::string::npos);
+	close(out);
+	unlink(log);
+}
+
+TEST_CASE("eth hub: a keyed hello carries the time of day")
+{
+	FakeHub hub;
+	EthHub::Options o;
+	o.key = bytes("correct horse battery staple");
+	const auto before = time(nullptr);
+	auto h = make(hub, o);
+	std::vector<uint8_t> d;
+	REQUIRE(hub.recv(d));
+	REQUIRE(d.size() == 13);
+	const uint32_t sent = uint32_t(d[1]) << 24 | uint32_t(d[2]) << 16 | uint32_t(d[3]) << 8 | d[4];
+	CHECK(sent >= uint32_t(before));
+	CHECK(sent <= uint32_t(time(nullptr)));
+}
+
+TEST_CASE("eth hub: a keepalive interval of zero starts no hello thread")
+{
+	FakeHub hub;
+	EthHub::Options o;
+	o.keepaliveMs = 0;
+	auto h = make(hub, o);
+	std::this_thread::sleep_for(std::chrono::milliseconds(30));
+	CHECK(h->stats().hellos == 1);
 }
 #endif

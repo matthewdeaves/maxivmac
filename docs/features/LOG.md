@@ -22,6 +22,9 @@ square brackets:
 | NET | Networking | libslirp / network backend |
 | SLIP | SLIP | Serial Line IP codec |
 | VID | Video | Video card emulation (Mac II) |
+| INIT | maxivmac INIT | INIT version and identity |
+| CACHE | Catalog cache | Scan, evict, CNID resolve |
+| SCSI | SCSI targets | Commands, data phases, status |
 
 ## Enabling channels
 
@@ -31,13 +34,13 @@ Use `--diag=` with a comma-separated list of channel names (case-insensitive):
 
 ```bash
 # Single channel:
-./maxivmac --model=MacII --diag=extfs disk.hfs
+maxivmac --model=MacII --diag=extfs disk.hfs
 
 # Multiple channels:
-./maxivmac --model=MacII --diag=extfs,vid disk.hfs
+maxivmac --model=MacII --diag=extfs,vid disk.hfs
 
 # Everything:
-./maxivmac --model=MacII --diag=all disk.hfs
+maxivmac --model=MacII --diag=all disk.hfs
 ```
 
 ### Debugger
@@ -56,8 +59,8 @@ diag all off      # disable all channels
 
 ```bash
 # Show only EXTFS lines:
-./maxivmac --diag=extfs ... 2>&1 | grep '^\[EXTFS\]'
+maxivmac --diag=extfs ... 2>&1 | grep '^\[EXTFS\]'
 
 # Multiple subsystems:
-./maxivmac --diag=extfs,vid ... 2>&1 | grep -E '^\[(EXTFS|VID)\]'
+maxivmac --diag=extfs,vid ... 2>&1 | grep -E '^\[(EXTFS|VID)\]'
 ```

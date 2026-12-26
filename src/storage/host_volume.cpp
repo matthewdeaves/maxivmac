@@ -151,7 +151,7 @@ bool HostVolume::mount(const std::filesystem::path &hostDir)
 
 	rootPath_ = hostDir;
 	catalog_.clear();
-	openForks_.clear();
+	closeAllForks();
 	nextHandle_ = 1;
 	textStats_ = {};
 
@@ -481,18 +481,22 @@ OSErr HostVolume::remove(uint32_t parentDirID, std::string_view macName)
 	const CatalogEntry *e = findByName(parentDirID, macName);
 	if (!e) return kFnfErr;
 
-	if (e->isDirectory)
+	// by value: counting the children can list anew, and move the entries
+	const uint32_t cnid = e->cnid;
+	const bool isDirectory = e->isDirectory;
+	const std::string hostPath = e->hostPath;
+
+	if (isDirectory)
 	{
-		if (childCount(e->cnid) > 0) return kFBsyErr;
+		if (childCount(cnid) > 0) return kFBsyErr;
 		std::error_code ec;
-		fs::remove(e->hostPath, ec);
+		fs::remove(hostPath, ec);
 	}
 	else
 	{
-		appledouble::DeleteWithSidecar(e->hostPath);
+		appledouble::DeleteWithSidecar(hostPath);
 	}
 
-	uint32_t cnid = e->cnid;
 	for (auto it = catalog_.begin(); it != catalog_.end(); ++it)
 	{
 		if (it->cnid == cnid)
@@ -855,11 +859,35 @@ OSErr HostVolume::readFork(uint32_t handle, uint32_t offset, std::span<uint8_t> 
 
 	/* Non-TEXT data fork */
 	FILE *fp = of.fp;
+	if (!fp) // the made-up Icon file: empty
+	{
+		outRead = 0;
+		return kNoErr;
+	}
 	fseek(fp, static_cast<long>(offset), SEEK_SET);
 	size_t got = fread(buf.data(), 1, buf.size(), fp);
 	outRead = static_cast<uint32_t>(got);
 	return kNoErr;
 }
+
+namespace
+{
+/* Resource and TEXT forks are built up whole in memory */
+bool TooLargeToBuild(ForkType fork, bool isText, uint64_t end)
+{
+	return (fork == ForkType::Resource || isText) && end > appledouble::kMaxForkBytes;
+}
+
+/* Writes into the Mac Roman view of a text file; returns its size in that view */
+uint32_t WriteTextFork(const std::string &hostPath, uint32_t offset, std::span<const uint8_t> data)
+{
+	auto existing = appledouble::MacRomanFromUTF8File(hostPath);
+	if (offset + data.size() > existing.size()) existing.resize(offset + data.size());
+	std::memcpy(existing.data() + offset, data.data(), data.size());
+	appledouble::UTF8FileFromMacRoman(hostPath, existing);
+	return static_cast<uint32_t>(existing.size());
+}
+} // namespace
 
 OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const uint8_t> data,
 							uint32_t &outWritten)
@@ -883,6 +911,12 @@ OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const ui
 	if (!e && !of.hostPath.empty())
 		CACHE_LOG("writeFork: cnid=%u evicted, using of.hostPath", of.cnid);
 
+	if (TooLargeToBuild(of.fork, isText, uint64_t{offset} + data.size()))
+	{
+		outWritten = 0;
+		return kDskFulErr;
+	}
+
 	if (of.fork == ForkType::Resource)
 	{
 		if (isVirtual)
@@ -903,14 +937,11 @@ OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const ui
 
 	if (isText)
 	{
-		auto existing = appledouble::MacRomanFromUTF8File(hostPath);
-		if (offset + data.size() > existing.size()) existing.resize(offset + data.size());
-		std::memcpy(existing.data() + offset, data.data(), data.size());
-		appledouble::UTF8FileFromMacRoman(hostPath, existing);
+		const uint32_t size = WriteTextFork(hostPath, offset, data);
 		outWritten = static_cast<uint32_t>(data.size());
 		if (e)
 		{
-			e->dataForkSize = static_cast<uint32_t>(existing.size());
+			e->dataForkSize = size;
 			e->modDate = currentMacDate();
 		}
 		return kNoErr;
@@ -918,6 +949,11 @@ OSErr HostVolume::writeFork(uint32_t handle, uint32_t offset, std::span<const ui
 
 	/* Non-TEXT data fork */
 	FILE *fp = of.fp;
+	if (!fp) // the made-up Icon file
+	{
+		outWritten = 0;
+		return kWPrErr;
+	}
 	fseek(fp, static_cast<long>(offset), SEEK_SET);
 	size_t wrote = fwrite(data.data(), 1, data.size(), fp);
 	fflush(fp);
@@ -947,9 +983,10 @@ OSErr HostVolume::setEOF(uint32_t handle, uint32_t newSize)
 	if (!e && !of.hostPath.empty())
 		CACHE_LOG("setEOF: cnid=%u evicted, using of.hostPath", of.cnid);
 
+	if (isVirtual) return kWPrErr;
 	if (of.fork == ForkType::Resource)
 	{
-		if (isVirtual) return kWPrErr;
+		if (newSize > appledouble::kMaxForkBytes) return kDskFulErr;
 
 		appledouble::SetResourceForkSize(hostPath, newSize, typeMap_);
 		if (e) e->rsrcForkSize = newSize;

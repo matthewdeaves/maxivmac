@@ -38,11 +38,9 @@ struct KeyEdge
 	bool down;
 };
 
-// Margins around the key itself, and the hold of the key without `hold`
-// (scheduler units; `key` raises the default to at least one tick).
+// Margins around the key itself (scheduler units).
 inline constexpr uint64_t kKeyModLead = 10000;	// modifiers go down this long before the key
 inline constexpr uint64_t kKeyModTail = 10000;	// ... and up this long after it is released
-inline constexpr uint64_t kKeyDefaultHold = 80000;
 
 // The edges of pressing `keycode` with `modifiers` (kMod* bits), holding it for
 // `hold`: modifiers down, key down kKeyModLead later, key up `hold` after

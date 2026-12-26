@@ -4,6 +4,8 @@ on text "Welcome to Macintosh" once do log "handler saw the welcome banner"
 on text "Eject" do log "handler saw the File menu"
 on list
 wait text "Special"
+# the welcome banner has been drawn: the `once` handler is gone
+on list
 wait for 3s
 mousedown 52 9
 wait text "Eject"

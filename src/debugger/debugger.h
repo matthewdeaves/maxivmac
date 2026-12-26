@@ -81,7 +81,8 @@ public:
 			Trap,
 			Text,
 			Screen,
-			PowerOff
+			PowerOff,
+			Launch // `launch`: the program named is the one running
 		};
 		Kind kind = Kind::Address;
 
@@ -103,6 +104,7 @@ public:
 		// Timeout: cycle-count deadline (0 = no timeout)
 		ScaledCycleCount timeoutAt = 0;
 		ScaledCycleCount timeoutBudget = 0; // budget the deadline was computed from
+		ScaledCycleCount seenSince = 0; // Launch: since when the program has run
 	};
 
 	struct Watchpoint
@@ -150,7 +152,10 @@ public:
 	std::vector<uint16_t> trapsDisabled() const;
 
 	// Breakpoint commands (used by cmd_break.cpp)
-	void executeCommands(const std::vector<std::string> &cmds);
+	// What a breakpoint does once it has fired: run its commands, drop it if it
+	// is temporary, take up the script that waited on it.  True when the guest
+	// was set going again.  It may be gone on return.
+	bool fireBreakpoint(const Breakpoint &bp);
 
 	// Run script lines.  A command that resumes the CPU suspends the rest.
 	void executeScript(std::vector<ScriptLine> lines);
@@ -158,6 +163,7 @@ public:
 	// Move `lines` in right after the line being executed, so they run next,
 	// before the rest of the running script (how `source` works inside a
 	// script).  Returns false, leaving `lines` alone, when no script is running.
+	// cppcheck-suppress functionConst ; it changes the pending script, through impl_
 	bool spliceScript(std::vector<ScriptLine> &lines);
 
 	// The script line being executed (null outside a script run).
@@ -166,10 +172,25 @@ public:
 	// Script resume check: resumes a pending script when a scriptOwned BP fires.
 	// Returns true if the CPU was resumed (caller should return immediately).
 	bool tryResumeScript(const Breakpoint *firedBp);
+	// Resume the script whose step/next/finish/until has just completed
+	bool resumeAfterExecution();
+	void resumePendingScript();
+	bool afterExecution();
+	const struct CmdEntry *runLine(std::string_view line, bool &unknown);
 
 	// Script-mode flag: when true, auto-exit at script EOF.
 	void setScriptMode(bool on);
 	bool scriptMode() const;
+	/* `debugger`: a script hands over to the prompt */
+	void breakIntoPrompt();
+
+	// Unattended script mode, or a script left at `debugger`, with lines left to
+	// run or a wait outstanding
+	bool scriptUnfinished() const;
+	std::string unfinishedAt() const;
+	// "FAIL: script did not finish: why", and the command it was owed by
+	void printUnfinished(const char *why);
+	[[noreturn]] void failUnfinishedScript(const char *why);
 
 	// Pending script state (for info script display)
 	bool hasPendingScript() const;
@@ -180,9 +201,16 @@ public:
 	int commandTableSize() const;
 
 private:
+	// Run a breakpoint's commands.  What follows a `step`, `next`, `finish` or
+	// `until` among them is kept until that is done.  True when the guest was
+	// set going again.
+	bool runBreakpointCommands(std::vector<ScriptLine> lines);
+	[[noreturn]] void completeScript();
+	void interrupted();
 	Debugger();
 	void commandLoop();
 	struct Impl;
+	struct RunScope; // one executeScript() run
 	Impl *impl_;
 };
 

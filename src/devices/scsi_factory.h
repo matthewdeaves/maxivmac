@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "devices/eth_spec.h"
 #include "devices/scsi_target.h"
 
 struct ScsiTargetOptions
@@ -29,11 +30,9 @@ struct ScsiTargetOptions
 	bool unattended = false;
 };
 
-// Minimum delay on received frames when --eth-latency is not given.
-inline constexpr const char *kDefaultEthLatency = "10ms";
-
-// `type` is "daynaport[,multiframe]"; "" and "none" give nullptr.  Unknown
-// types warn on stderr and give nullptr; unknown options warn and are ignored.
+// `type` is "daynaport[,multiframe]"; "" and "none" give nullptr.  An unknown
+// type or option, or a bad MAC or latency, is reported on stderr and gives
+// nullptr.
 // daynaport options: multiframe = pack several frames per READ (default: one,
 // as BlueSCSI does; unverified against the real driver).
 std::unique_ptr<scsi::ScsiTarget> CreateScsiTarget(const std::string &type, int id,

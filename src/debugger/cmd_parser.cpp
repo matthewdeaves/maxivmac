@@ -72,136 +72,133 @@ std::string JoinHyphenatedName(const std::vector<Token> &args, size_t &count)
 	return name;
 }
 
+std::string JoinTokens(const std::vector<Token> &args, size_t from, size_t to)
+{
+	std::string out;
+	for (size_t i = from; i < to && i < args.size() && !args[i].isEnd(); ++i)
+	{
+		if (i > from && !args[i].glued) out += ' ';
+		out += args[i].text;
+	}
+	return out;
+}
+
+static bool IsBlank(char c)
+{
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+static bool IsWordChar(char c)
+{
+	return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.';
+}
+
+static Token MakeToken(Token::Kind kind, std::string text)
+{
+	Token t;
+	t.kind = kind;
+	t.text = std::move(text);
+	t.numValue = 0;
+	return t;
+}
+
+/* Everything between quotes is one Word token.  \" and \\ stand for the second
+   character; any other backslash is an ordinary one. */
+static Token ReadQuoted(std::string_view line, size_t &pos)
+{
+	Token t = MakeToken(Token::Kind::Word, {});
+	++pos; /* the opening quote */
+	while (pos < line.size() && line[pos] != '"')
+	{
+		if (line[pos] == '\\' && pos + 1 < line.size() &&
+			(line[pos + 1] == '"' || line[pos + 1] == '\\'))
+			++pos;
+		t.text += line[pos++];
+	}
+	t.quoted = true;
+	t.unterminated = pos >= line.size();
+	if (!t.unterminated) ++pos; /* the closing quote */
+	return t;
+}
+
+/* $hex, 0xhex or plain decimal */
+static Token ReadNumber(std::string_view line, size_t &pos)
+{
+	const size_t start = pos;
+	bool hex = line[pos] == '$';
+	if (hex)
+		++pos;
+	else if (line[pos] == '0' && pos + 1 < line.size() &&
+			 (line[pos + 1] == 'x' || line[pos + 1] == 'X'))
+	{
+		hex = true;
+		pos += 2;
+	}
+	const auto isDigit = hex ? [](unsigned char c) { return std::isxdigit(c) != 0; }
+							 : [](unsigned char c) { return std::isdigit(c) != 0; };
+	while (pos < line.size() && isDigit(static_cast<unsigned char>(line[pos])))
+		++pos;
+	Token t = MakeToken(Token::Kind::Number, std::string(line.substr(start, pos - start)));
+	/* "$", "0x" or an over-long literal is not a number: make it a Word so the
+	   command reports an error instead of using a garbage numValue. */
+	if (!ParseNumber(t.text, t.numValue)) t.kind = Token::Kind::Word;
+	return t;
+}
+
+static Token ReadWord(std::string_view line, size_t &pos)
+{
+	const size_t start = pos;
+	while (pos < line.size() && IsWordChar(line[pos]))
+		++pos;
+	return MakeToken(Token::Kind::Word, std::string(line.substr(start, pos - start)));
+}
+
+/* The two-character operators, else one character.  A character that means
+   nothing is kept too, so that the command it is given to can refuse it instead
+   of it silently disappearing. */
+static Token ReadOperator(std::string_view line, size_t &pos)
+{
+	static constexpr std::string_view kPairs[] = {"==", "!=", "<=", ">=", "&&", "--"};
+	const bool pair = std::find(std::begin(kPairs), std::end(kPairs), line.substr(pos, 2)) !=
+					  std::end(kPairs);
+	Token t = MakeToken(Token::Kind::Operator, std::string(line.substr(pos, pair ? 2 : 1)));
+	pos += t.text.size();
+	return t;
+}
+
+static Token ReadToken(std::string_view line, size_t &pos)
+{
+	const auto c = static_cast<unsigned char>(line[pos]);
+	if (c == '"') return ReadQuoted(line, pos);
+	if (c == '$' || std::isdigit(c)) return ReadNumber(line, pos);
+	if (IsWordChar(line[pos])) return ReadWord(line, pos);
+	return ReadOperator(line, pos);
+}
+
 std::vector<Token> Tokenize(std::string_view line)
 {
 	std::vector<Token> tokens;
-	int pos = 0;
-	int len = static_cast<int>(line.size());
+	size_t pos = 0;
 
-	while (pos < len)
+	while (pos < line.size())
 	{
-		/* Skip whitespace */
-		while (pos < len && line[pos] == ' ')
+		const size_t before = pos;
+		while (pos < line.size() && IsBlank(line[pos]))
 			++pos;
-		if (pos >= len) break;
+		if (pos >= line.size()) break;
+		const bool glued = pos == before && !tokens.empty();
 
-		char c = line[pos];
+		/* "# ..." after a command is a comment (#100 and #-5 are not) */
+		if (line[pos] == '#' && !glued && !tokens.empty() &&
+			(pos + 1 >= line.size() || IsBlank(line[pos + 1])))
+			break;
 
-		/* Quoted string — everything between quotes is one Word token */
-		if (c == '"')
-		{
-			++pos; /* skip opening quote */
-			int start = pos;
-			while (pos < len && line[pos] != '"')
-				++pos;
-			Token t;
-			t.kind = Token::Kind::Word;
-			t.text = std::string(line.substr(start, pos - start));
-			t.numValue = 0;
-			t.quoted = true;
-			tokens.push_back(std::move(t));
-			if (pos < len) ++pos; /* skip closing quote */
-			continue;
-		}
-
-		/* Multi-char operators */
-		if (pos + 1 < len)
-		{
-			char c2 = line[pos + 1];
-			if ((c == '=' && c2 == '=') || (c == '!' && c2 == '=') || (c == '<' && c2 == '=') ||
-				(c == '>' && c2 == '=') || (c == '&' && c2 == '&') || (c == '-' && c2 == '-'))
-			{
-				Token t;
-				t.kind = Token::Kind::Operator;
-				t.text = std::string(line.substr(pos, 2));
-				t.numValue = 0;
-				tokens.push_back(std::move(t));
-				pos += 2;
-				continue;
-			}
-		}
-
-		/* Single-char operators */
-		if (c == '<' || c == '>' || c == '&' || c == '+' || c == '-' || c == '=' || c == '*' ||
-			c == '(' || c == ')' || c == '/' || c == '#')
-		{
-			Token t;
-			t.kind = Token::Kind::Operator;
-			t.text = std::string(1, c);
-			t.numValue = 0;
-			tokens.push_back(std::move(t));
-			++pos;
-			continue;
-		}
-
-		/* $hex literal */
-		if (c == '$')
-		{
-			int start = pos;
-			++pos;
-			while (pos < len && std::isxdigit(static_cast<unsigned char>(line[pos])))
-				++pos;
-			auto text = std::string(line.substr(start, pos - start));
-			Token t;
-			t.kind = Token::Kind::Number;
-			t.text = text;
-			/* "$", "0x" or an over-long literal is not a number: make it a Word so the
-			   command reports an error instead of using a garbage numValue. */
-			if (!ParseNumber(text, t.numValue)) t.kind = Token::Kind::Word;
-			tokens.push_back(std::move(t));
-			continue;
-		}
-
-		/* 0x hex or plain decimal */
-		if (std::isdigit(static_cast<unsigned char>(c)))
-		{
-			int start = pos;
-			if (c == '0' && pos + 1 < len && (line[pos + 1] == 'x' || line[pos + 1] == 'X'))
-			{
-				pos += 2;
-				while (pos < len && std::isxdigit(static_cast<unsigned char>(line[pos])))
-					++pos;
-			}
-			else
-			{
-				while (pos < len && std::isdigit(static_cast<unsigned char>(line[pos])))
-					++pos;
-			}
-			auto text = std::string(line.substr(start, pos - start));
-			Token t;
-			t.kind = Token::Kind::Number;
-			t.text = text;
-			/* "$", "0x" or an over-long literal is not a number: make it a Word so the
-			   command reports an error instead of using a garbage numValue. */
-			if (!ParseNumber(text, t.numValue)) t.kind = Token::Kind::Word;
-			tokens.push_back(std::move(t));
-			continue;
-		}
-
-		/* Word */
-		if (std::isalpha(static_cast<unsigned char>(c)) || c == '_' || c == '.')
-		{
-			int start = pos;
-			while (pos < len && (std::isalnum(static_cast<unsigned char>(line[pos])) ||
-								 line[pos] == '_' || line[pos] == '.'))
-				++pos;
-			Token t;
-			t.kind = Token::Kind::Word;
-			t.text = std::string(line.substr(start, pos - start));
-			t.numValue = 0;
-			tokens.push_back(std::move(t));
-			continue;
-		}
-
-		/* Unknown character — skip */
-		++pos;
+		tokens.push_back(ReadToken(line, pos));
+		tokens.back().glued = glued;
 	}
 
 	/* Sentinel */
-	Token end;
-	end.kind = Token::Kind::End;
-	end.numValue = 0;
-	tokens.push_back(std::move(end));
+	tokens.push_back(MakeToken(Token::Kind::End, {}));
 	return tokens;
 }
 
@@ -263,6 +260,30 @@ const CmdEntry *DispatchCommand(std::string_view input, const CmdEntry *table, i
 
 /* ── Format spec parser for x command ──────────────── */
 
+/* From `pos`, a size letter and a format letter, each at most once, in either
+   order as in gdb: x/4xw is x/4wx.  Anything left over is noted in f.rest. */
+static void ReadSizeAndFormat(const std::string &spec, size_t pos, FmtSpec &f)
+{
+	bool sized = false, formatted = false;
+	for (; pos < spec.size(); ++pos)
+	{
+		const char c = spec[pos];
+		if (!sized && std::string_view("bwl").find(c) != std::string_view::npos)
+		{
+			f.size = c;
+			sized = true;
+		}
+		else if (!formatted && std::string_view("xdsit").find(c) != std::string_view::npos)
+		{
+			f.format = c;
+			formatted = true;
+		}
+		else
+			break;
+	}
+	f.rest = pos < spec.size();
+}
+
 FmtSpec ParseFmtSpec(const std::string &spec)
 {
 	FmtSpec f;
@@ -280,18 +301,14 @@ FmtSpec ParseFmtSpec(const std::string &spec)
 		}
 	}
 
-	/* Size letter */
-	if (pos < len && (spec[pos] == 'b' || spec[pos] == 'w' || spec[pos] == 'l'))
-	{
-		f.size = spec[pos++];
-	}
-
-	/* Format letter */
-	if (pos < len && (spec[pos] == 'x' || spec[pos] == 'd' || spec[pos] == 's' ||
-					  spec[pos] == 'i' || spec[pos] == 't'))
-	{
-		f.format = spec[pos++];
-	}
-
+	ReadSizeAndFormat(spec, pos, f);
 	return f;
+}
+
+std::string HandlerCommandNames(const CmdEntry *table, int tableSize)
+{
+	std::string out;
+	for (int i = 0; i < tableSize; ++i)
+		if (table[i].inHandler) out += (out.empty() ? "" : ", ") + std::string(table[i].name);
+	return out;
 }

@@ -6,6 +6,7 @@
 */
 
 #include "core/state_recorder.hpp"
+#include "core/exit_status.h"
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -89,16 +90,13 @@ static uint32_t crc32_update(uint32_t crc, const void *data, size_t len)
 
 // ── Helpers ────────────────────────────────────────────
 
-static FILE *openTextOutput(const std::string &path)
+/* False when a text log is wanted and its file cannot be written */
+static bool openTextOutput(bool wanted, const std::string &path, FILE *&out)
 {
-	if (path.empty()) return stderr;
-	FILE *f = std::fopen(path.c_str(), "w");
-	if (!f)
-	{
-		std::fprintf(stderr, "StateRecorder: cannot open text log '%s'\n", path.c_str());
-		return stderr;
-	}
-	return f;
+	if (!wanted) return true;
+	out = path.empty() ? stderr : std::fopen(path.c_str(), "w");
+	if (!out) std::fprintf(stderr, "StateRecorder: cannot open text log '%s'\n", path.c_str());
+	return out != nullptr;
 }
 
 static void hashToHex(const uint8_t h[16], char out[33])
@@ -178,10 +176,7 @@ bool StateRecorder::init(const Config &cfg)
 	if (mode_ == RecorderMode::Off && textLog_ == TextLog::None) return true;
 
 	// Open text log if requested
-	if (textLog_ != TextLog::None)
-	{
-		textFile_ = openTextOutput(cfg.textPath);
-	}
+	if (!openTextOutput(textLog_ != TextLog::None, cfg.textPath, textFile_)) return false;
 
 	if (mode_ == RecorderMode::Record)
 	{
@@ -419,12 +414,24 @@ static void dumpMismatch(FILE *out, uint32_t snapIdx, const CpuSnapshot &expecte
 }
 
 
+void StateRecorder::endRecording()
+{
+	const char *option = mode_ == RecorderMode::Record	 ? "--record"
+						 : mode_ == RecorderMode::Verify ? "--verify"
+						 : textLog_ == TextLog::CpuOnly	 ? "--trace-cpu"
+														 : "--trace";
+	finish();
+	EndRun(kExitOk, option);
+}
+
+
 // ── cpuSlow ────────────────────────────────────────────
 
 void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 							const uint32_t d[8], const uint32_t a[8])
 {
-	CpuSnapshot snap{}; /* the reserved field is written to the golden file: zero it, not stack garbage */
+	CpuSnapshot
+		snap{}; /* the reserved field is written to the golden file: zero it, not stack garbage */
 	snap.instructionCount = static_cast<uint64_t>(instructionCount);
 	snap.pc = pc;
 	snap.sr = sr;
@@ -447,8 +454,7 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 
 		if (instructionCount >= maxInstructions_)
 		{
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 	}
 	else if (mode_ == RecorderMode::Verify)
@@ -456,8 +462,7 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 		if (snapshotIndex_ >= snapshotCount_)
 		{
 			std::fprintf(stderr, "PASS (%u snapshots verified)\n", snapshotCount_);
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 
 		auto *snaps = static_cast<CpuSnapshot *>(goldenSnaps_);
@@ -494,16 +499,14 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 		if (snapshotIndex_ >= snapshotCount_)
 		{
 			std::fprintf(stderr, "PASS (%u snapshots verified)\n", snapshotCount_);
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 
 		if (instructionCount >= maxInstructions_)
 		{
 			std::fprintf(stderr, "PASS (instruction budget reached, %u/%u snapshots verified)\n",
 						 snapshotIndex_, snapshotCount_);
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 	}
 
@@ -515,8 +518,7 @@ void StateRecorder::cpuSlow(uint32_t instructionCount, uint32_t pc, uint16_t sr,
 		nextSnapshot_ += snapshotInterval_;
 		if (instructionCount >= maxInstructions_)
 		{
-			finish();
-			std::exit(0);
+			endRecording();
 		}
 	}
 }
@@ -535,6 +537,7 @@ void StateRecorder::ioSlow(uint32_t instructionCount, uint32_t address, uint32_t
 		uint8_t dir;
 		uint8_t bs;
 	} rec;
+	std::memset(&rec, 0, sizeof(rec)); // the padding goes into the CRC too
 	rec.ic = instructionCount;
 	rec.addr = address;
 	rec.data = data;

@@ -1,0 +1,134 @@
+# A frame from a guest and one back to it, with no Dayna software: 68k code
+# poked into RAM drives the SCSI chip as a driver would (select ID 4, ENABLE,
+# WRITE one frame, READ until one arrives).  Entered through the level 1
+# interrupt vector with interrupts masked, so nothing else touches the bus.
+# Needs --model=MacPlus, --scsi4=daynaport, --eth=hub with a peer that answers
+# "ping" with "pong" (test/eth_hub_it.cpp), and --eth-mac=02:00:00:aa:bb:cc.
+set default-timeout 600s
+wait for 30s
+
+# the program
+#   $100000         move #$2700,sr
+#   $100004         lea $580000,a3
+#   $10000A         lea $100100,a0
+#   $100010         lea $100200,a1
+#   $100016         bsr xact
+#   $100018         lea $100120,a0
+#   $10001E         lea $100200,a1
+#   $100024         bsr xact
+#   $100026  poll:  lea $100180,a0
+#   $10002C         lea $100300,a1
+#   $100032         bsr xact
+#   $100034         tst.w $100300
+#   $10003A         beq poll
+#   $10003C  done:  bra done
+#   $10003E  xact:  move.b #$80,ODR
+#   $100044         move.b #$01,MR arbitrate
+#   $10004A         move.b #$04,ICR SEL
+#   $100050         move.b #$90,ODR ids 7 and 4
+#   $100056         move.b #$00,MR
+#   $10005C         move.b #$0D,ICR data BSY SEL
+#   $100062         move.b #$05,ICR data SEL
+#   $100068  sel:   btst #6,CSR BSY
+#   $10006E         beq sel
+#   $100070         move.b #$00,ICR
+#   $100076  next:  btst #6,CSR BSY
+#   $10007C         beq ret
+#   $10007E         btst #5,CSR REQ
+#   $100084         beq next
+#   $100086         btst #2,CSR I/O
+#   $10008C         bne in
+#   $10008E         move.b (a0)+,ODR
+#   $100092         move.b #$11,ICR ACK data
+#   $100098  w1:    btst #5,CSR REQ
+#   $10009E         bne w1
+#   $1000A0         move.b #$00,ICR
+#   $1000A6         bra next
+#   $1000A8  in:    move.b CDR,(a1)+
+#   $1000AC         move.b #$10,ICR ACK
+#   $1000B2  w2:    btst #5,CSR REQ
+#   $1000B8         bne w2
+#   $1000BA         move.b #$00,ICR
+#   $1000C0         bra next
+#   $1000C2  ret:   rts
+set *$100000.l = $46FC2700
+set *$100004.l = $47F90058
+set *$100008.l = $000041F9
+set *$10000C.l = $00100100
+set *$100010.l = $43F90010
+set *$100014.l = $02006126
+set *$100018.l = $41F90010
+set *$10001C.l = $012043F9
+set *$100020.l = $00100200
+set *$100024.l = $611841F9
+set *$100028.l = $00100180
+set *$10002C.l = $43F90010
+set *$100030.l = $0300610A
+set *$100034.l = $4A790010
+set *$100038.l = $030067EA
+set *$10003C.l = $60FE177C
+set *$100040.l = $00800001
+set *$100044.l = $177C0001
+set *$100048.l = $0021177C
+set *$10004C.l = $00040011
+set *$100050.l = $177C0090
+set *$100054.l = $0001177C
+set *$100058.l = $00000021
+set *$10005C.l = $177C000D
+set *$100060.l = $0011177C
+set *$100064.l = $00050011
+set *$100068.l = $082B0006
+set *$10006C.l = $004067F8
+set *$100070.l = $177C0000
+set *$100074.l = $0011082B
+set *$100078.l = $00060040
+set *$10007C.l = $6744082B
+set *$100080.l = $00050040
+set *$100084.l = $67F0082B
+set *$100088.l = $00020040
+set *$10008C.l = $661A1758
+set *$100090.l = $0001177C
+set *$100094.l = $00110011
+set *$100098.l = $082B0005
+set *$10009C.l = $004066F8
+set *$1000A0.l = $177C0000
+set *$1000A4.l = $001160CE
+set *$1000A8.l = $12EB0000
+set *$1000AC.l = $177C0010
+set *$1000B0.l = $0011082B
+set *$1000B4.l = $00050040
+set *$1000B8.l = $66F8177C
+set *$1000BC.l = $00000011
+set *$1000C0.l = $60B44E75
+
+# ENABLE
+set *$100100.l = $0E000000
+set *$100104.l = $00800000
+# WRITE, 60 bytes: to everyone, from the adapter, type 88B5, "ping"
+set *$100120.l = $0A000000
+set *$100124.l = $3C00FFFF
+set *$100128.l = $FFFFFFFF
+set *$10012C.l = $020000AA
+set *$100130.l = $BBCC88B5
+set *$100134.l = $70696E67
+set *$100138.l = $00000000
+set *$10013C.l = $00000000
+set *$100140.l = $00000000
+set *$100144.l = $00000000
+set *$100148.l = $00000000
+set *$10014C.l = $00000000
+set *$100150.l = $00000000
+set *$100154.l = $00000000
+set *$100158.l = $00000000
+set *$10015C.l = $00000000
+set *$100160.l = $00000000
+# READ, up to 1524 bytes
+set *$100180.l = $08000005
+set *$100184.l = $F4C00000
+
+set *$64.l = $00100000
+wait $10003C
+# the record is a length of 2 bytes, 4 of flags, then the frame
+x/2bx $100300
+x/4bx $100314
+exit 0

@@ -227,3 +227,50 @@ TEST_CASE("ParseResourceFork — data offset near 2^32 does not wrap")
     be32(8, 0);
     CHECK(rsrc::ParseResourceFork(fork).empty());
 }
+
+TEST_CASE("ParseResourceFork — many entries naming the same bytes are not copied without end")
+{
+    auto be = [](std::vector<uint8_t> &v, size_t at, uint32_t x, int bytes) {
+        for (int i = 0; i < bytes; ++i)
+            v[at + i] = static_cast<uint8_t>(x >> (8 * (bytes - 1 - i)));
+    };
+    constexpr uint32_t kData = 4096, kRefs = 1000, kMap = 16 + 4 + kData;
+    std::vector<uint8_t> fork(kMap + 28 + 2 + 8 + kRefs * 12, 0);
+    be(fork, 0, 16, 4);             // data section
+    be(fork, 4, kMap, 4);           // map
+    be(fork, 16, kData, 4);         // the one block of data
+    be(fork, kMap + 24, 28, 2);     // type list
+    be(fork, kMap + 30, 0x41424344, 4);
+    be(fork, kMap + 34, kRefs - 1, 2);
+    be(fork, kMap + 36, 10, 2);     // reference list, from the type list
+    // every reference has data offset 0
+
+    size_t total = 0;
+    for (const auto &r : rsrc::ParseResourceFork(fork))
+        total += r.data.size();
+    CHECK(total >= kData);
+    CHECK(total <= 2 * fork.size());
+}
+
+TEST_CASE("ParseResourceFork — empty resources named again and again are counted too")
+{
+    auto be = [](std::vector<uint8_t> &v, size_t at, uint32_t x, int bytes) {
+        for (int i = 0; i < bytes; ++i)
+            v[at + i] = static_cast<uint8_t>(x >> (8 * (bytes - 1 - i)));
+    };
+    constexpr uint32_t kTypes = 100, kRefs = 100, kMap = 16 + 4;
+    constexpr size_t kTypeList = kMap + 28;
+    std::vector<uint8_t> fork(kTypeList + 2 + kTypes * 8 + kRefs * 12, 0);
+    be(fork, 0, 16, 4);             // data section: one length, of zero
+    be(fork, 4, kMap, 4);           // map
+    be(fork, kMap + 24, 28, 2);     // type list
+    be(fork, kTypeList, kTypes - 1, 2);
+    for (uint32_t i = 0; i < kTypes; ++i) // every type has the same references
+    {
+        be(fork, kTypeList + 2 + i * 8 + 4, kRefs - 1, 2);
+        be(fork, kTypeList + 2 + i * 8 + 6, 2 + kTypes * 8, 2);
+    }
+    const auto found = rsrc::ParseResourceFork(fork);
+    CHECK(found.size() >= kRefs);
+    CHECK(found.size() <= fork.size() / 16);
+}

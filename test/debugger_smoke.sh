@@ -6,7 +6,7 @@ MAXIVMAC=./bld/macos/maxivmac
 ROM=""
 
 # Find a ROM file and determine model
-for r in roms/MacPlus.ROM roms/MacII.ROM roms/MacSE.ROM MacII.ROM; do
+for r in data/roms/MacPlus.ROM data/roms/MacII.ROM roms/MacPlus.ROM roms/MacII.ROM roms/MacSE.ROM MacII.ROM; do
     if [ -f "$r" ]; then
         ROM="$r"
         # Extract model name from ROM filename
@@ -28,8 +28,11 @@ check() {
     local input="$2"
     local pattern="$3"
 
-    output=$(printf '%s\n' "$input" | $MAXIVMAC --debugger --headless --model="$MODEL" --rom "$ROM" 2>/dev/null || true)
-    if echo "$output" | grep -qF -- "$pattern"; then
+    local rc=0
+    output=$(printf '%s\n' "$input" | $MAXIVMAC --debugger --headless --model="$MODEL" --rom "$ROM" 2>/dev/null) || rc=$?
+    # any status of its own is fine here, a crash (a signal) is not
+    if [ "$rc" -lt 124 ] && echo "$output" | grep -qF -- "$pattern" &&
+        { [ -z "${4:-}" ] || ! echo "$output" | grep -qF -- "$4"; }; then
         echo "  PASS: $desc"
         PASS=$((PASS + 1))
     else
@@ -135,7 +138,7 @@ quit" "+HOpen"
 # Test 20: Open does not include HOpen
 check "trace traps Open not HOpen" "trace traps +Open
 info trace
-quit" "+Open"
+quit" "+Open" "+HOpen"
 
 # Test 21: HGetVol resolves (WDParam struct)
 check "trace traps HGetVol" "trace traps +HGetVol
@@ -159,16 +162,16 @@ check "info console" "info console
 quit" "console"
 
 # Test 26: help mentions info via
-check "help mentions via" "help
-quit" "info via"
+check "help mentions via" "help info
+quit" "|via|"
 
 # Test 27: help mentions info scrap
-check "help mentions scrap" "help
-quit" "info scrap"
+check "help mentions scrap" "help info
+quit" "|scrap|"
 
 # Test 28: help mentions info console
-check "help mentions console" "help
-quit" "info console"
+check "help mentions console" "help info
+quit" "|console|"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
@@ -187,8 +190,10 @@ echo "=============================="
 SERVER_PID=""
 cleanup() {
     # only our own socket: a glob would delete the sockets of every other running emulator
-    [ -n "$SERVER_PID" ] && rm -f "/tmp/maxivmac-dbg-${SERVER_PID}.sock"
-    [ -n "$SERVER_PID" ] && kill $SERVER_PID 2>/dev/null || true
+    if [ -n "$SERVER_PID" ]; then
+        rm -f "/tmp/maxivmac-dbg-${SERVER_PID}.sock"
+        kill "$SERVER_PID" 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT
 
@@ -212,7 +217,7 @@ SERVER_PID=$!
 
 # Wait for socket to appear
 SOCK="/tmp/maxivmac-dbg-${SERVER_PID}.sock"
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
     [ -S "$SOCK" ] && break
     sleep 0.1
 done

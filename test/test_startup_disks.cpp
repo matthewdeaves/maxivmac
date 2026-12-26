@@ -30,7 +30,12 @@ TEST_CASE("startup disks: one image that cannot be opened does not stop the rest
 	StartupDisks s;
 	s.set({"a", "missing", "c"});
 	std::vector<std::string> tried;
-	const size_t n = s.restore([&](const std::string &p) { tried.push_back(p); return p != "missing"; });
+	const size_t n = s.restore(
+		[&](const std::string &p)
+		{
+			tried.push_back(p);
+			return p != "missing";
+		});
 	CHECK(n == 2);
 	CHECK(tried.size() == 3);
 }

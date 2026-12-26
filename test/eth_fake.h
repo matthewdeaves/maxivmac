@@ -26,7 +26,8 @@ public:
 	bool linkUp() const override { return link; }
 	bool send(std::span<const uint8_t> f) override
 	{
-		if (!link || !acceptSend || f.size() < kEthHeaderLen || f.size() > kEthMaxFrame) return false;
+		if (!link || !acceptSend || f.size() < kEthHeaderLen || f.size() > kEthMaxFrame)
+			return false;
 		sent.emplace_back(f.begin(), f.end());
 		return true;
 	}
@@ -42,7 +43,8 @@ private:
 // Build a test frame of `len` bytes: dst (default broadcast), src 02:..:99,
 // ethertype 0x0800, payload = fill.
 inline std::vector<uint8_t> makeFrame(size_t len, uint8_t fill,
-									  std::array<uint8_t, 6> dst = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF})
+									  std::array<uint8_t, 6> dst = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+																	0xFF})
 {
 	std::vector<uint8_t> f(len, fill);
 	for (size_t i = 0; i < 6 && i < len; i++) f[i] = dst[i];

@@ -79,7 +79,7 @@ private:
 	void emitExit(const TrapFrame &frame, const TrapDef &def);
 	void emitExit(const TrapFrame &frame);
 	uint32_t readParamRaw(const ParamDef &p, uint32_t sp, int &stackOffset);
-	uint16_t readSelector(const DispatchInfo &info);
+	uint16_t readSelector(const DispatchInfo &info, uint32_t sp);
 	uint16_t readAppId() const;
 	std::string readAppName() const;
 

@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-constexpr size_t kHubHelloLen = 13;
+constexpr size_t kHubHelloLen = 13; // the same numbers as tools/ethhub/hub_key.h
 constexpr size_t kHubKeyMin = 16;
 constexpr size_t kHubKeyMax = 1024;
 
@@ -30,6 +30,9 @@ std::array<uint8_t, 32> hmacSha256(std::span<const uint8_t> key, std::span<const
 
 // The keyed hello for `unixSeconds` (low 32 bits are sent).
 std::array<uint8_t, kHubHelloLen> makeHubHello(std::span<const uint8_t> key, uint64_t unixSeconds);
+
+/* Overwrite key material; the compiler may not drop the writes. */
+void secureZero(void *p, size_t n);
 
 // Reads a key file the way the hub does: a regular file readable by its owner
 // only (no group/other permission bits), trailing CR/LF stripped, 16..1024 bytes.

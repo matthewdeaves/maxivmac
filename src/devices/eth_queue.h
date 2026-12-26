@@ -33,6 +33,7 @@ public:
 	size_t peekSize() const { return q_.empty() ? 0 : q_.front().size(); }
 	size_t pop(std::span<uint8_t> dst)
 	{
+		// cppcheck-suppress uninitvar ; dst is the caller's buffer, only its size is read
 		if (q_.empty() || dst.size() < q_.front().size()) return 0;
 		const size_t n = q_.front().size();
 		std::copy(q_.front().begin(), q_.front().end(), dst.begin());

@@ -40,6 +40,7 @@ using OSErr = int16_t;
 
 inline constexpr OSErr kNoErr = 0;
 inline constexpr OSErr kNsvErr = -35;	 /* no such volume */
+inline constexpr OSErr kDskFulErr = -34;	 /* disk full */
 inline constexpr OSErr kIoErr = -36;	 /* I/O error */
 inline constexpr OSErr kFnfErr = -43;	 /* file not found */
 inline constexpr OSErr kWPrErr = -44;	 /* volume is write-protected */
@@ -107,15 +108,6 @@ enum class ForkType
 {
 	Data,
 	Resource
-};
-
-/* ── Sidecar sync mode ────────────────────────────── */
-
-// Controls what metadata is persisted to AppleDouble sidecar files.
-// Future modes may limit syncing to type/creator only, etc.
-enum class SidecarMode
-{
-	Full // sync all Finder info (type, creator, flags, location, folder)
 };
 
 /* ── CNID identity table ──────────────────────────── */
@@ -216,6 +208,7 @@ public:
 	// previous mount state.  Returns false if hostDir does not exist.
 	bool mount(const std::filesystem::path &hostDir);
 	bool isMounted() const;
+	~HostVolume() { closeAllForks(); }
 
 	// Inject a virtual Icon\r entry into the catalog with the given
 	// resource fork data.  Called after mount if no real Icon\r exists.
@@ -382,7 +375,6 @@ private:
 	std::vector<CatalogEntry> catalog_;	   // flat list; searched linearly by CNID or name
 	uint8_t rootDirFinderInfo_[32] = {};   // DInfo(16) + DXInfo(16) for root dir
 	std::vector<uint8_t> virtualIconFork_; // resource fork for virtual Icon\r
-	SidecarMode sidecarMode_ = SidecarMode::Full;
 	appledouble::TypeMap typeMap_; // per-volume extension→type mapping
 	CnidTable cnidTable_;		   // CNID identity table — maps (parentDirID, macName) ↔ CNID
 

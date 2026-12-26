@@ -10,7 +10,10 @@
 #include "core/machine_config.h"
 #include "core/emulator_config.h"
 #include <array>
+#include <cstdio>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct LaunchConfig
@@ -43,23 +46,25 @@ struct LaunchConfig
 	std::string verifyPath;		   // --verify=<path>
 	std::string tracePath;		   // --trace=<path> (CPU+IO text)
 	std::string traceCpuPath;	   // --trace-cpu=<path> (CPU-only text)
-	uint32_t snapshotInterval = 0; // --snapshot-interval=N (0=default 100K)
-	uint64_t maxInstructions = 0;  // --max-instructions=N (0=default 20M)
+	uint32_t snapshotInterval = 0; // --snapshot-interval=N (0=default)
+	uint64_t maxInstructions = 0;  // --max-instructions=N (0=default)
 
 	// Serial port backends
 	std::string serialA; // --serial-a=MODE (modem port, SCC channel A)
 	std::string serialB; // --serial-b=MODE (printer port, SCC channel B)
 
 	// Networking: host port forwards for any slirp backend (SLIP serial or --eth=slirp)
-	std::vector<std::string> netRedirs; // --net-redir=tcp:hostport:guestip:guestport (alias --slip-redir)
+	std::vector<std::string>
+		netRedirs; // --net-redir=tcp:hostport:guestip:guestport (alias --slip-redir)
 
 	// SCSI targets and Ethernet
 	std::array<std::string, 7> scsiTargets; // --scsiN=daynaport|none (N = SCSI ID 0..6)
 	std::string eth;						// --eth=slirp[,hostfwd=tcp::HOSTPORT-GUESTIP:GUESTPORT]
 	std::string ethMac;						// --eth-mac=xx:xx:xx:xx:xx:xx
-	std::string ethLatency;					// --eth-latency=10ms (emulated time; "" = default, 0 = off)
+	std::string ethLatency; // --eth-latency=10ms (emulated time; "" = default, 0 = off)
 
-	bool diskSnapshot = false; // --disk-snapshot: guest writes go to a throw-away copy of each image
+	bool diskSnapshot =
+		false; // --disk-snapshot: guest writes go to a throw-away copy of each image
 
 	// Shared drives
 	std::vector<std::string> sharedDirs; // --shared <path> (repeatable)
@@ -73,10 +78,53 @@ struct LaunchConfig
 
 	// Direct .mac file launch (positional arg ending in .mac)
 	std::string macFilePath;
+
+	// What the command line itself named, as opposed to a .mac file or a default:
+	// if it cannot be had, even an interactive session stops.
+	bool romOnCommandLine = false;
+	bool deviceOnCommandLine = false; // --eth, --net-redir, --serial-a/b, --scsiN
+
+	// Nobody is at the keyboard (headless or scripted, and no debugger front end):
+	// anything asked for and not got is then a start-up failure.
+	bool unattended() const
+	{
+		return !explicitDebugger && debugServerPath.empty() && (headless || !dbgScripts.empty());
+	}
 };
+
+// How an option takes its value.
+enum class OptionKind
+{
+	Flag,		  // no value
+	Once,		  // one value, given once
+	Repeated,	  // one value each time: a list
+	OptionalValue // alone, or "--name=value"; once
+};
+
+// A row of the option table (config_loader.cpp).
+struct LaunchOption
+{
+	const char *name;	// "--model"
+	const char *macKey; // the key in a .mac file, or nullptr
+	OptionKind kind;
+	bool (*set)(LaunchConfig &lc, const std::string &value, std::string &err);
+	const char *shown; // how --help writes it, or nullptr if not listed
+	const char *help;
+};
+
+std::span<const LaunchOption> LaunchOptions();
+const LaunchOption *FindLaunchOption(std::string_view name); // nullptr if none
 
 // Parse command-line arguments into a LaunchConfig.
 LaunchConfig ParseCommandLine(int argc, char *argv[]);
+
+// Why what was asked for cannot all be done, or "" (also for one option
+// needing another).  Call it on the command line and a .mac file merged.
+std::string CheckLaunchConfig(const LaunchConfig &lc);
+
+// What a .mac file (or the launcher) chose, under the command line: whatever
+// the command line names wins, and its disks and shared folders are added.
+LaunchConfig MergeLaunchConfig(const LaunchConfig &commandLine, const LaunchConfig &entry);
 
 // Convert LaunchConfig → MachineConfig (applies overrides on top of model defaults).
 MachineConfig BuildMachineConfig(const LaunchConfig &launch);
@@ -85,7 +133,7 @@ MachineConfig BuildMachineConfig(const LaunchConfig &launch);
 EmulatorConfig BuildEmulatorConfig(const LaunchConfig &launch);
 
 // Print usage/help to stderr.
-void PrintUsage(const char *progname);
+void PrintUsage(const char *progname, FILE *out = stderr);
 
 // Parse a model name string (case-insensitive) to MacModel enum.
 // Returns true on success.

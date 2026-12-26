@@ -2,6 +2,8 @@
 	cmd_memory.cpp — Memory examination, modification, and search commands
 */
 
+#include "debugger/script_error.h"
+#include "cpu/debug_read.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -19,20 +21,6 @@
 #include <cstdio>
 #include <cstring>
 
-/* ── Build ExprContext from live CPU ────────────────── */
-
-static ExprContext MakeLiveContext()
-{
-	ExprContext ctx{};
-	m68k_getRegs(ctx.dregs, ctx.aregs);
-	ctx.pc = m68k_getPC_public();
-	ctx.sr = m68k_getSR_public();
-	ctx.readLong = [](uint32_t addr) -> uint32_t { return get_vm_long(addr); };
-	ctx.readWord = [](uint32_t addr) -> uint16_t { return get_vm_word(addr); };
-	ctx.readByte = [](uint32_t addr) -> uint8_t { return get_vm_byte(addr); };
-	return ctx;
-}
-
 /* ── Parse address from token ──────────────────────── */
 [[maybe_unused]]
 static bool ParseAddr(const Token &tok, uint32_t &addr)
@@ -48,7 +36,7 @@ static bool ParseAddr(const Token &tok, uint32_t &addr)
 		if (SymbolsResolve(tok.text, addr, tw)) return true;
 
 		/* Try as expression (register name) */
-		auto ctx = MakeLiveContext();
+		auto ctx = BuildExprContext();
 		std::string err;
 		if (ExprEval(tok.text, ctx, addr, err)) return true;
 	}
@@ -57,57 +45,85 @@ static bool ParseAddr(const Token &tok, uint32_t &addr)
 
 /* ParseFmtSpec lives in cmd_parser.cpp (declared in cmd_parser.h) */
 
+/* The /FMT of x, when there is one: fills `fmt` and moves `argIdx` past it.
+   False after saying what is wrong with it. */
+static bool ReadExamineFormat(Debugger &dbg, const std::vector<Token> &args, int &argIdx,
+							  FmtSpec &fmt)
+{
+	/* may be split across multiple tokens (e.g. / 4 b) */
+	if (args.empty() || !args[0].isOperator("/")) return true;
+	++argIdx;
+	/* Reassemble format spec from tokens until we hit something that looks like
+	   an address: a leading count, then words of format letters only (e.g.
+	   "wx", "b", "ld"). */
+	std::string fmtStr;
+	for (; argIdx < static_cast<int>(args.size()); ++argIdx)
+	{
+		const auto &tok = args[argIdx];
+		const bool count = tok.isNumber() && fmtStr.empty();
+		const bool letters = tok.isWord() && !tok.text.empty() &&
+							 tok.text.find_first_not_of("bwlxdsit") == std::string::npos;
+		if (!count && !letters) break;
+		fmtStr += tok.text;
+	}
+	if (!fmtStr.empty()) fmt = ParseFmtSpec(fmtStr);
+	if (fmt.rest)
+	{
+		ScriptError(dbg,
+					"Error: x/%s: the format is [count][b|w|l][x|d|s|i|t], as in x/8bx",
+					fmtStr.c_str());
+		return false;
+	}
+	return true;
+}
+
+/* x/s: up to 256 bytes, to the first zero or to where memory ends. */
+static void ExamineString(Debugger &dbg, uint32_t addr)
+{
+	dbg.io().write("$%08X: \"", addr);
+	for (int i = 0; i < 256; ++i)
+	{
+		if (!DbgReadable(addr + i, 1))
+		{
+			dbg.io().write("\" (not memory)\n");
+			return;
+		}
+		uint8_t c = DbgByte(addr + i);
+		if (c == 0) break;
+		if (c >= 0x20 && c < 0x7F)
+			dbg.io().write("%c", c);
+		else
+			dbg.io().write("\\x%02X", c);
+	}
+	dbg.io().write("\"\n");
+}
+
+/* One value of a hex or decimal dump; where it is not memory there is none. */
+static void ExamineUnit(Debugger &dbg, uint32_t addr, int bytes, char format)
+{
+	if (!DbgReadable(addr, bytes))
+	{
+		dbg.io().write(" (not memory)");
+		return;
+	}
+	const uint32_t val = bytes == 1 ? DbgByte(addr) : bytes == 2 ? DbgWord(addr) : DbgLong(addr);
+	if (format == 'd')
+		dbg.io().write(" %u", val);
+	else
+		dbg.io().write(" %0*X", bytes * 2, val);
+}
+
 void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 {
 
 	FmtSpec fmt;
 	int argIdx = 0;
 
-	/* Check for /FMT — may be split across multiple tokens (e.g. / 4 b) */
-	if (!args.empty() && args[0].isOperator("/"))
-	{
-		++argIdx;
-		/* Reassemble format spec from tokens until we hit something
-		   that looks like an address */
-		auto isFmtChar = [](char c)
-		{
-			return c == 'b' || c == 'w' || c == 'l' || c == 'x' || c == 'd' || c == 's' ||
-				   c == 'i' || c == 't';
-		};
-		auto allFmtChars = [&](const std::string &s)
-		{
-			for (char c : s)
-				if (!isFmtChar(c)) return false;
-			return !s.empty();
-		};
-		std::string fmtStr;
-		while (argIdx < static_cast<int>(args.size()))
-		{
-			auto &tok = args[argIdx];
-			if (tok.isEnd()) break;
-			/* Leading count (digits) — only valid at the start */
-			if (tok.isNumber() && fmtStr.empty())
-			{
-				fmtStr += tok.text;
-				++argIdx;
-				continue;
-			}
-			/* Word token whose characters are all valid format letters
-			   (e.g. "wx", "b", "ld") — accept whether count preceded or not */
-			if (tok.isWord() && allFmtChars(tok.text))
-			{
-				fmtStr += tok.text;
-				++argIdx;
-				continue;
-			}
-			break;
-		}
-		if (!fmtStr.empty()) fmt = ParseFmtSpec(fmtStr);
-	}
+	if (!ReadExamineFormat(dbg, args, argIdx, fmt)) return;
 
 	if (argIdx >= static_cast<int>(args.size()) || args[argIdx].isEnd())
 	{
-		dbg.io().write("Usage: x[/FMT] <addr>\n");
+		ScriptError(dbg, "Usage: x[/FMT] <addr>");
 		return;
 	}
 
@@ -118,11 +134,11 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 	if (fmt.format == 't')
 	{
 		/* Single token address for /t */
-		auto ctx = MakeLiveContext();
+		auto ctx = BuildExprContext();
 		std::string err;
 		if (!ExprEval(args[argIdx].text, ctx, addr, err))
 		{
-			dbg.io().write("Cannot evaluate address: %s\n", err.c_str());
+			ScriptError(dbg, "Cannot evaluate address: %s", err.c_str());
 			return;
 		}
 		++argIdx;
@@ -130,18 +146,12 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 	else
 	{
 		/* Build expression string from remaining tokens */
-		std::string exprStr;
-		for (int i = argIdx; i < static_cast<int>(args.size()); ++i)
-		{
-			if (args[i].isEnd()) break;
-			if (!exprStr.empty()) exprStr += ' ';
-			exprStr += args[i].text;
-		}
-		auto ctx = MakeLiveContext();
+		const std::string exprStr = JoinTokens(args, argIdx);
+		auto ctx = BuildExprContext();
 		std::string err;
 		if (!ExprEval(exprStr, ctx, addr, err))
 		{
-			dbg.io().write("Cannot evaluate address: %s\n", err.c_str());
+			ScriptError(dbg, "Cannot evaluate address: %s", err.c_str());
 			return;
 		}
 	}
@@ -162,17 +172,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 	/* String mode */
 	if (fmt.format == 's')
 	{
-		dbg.io().write("$%08X: \"", addr);
-		for (int i = 0; i < 256; ++i)
-		{
-			uint8_t c = get_vm_byte(addr + i);
-			if (c == 0) break;
-			if (c >= 0x20 && c < 0x7F)
-				dbg.io().write("%c", c);
-			else
-				dbg.io().write("\\x%02X", c);
-		}
-		dbg.io().write("\"\n");
+		ExamineString(dbg, addr);
 		return;
 	}
 
@@ -185,29 +185,34 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 		for (int i = argIdx; i < static_cast<int>(args.size()); ++i)
 		{
 			if (args[i].isEnd()) break;
-			if (args[i].isWord())
+			if (args[i].isWord() && typeName.empty())
+				typeName = args[i].text;
+			else if (args[i].isWord() && variant.empty())
+				variant = args[i].text;
+			else
 			{
-				if (typeName.empty())
-					typeName = args[i].text;
-				else if (variant.empty())
-					variant = args[i].text;
+				NoMoreArgs(dbg, args, i);
+				return;
 			}
 		}
 
 		if (typeName.empty())
 		{
-			dbg.io().write("Usage: x/t <addr> <TypeName> [variant]\n");
+			ScriptError(dbg, "Usage: x/t <addr> <TypeName> [variant]");
 			return;
 		}
 
 		auto &tr = g_typeRegistry();
 		if (!tr.has(typeName))
 		{
-			dbg.io().write("Unknown type: %s\n", typeName.c_str());
+			ScriptError(dbg, "Unknown type: %s", typeName.c_str());
 			return;
 		}
 
-		dbg.io().write("%s", tr.format(typeName, addr, variant).c_str());
+		if (DbgReadable(addr, 1))
+			dbg.io().write("%s", tr.format(typeName, addr, variant).c_str());
+		else
+			dbg.io().write("$%08X: (not memory)\n", addr);
 		return;
 	}
 
@@ -223,28 +228,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 			dbg.io().write("$%08X:", addr + i * bytesPerUnit);
 		}
 
-		uint32_t val;
-		uint32_t a = addr + i * bytesPerUnit;
-		if (bytesPerUnit == 1)
-			val = get_vm_byte(a);
-		else if (bytesPerUnit == 2)
-			val = get_vm_word(a);
-		else
-			val = get_vm_long(a);
-
-		if (fmt.format == 'd')
-		{
-			dbg.io().write(" %u", val);
-		}
-		else
-		{
-			if (bytesPerUnit == 1)
-				dbg.io().write(" %02X", val);
-			else if (bytesPerUnit == 2)
-				dbg.io().write(" %04X", val);
-			else
-				dbg.io().write(" %08X", val);
-		}
+		ExamineUnit(dbg, addr + i * bytesPerUnit, bytesPerUnit, fmt.format);
 	}
 	dbg.io().write("\n");
 }
@@ -254,7 +238,7 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: print <expr>\n");
+		ScriptError(dbg, "Usage: print <expr>");
 		return;
 	}
 
@@ -263,11 +247,11 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 	for (auto &tok : args)
 	{
 		if (tok.isEnd()) break;
-		if (!exprStr.empty()) exprStr += ' ';
+		if (!exprStr.empty() && !tok.glued) exprStr += ' ';
 		exprStr += tok.text;
 	}
 
-	auto ctx = MakeLiveContext();
+	auto ctx = BuildExprContext();
 	uint32_t val;
 	std::string err;
 	if (ExprEval(exprStr, ctx, val, err))
@@ -276,8 +260,15 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 	}
 	else
 	{
-		dbg.io().write("Error: %s\n", err.c_str());
+		ScriptError(dbg, "Error: %s", err.c_str());
 	}
+}
+
+static void PrintSetting(Debugger &dbg, std::string_view name)
+{
+	std::string val;
+	ShownSetting(name, val);
+	dbg.io().write("%.*s = %s\n", static_cast<int>(name.size()), name.data(), val.c_str());
 }
 
 void CmdSet(Debugger &dbg, const std::vector<Token> &args)
@@ -285,8 +276,8 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: set <target> = <value>\n");
-		dbg.io().write("       set <setting> <value>\n");
+		ScriptError(dbg, "Usage: set <target> = <value>\n"
+						 "       set <setting> <value>");
 		return;
 	}
 
@@ -311,17 +302,14 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 			/* Found a matching setting */
 			if (args.size() <= nameToks || args[nameToks].isEnd())
 			{
-				std::string val;
-				SettingFormat(name, val);
-				dbg.io().write("%.*s = %s\n",
-							   static_cast<int>(d.name.size()), d.name.data(),
-							   val.c_str());
+				PrintSetting(dbg, d.name);
 				return;
 			}
 			switch (d.type)
 			{
 			case SettingType::Bool:
 			{
+				if (!NoMoreArgs(dbg, args, nameToks + 1)) return;
 				bool v;
 				const Token &a1 = args[nameToks];
 				if (a1.isWord("on") || a1.isWord("true") || a1.isWord("yes") ||
@@ -332,7 +320,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 					v = false;
 				else
 				{
-					dbg.io().write("Expected on/off for '%.*s'\n",
+					ScriptError(dbg, "Expected on/off for '%.*s'",
 								   static_cast<int>(d.name.size()), d.name.data());
 					return;
 				}
@@ -348,27 +336,21 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 				// (scheduler units; see ScriptUnitsPerSecond()).
 				uint64_t units;
 				size_t used;
-				if (!ParseDurationTokens(args, nameToks, ScriptUnitsPerSecond(), units, used))
+				if (!ParseScriptTime(args, nameToks, units, used))
 				{
-					dbg.io().write("Expected number or duration for '%.*s'\n",
+					ScriptError(dbg, "Expected number or duration for '%.*s'",
 								   static_cast<int>(d.name.size()), d.name.data());
 					return;
 				}
+				if (!NoMoreArgs(dbg, args, nameToks + used)) return;
 				SettingSetUInt64(name, units);
-				std::string val;
-				SettingFormat(name, val);
-				dbg.io().write("%.*s = %s\n",
-							   static_cast<int>(d.name.size()), d.name.data(),
-							   val.c_str());
+				PrintSetting(dbg, d.name);
 				return;
 			}
 			case SettingType::String:
 			{
-				std::string val = (args.size() > nameToks && !args[nameToks].isEnd())
-									  ? args[nameToks].text
-									  : "";
 				// SettingSetString not implemented yet
-				dbg.io().write("String settings not yet supported\n");
+				ScriptError(dbg, "String settings not yet supported");
 				return;
 			}
 			}
@@ -377,7 +359,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.size() < 3)
 	{
-		dbg.io().write("Usage: set <target> = <value>\n");
+		ScriptError(dbg, "Usage: set <target> = <value>");
 		return;
 	}
 
@@ -393,55 +375,43 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 	}
 	if (eqIdx < 1)
 	{
-		dbg.io().write("Expected '=' in set command\n");
+		ScriptError(dbg, "Expected '=' in set command (the settings, which need none: "
+						 "default-timeout, confirm)");
 		return;
 	}
 
 	/* Parse value expression */
-	std::string valStr;
-	for (int i = eqIdx + 1; i < static_cast<int>(args.size()); ++i)
-	{
-		if (args[i].isEnd()) break;
-		if (!valStr.empty()) valStr += ' ';
-		valStr += args[i].text;
-	}
-	auto ctx = MakeLiveContext();
+	const std::string valStr = JoinTokens(args, eqIdx + 1);
+	auto ctx = BuildExprContext();
 	uint32_t val;
 	std::string err;
 	if (!ExprEval(valStr, ctx, val, err))
 	{
-		dbg.io().write("Cannot evaluate value: %s\n", err.c_str());
+		ScriptError(dbg, "Cannot evaluate value: %s", err.c_str());
 		return;
 	}
 
 	/* Target is memory: *addr or *addr.w or *addr.l */
 	if (args[0].isOperator("*"))
 	{
-		/* Parse address from tokens between * and = */
-		std::string addrStr;
+		/* Address between * and =, with an optional .b/.w/.l size at the end */
+		std::string addrStr = JoinTokens(args, 1, eqIdx);
 		int sizeBytes = 1; /* default byte */
-		for (int i = 1; i < eqIdx; ++i)
+		const size_t n = addrStr.size();
+		if (n > 2 && addrStr[n - 2] == '.')
 		{
-			if (args[i].isEnd()) break;
-			/* Check for .w .l suffix */
-			if (args[i].text == ".w")
+			const char sz = addrStr[n - 1];
+			if (sz == 'b' || sz == 'w' || sz == 'l')
 			{
-				sizeBytes = 2;
-				continue;
+				sizeBytes = sz == 'b' ? 1 : (sz == 'w' ? 2 : 4);
+				addrStr.resize(n - 2);
 			}
-			if (args[i].text == ".l")
-			{
-				sizeBytes = 4;
-				continue;
-			}
-			if (!addrStr.empty()) addrStr += ' ';
-			addrStr += args[i].text;
 		}
 
 		uint32_t addr;
 		if (!ExprEval(addrStr, ctx, addr, err))
 		{
-			dbg.io().write("Cannot evaluate address: %s\n", err.c_str());
+			ScriptError(dbg, "Cannot evaluate address: %s", err.c_str());
 			return;
 		}
 
@@ -465,11 +435,48 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 		// The plan says to use m68k_dreg(n) = val etc. but those are
 		// macros inside m68k.cpp. We'd need a setter API.
 		// For now, print that register writes are not yet supported.
-		dbg.io().write("Register write '%s' = $%08X — not yet supported\n", name.c_str(), val);
+		ScriptError(dbg, "Register write '%s' = $%08X — not yet supported", name.c_str(), val);
 		return;
 	}
 
-	dbg.io().write("Cannot parse target\n");
+	ScriptError(dbg, "Cannot parse target");
+}
+
+/* "4E56", "$4E56" or "0x4E56": one byte for every two hex digits.  A single
+   digit is a byte; with a prefix an odd count takes a leading zero. */
+static bool AppendHexBytes(const std::string &word, std::vector<int> &pattern)
+{
+	const bool dollar = !word.empty() && word[0] == '$';
+	const bool zeroX = word.size() > 2 && word[0] == '0' && (word[1] == 'x' || word[1] == 'X');
+	std::string hex = word.substr(dollar ? 1 : (zeroX ? 2 : 0));
+	if (hex.empty() || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+		return false;
+	if (hex.size() % 2 != 0)
+	{
+		if (hex.size() > 1 && !dollar && !zeroX) return false;
+		hex.insert(0, 1, '0');
+	}
+	for (size_t i = 0; i < hex.size(); i += 2)
+		pattern.push_back(std::stoi(hex.substr(i, 2), nullptr, 16));
+	return true;
+}
+
+/* -1 in the pattern is a wildcard */
+static bool MatchesAt(uint32_t addr, const std::vector<int> &pattern)
+{
+	for (size_t j = 0; j < pattern.size(); ++j)
+		if (!DbgReadable(addr + j, 1) ||
+			(pattern[j] != -1 && DbgByte(addr + j) != static_cast<uint8_t>(pattern[j])))
+			return false;
+	return true;
+}
+
+/* One end of the range that find searches. */
+static bool FindBound(Debugger &dbg, const Token &t, const char *which, uint32_t &out)
+{
+	if (t.isNumber()) return NumberArg(dbg, t, out);
+	ScriptError(dbg, "Expected %s address", which);
+	return false;
 }
 
 void CmdFind(Debugger &dbg, const std::vector<Token> &args)
@@ -477,81 +484,51 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 
 	if (args.size() < 3)
 	{
-		dbg.io().write("Usage: find <start> <end> <pattern>\n");
+		ScriptError(dbg, "Usage: find <start> <end> <pattern>");
 		return;
 	}
 
 	uint32_t start = 0, end = 0;
-	if (args[0].isNumber())
-		start = args[0].numValue;
-	else
-	{
-		dbg.io().write("Expected start address\n");
-		return;
-	}
-	if (args[1].isNumber())
-		end = args[1].numValue;
-	else
-	{
-		dbg.io().write("Expected end address\n");
-		return;
-	}
+	if (!FindBound(dbg, args[0], "start", start) || !FindBound(dbg, args[1], "end", end)) return;
 
 	/* Build pattern from remaining tokens */
 	std::vector<int> pattern; /* -1 = wildcard, 0-255 = byte */
 
-	for (int i = 2; i < static_cast<int>(args.size()); ++i)
+	for (size_t i = 2; i < args.size() && !args[i].isEnd();)
 	{
-		if (args[i].isEnd()) break;
-		auto &text = args[i].text;
-
-		/* Check for quoted string */
-		if (text.size() >= 2 && text[0] == '"' && text.back() == '"')
+		/* A quoted string: its bytes */
+		if (args[i].quoted)
 		{
-			for (size_t j = 1; j + 1 < text.size(); ++j)
-				pattern.push_back(static_cast<uint8_t>(text[j]));
+			for (char c : args[i].text)
+				pattern.push_back(static_cast<uint8_t>(c));
+			++i;
 			continue;
 		}
 
-		/* ?? wildcard */
-		if (text == "??")
+		/* One word as written ("4E56" is two tokens to the tokenizer) */
+		size_t next = i + 1;
+		while (next < args.size() && !args[next].isEnd() && args[next].glued &&
+			   !args[next].quoted)
+			++next;
+		const std::string word = JoinTokens(args, i, next);
+		i = next;
+
+		if (word == "??")
 		{
-			pattern.push_back(-1);
+			pattern.push_back(-1); /* wildcard */
 			continue;
 		}
-
-		/* Hex byte pair */
-		uint32_t val;
-		if (ParseNumber(text, val))
+		if (!AppendHexBytes(word, pattern))
 		{
-			if (val <= 0xFF)
-			{
-				pattern.push_back(static_cast<int>(val));
-			}
-			else
-			{
-				/* Multi-byte number: push bytes big-endian */
-				if (val > 0xFFFF)
-				{
-					pattern.push_back(static_cast<int>((val >> 24) & 0xFF));
-					pattern.push_back(static_cast<int>((val >> 16) & 0xFF));
-				}
-				if (val > 0xFF)
-				{
-					pattern.push_back(static_cast<int>((val >> 8) & 0xFF));
-				}
-				pattern.push_back(static_cast<int>(val & 0xFF));
-			}
-			continue;
+			ScriptError(dbg, "Cannot parse pattern element '%s' (hex bytes, ?? or \"text\")",
+						word.c_str());
+			return;
 		}
-
-		dbg.io().write("Cannot parse pattern element '%s'\n", text.c_str());
-		return;
 	}
 
 	if (pattern.empty())
 	{
-		dbg.io().write("No pattern specified\n");
+		ScriptError(dbg, "No pattern specified");
 		return;
 	}
 
@@ -559,23 +536,15 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 	int maxFound = 64;
 	uint32_t patLen = static_cast<uint32_t>(pattern.size());
 
-	for (uint32_t addr = start; addr + patLen <= end && found < maxFound; ++addr)
+	/* 64 bits: at the top of the address space addr + patLen does not wrap */
+	for (uint64_t at = start; at + patLen <= end && found < maxFound; ++at)
 	{
-		bool match = true;
-		for (uint32_t j = 0; j < patLen; ++j)
-		{
-			if (pattern[j] == -1) continue; /* wildcard */
-			if (get_vm_byte(addr + j) != static_cast<uint8_t>(pattern[j]))
-			{
-				match = false;
-				break;
-			}
-		}
-		if (match)
+		const uint32_t addr = static_cast<uint32_t>(at);
+		if (MatchesAt(addr, pattern))
 		{
 			dbg.io().write("$%08X:", addr);
 			for (uint32_t j = 0; j < patLen && j < 16; ++j)
-				dbg.io().write(" %02X", get_vm_byte(addr + j));
+				dbg.io().write(" %02X", DbgByte(addr + j));
 			dbg.io().write("\n");
 			++found;
 		}
@@ -587,49 +556,64 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 		dbg.io().write("%d match%s\n", found, found == 1 ? "" : "es");
 }
 
+/* Where disas stops: `+len` or an end address after the start, else 64 bytes on.
+   False after saying what is wrong with it. */
+static bool DisasEnd(Debugger &dbg, const std::vector<Token> &args, const ExprContext &ctx,
+					 uint32_t start, bool plusLen, uint32_t &end)
+{
+	end = start + 64; /* default: 64 bytes */
+	if (args.size() < 2 || args[1].isEnd()) return true;
+	if (plusLen) /* the tokenizer splits "+64" */
+	{
+		uint32_t len;
+		if (!NumberArg(dbg, args[2], len)) return false;
+		end = start + len;
+	}
+	else if (!args[1].text.empty() && args[1].text[0] == '+')
+	{
+		uint32_t len;
+		if (!ParseNumber(std::string_view(args[1].text).substr(1), len))
+		{
+			ScriptError(dbg, "Error: invalid length");
+			return false;
+		}
+		end = start + len;
+	}
+	else
+	{
+		std::string err;
+		if (!ExprEval(args[1].text, ctx, end, err))
+		{
+			ScriptError(dbg, "Error: %s", err.c_str());
+			return false;
+		}
+	}
+	return true;
+}
+
 void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (args.empty() || args[0].isEnd())
 	{
-		dbg.io().write("Usage: disas <start> [<end> | +<len>]\n");
+		ScriptError(dbg, "Usage: disas <start> [<end> | +<len>]");
 		return;
 	}
 
-	auto ctx = MakeLiveContext();
+	const bool plusLen = args.size() > 2 && args[1].isOperator("+") && args[2].isNumber();
+	if (!NoMoreArgs(dbg, args, plusLen ? 3 : 2)) return;
+
+	auto ctx = BuildExprContext();
 	std::string err;
 
 	uint32_t start;
 	if (!ExprEval(args[0].text, ctx, start, err))
 	{
-		dbg.io().write("Error: %s\n", err.c_str());
+		ScriptError(dbg, "Error: %s", err.c_str());
 		return;
 	}
 
-	uint32_t end = start + 64; /* default: 64 bytes */
-	if (args.size() >= 2 && !args[1].isEnd())
-	{
-		if (!args[1].text.empty() && args[1].text[0] == '+')
-		{
-			/* disas $start +len */
-			uint32_t len;
-			auto lenText = std::string_view(args[1].text).substr(1);
-			if (!ParseNumber(lenText, len))
-			{
-				dbg.io().write("Error: invalid length\n");
-				return;
-			}
-			end = start + len;
-		}
-		else
-		{
-			/* disas $start $end */
-			if (!ExprEval(args[1].text, ctx, end, err))
-			{
-				dbg.io().write("Error: %s\n", err.c_str());
-				return;
-			}
-		}
-	}
+	uint32_t end = 0;
+	if (!DisasEnd(dbg, args, ctx, start, plusLen, end)) return;
 
 	/* Disassemble from start until we reach or pass end */
 	uint32_t pc = start;
@@ -638,7 +622,8 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 		uint32_t thisPC = pc;
 		auto text = Disassemble(pc); /* pc advanced past insn */
 		dbg.io().write("$%08X: %s\n", thisPC, text.c_str());
-		if (pc == thisPC) break; /* safety: avoid infinite loop */
+		/* no advance, or past the top of the address space */
+		if (pc <= thisPC) break;
 	}
 }
 
@@ -649,24 +634,26 @@ void CmdShow(Debugger &dbg, const std::vector<Token> &args)
 		/* Show a specific setting */
 		size_t nameToks = 0;
 		const std::string name = JoinHyphenatedName(args, nameToks);
+		if (!NoMoreArgs(dbg, args, nameToks)) return;
 		std::string val;
-		if (SettingFormat(name, val))
+		if (ShownSetting(name, val))
 		{
 			dbg.io().write("%s = %s\n", name.c_str(), val.c_str());
 		}
 		else
 		{
-			dbg.io().write("Unknown setting '%s'\n", name.c_str());
+			ScriptError(dbg, "Unknown setting '%s'", name.c_str());
 		}
 		return;
 	}
 
+	if (!NoMoreArgs(dbg, args, 0)) return;
 	/* Show all settings */
 	auto &defs = SettingsList();
 	for (auto &d : defs)
 	{
 		std::string val;
-		SettingFormat(d.name, val);
+		ShownSetting(d.name, val);
 		dbg.io().write("%-20.*s = %-10s  %.*s\n",
 					   static_cast<int>(d.name.size()), d.name.data(),
 					   val.c_str(),

@@ -1485,3 +1485,99 @@ TEST_CASE("HostVolume: move preserves CNID after invalidation")
 	CHECK(e2->cnid == cnid);
 	CHECK(e2->parentDirID == dirBCnid);
 }
+TEST_CASE("HostVolume: the data fork of the made-up Icon file is empty and read only")
+{
+	TempDir td;
+	storage::HostVolume vol;
+	vol.mount(td.path);
+	vol.setVirtualIcon({1, 2, 3});
+	const auto *icon = vol.findByName(storage::HostVolume::kRootDirID, "Icon\r");
+	REQUIRE(icon != nullptr);
+
+	uint32_t size = 9, count = 9;
+	storage::OSErr err;
+	const uint32_t handle = vol.openFork(icon->cnid, storage::ForkType::Data, size, err, 0);
+	REQUIRE(err == storage::kNoErr);
+	CHECK(size == 0);
+
+	uint8_t buf[4] = {};
+	CHECK(vol.readFork(handle, 0, buf, count) == storage::kNoErr);
+	CHECK(count == 0);
+	CHECK(vol.writeFork(handle, 0, buf, count) == storage::kWPrErr);
+	CHECK(count == 0);
+	CHECK(vol.setEOF(handle, 10) == storage::kWPrErr);
+	vol.closeFork(handle);
+}
+
+TEST_CASE("HostVolume: removing a directory takes that one, when the listing has moved")
+{
+	TempDir td;
+	fs::create_directory(td.path / "d");
+	writeFile(td.path / "d" / "f", "x");
+
+	storage::HostVolume vol;
+	vol.mount(td.path);
+	const auto *d = vol.findByName(storage::HostVolume::kRootDirID, "d");
+	REQUIRE(d != nullptr);
+	const uint32_t dirID = d->cnid;
+	const auto *f = vol.findByName(dirID, "f");
+	REQUIRE(f != nullptr);
+	uint32_t size = 0;
+	storage::OSErr err;
+	const uint32_t fork = vol.openFork(f->cnid, storage::ForkType::Data, size, err, 0);
+
+	// The host's side changes under us: f goes, g comes, and all is listed anew.
+	vol.invalidateAll(); // f stays listed, its fork being open
+	vol.closeFork(fork); // Windows removes no file that is open
+	fs::remove(td.path / "d" / "f");
+	fs::create_directory(td.path / "g");
+
+	CHECK(vol.remove(storage::HostVolume::kRootDirID, "d") == storage::kNoErr);
+	CHECK_FALSE(fs::exists(td.path / "d"));
+	CHECK(fs::exists(td.path / "g"));
+	CHECK(vol.findByName(storage::HostVolume::kRootDirID, "g") != nullptr);
+}
+
+#ifdef __linux__
+TEST_CASE("HostVolume: open forks are closed when the volume goes or is mounted again")
+{
+	const auto openFiles = [] {
+		return std::distance(std::filesystem::directory_iterator("/proc/self/fd"), {});
+	};
+	TempDir td;
+	storage::OSErr err;
+	uint32_t size = 0;
+	const auto before = openFiles();
+	{
+		storage::HostVolume vol;
+		vol.mount(td.path);
+		uint32_t cnid = vol.createFile(storage::HostVolume::kRootDirID, "left.bin", err);
+		REQUIRE(vol.openFork(cnid, storage::ForkType::Data, size, err, 0) > 0);
+		vol.mount(td.path);
+		CHECK(openFiles() == before);
+		cnid = vol.createFile(storage::HostVolume::kRootDirID, "right.bin", err);
+		REQUIRE(vol.openFork(cnid, storage::ForkType::Data, size, err, 0) > 0);
+	}
+	CHECK(openFiles() == before);
+}
+#endif
+
+TEST_CASE("HostVolume: setEOF does not grow a resource fork past what is built in memory")
+{
+	TempDir td;
+	writeFile(td.path / "a.bin", "abcd");
+	storage::HostVolume vol;
+	vol.mount(td.path);
+	const auto *file = vol.findByName(storage::HostVolume::kRootDirID, "a.bin");
+	REQUIRE(file != nullptr);
+	const auto cap = static_cast<uint32_t>(appledouble::kMaxForkBytes);
+	uint32_t size = 0;
+	storage::OSErr err;
+	const uint32_t handle = vol.openFork(file->cnid, storage::ForkType::Resource, size, err, 1);
+	REQUIRE(err == storage::kNoErr);
+	CHECK(vol.setEOF(handle, cap + 1) == storage::kDskFulErr);
+	CHECK(vol.setEOF(handle, UINT32_MAX) == storage::kDskFulErr);
+	CHECK(vol.setEOF(handle, 8) == storage::kNoErr);
+	vol.closeFork(handle);
+	CHECK(appledouble::ResourceForkSize(td.path / "a.bin") == 8);
+}

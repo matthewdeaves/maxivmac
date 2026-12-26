@@ -1,0 +1,15 @@
+# Mac II.  A reset with the disk still in the drive (the guest ejected nothing).
+# The .Sony driver that the ROM opens again must be offered the disk anew, or
+# the ROM shows the flashing "?" for ever.
+set default-timeout 60s
+wait text "Special"
+wait for 3s
+# Stop at a call for an event and put where it will return to: MOVE #$2700,SR;
+# JMP $40802D96.  That is the Mac II ROM's own RESET; MOVEA.L $4.W,A0; JMP (A0).
+# (The trap word itself stays, the dispatcher reads it.)
+wait trap GetNextEvent
+set *pc+2 .l = 0x46FC2700
+set *pc+6 .l = 0x4EF94080
+set *pc+10 .w = 0x2D96
+wait text "Welcome"
+wait text "Special"

@@ -37,6 +37,7 @@
 #endif
 
 #include <sys/stat.h>
+#include "core/exit_status.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -58,9 +59,15 @@ static void ApplyNetRedirs(SerialBackend *backend, const std::vector<std::string
 		if (!parseNetRedir(spec, f))
 		{
 			fprintf(stderr, "[NET] bad --net-redir spec: %s\n", spec.c_str());
+			g_startupFailed = true;
 			continue;
 		}
-		slirp->addHostFwd(f.udp, f.hostIp.c_str(), f.hostPort, f.guestIp.c_str(), f.guestPort);
+		if (!slirp->addHostFwd(f.udp, f.hostIp.c_str(), f.hostPort, f.guestIp.c_str(), f.guestPort))
+		{
+			fprintf(stderr, "[NET] host forward '%s' failed (port already in use?)\n",
+					spec.c_str());
+			g_startupFailed = true;
+		}
 	}
 #else
 	(void)backend;
@@ -215,6 +222,103 @@ bool EmulatorShell::initPlatform(int argc, char **argv)
 	return true;
 }
 
+/* Attach serial backends from command-line options. */
+static void AttachSerialBackends(const LaunchConfig &lc)
+{
+	if (auto *scc = g_rig->findDevice<SCCDevice>())
+	{
+		for (int chan = 0; chan < 2; ++chan)
+		{
+			const std::string &mode = chan == 0 ? lc.serialA : lc.serialB;
+			auto b = CreateSerialBackend(mode, chan);
+			if (!b)
+			{
+				if (!mode.empty()) g_startupFailed = true; // already reported
+				continue;
+			}
+			auto *raw = b.get();
+			scc->setBackend(chan, std::move(b));
+			ApplyNetRedirs(raw, lc.netRedirs);
+		}
+	}
+}
+
+/* Attach SCSI targets from --scsiN= options (e.g. a DaynaPORT adapter). */
+static void AttachScsiTargets(const LaunchConfig &lc)
+{
+	if (auto *scsi = g_rig->findDevice<SCSIDevice>())
+	{
+		ScsiTargetOptions opt;
+		opt.eth = lc.eth;
+		opt.redirs = lc.netRedirs;
+		opt.ethMac = lc.ethMac;
+		opt.ethLatency = lc.ethLatency;
+		opt.clock = []() { return static_cast<uint64_t>(g_ict.getCurrent()); };
+		opt.clockUnitsPerSecond = ScriptUnitsPerSecond();
+		opt.unattended = lc.headless || !lc.dbgScripts.empty();
+		for (int id = 0; id < 7; ++id)
+		{
+			if (lc.scsiTargets[id].empty() || lc.scsiTargets[id] == "none") continue;
+			if (g_rig->config().isIIFamily())
+			{
+				/* The II family's pseudo-DMA uses separate handshake regions and
+				   /DACK (A9) is not decoded there, so a driver could not transfer
+				   data.  Say so instead of attaching a target that cannot work. */
+				fprintf(stderr,
+						"[SCSI] ID %d: --scsi%d=%s is not supported on the Mac II family "
+						"(no pseudo-DMA /DACK decode); not attached\n",
+						id, id, lc.scsiTargets[id].c_str());
+				g_startupFailed = true;
+				continue;
+			}
+			if (auto t = CreateScsiTarget(lc.scsiTargets[id], id, opt))
+				scsi->attachTarget(id, std::move(t));
+			else
+				g_startupFailed = true; // already reported
+		}
+	}
+	else
+	{
+		for (const auto &t : lc.scsiTargets)
+		{
+			if (t.empty() || t == "none") continue;
+			fprintf(stderr, "[SCSI] this Mac model has no SCSI port: %s not attached\n", t.c_str());
+			g_startupFailed = true;
+		}
+	}
+}
+
+static void InsertCommandLineDisks(const LaunchConfig &lc)
+{
+	/* Insert disk images from command line */
+	for (const auto &diskPath : lc.diskPaths)
+	{
+		if (!Sony_Insert1(const_cast<char *>(diskPath.c_str()), false))
+		{
+			fprintf(stderr, "Error: cannot insert disk image '%s'\n", diskPath.c_str());
+			if (lc.unattended()) g_startupFailed = true;
+		}
+	}
+	Sony_RememberStartupDisks();
+}
+
+static void MountSharedDirs(const LaunchConfig &lc)
+{
+	/* Mount shared drive directories — after ProgramMain() so --diag= is active */
+	DIAG(ExtFS, "initMachine: %zu shared dir(s) to mount\n", lc.sharedDirs.size());
+	for (size_t i = 0; i < lc.sharedDirs.size(); ++i)
+		DIAG(ExtFS, "  sharedDirs[%zu] = \"%s\"\n", i, path_str(lc.sharedDirs[i]).c_str());
+	for (const auto &dp : lc.sharedDirs)
+	{
+		int slot = ExtFSMountDrive(dp);
+		if (slot < 0 && lc.unattended()) g_startupFailed = true; // already reported
+		if (slot < 0)
+			DIAG(ExtFS, "failed to mount drive: %s\n", path_str(dp).c_str());
+		else
+			DIAG(ExtFS, "mounted drive slot %d: %s\n", slot, path_str(dp).c_str());
+	}
+}
+
 bool EmulatorShell::initMachine()
 {
 	const LaunchConfig &lc = GetLaunchConfig();
@@ -254,33 +358,18 @@ bool EmulatorShell::initMachine()
 
 	if (!allocMyMemory()) return false;
 	if (!scanCommandLine()) return false;
-	if (!LoadMacRom(romPath_, d_arg_, appParent_, pref_dir_)) return false;
+	if (!loadRom()) return false;
 	if (!loadInitialImages()) return false;
 	if (!InitLocationDat()) return false;
 	if (!backend_->audioInit()) return false;
 	if (!createMainWindow()) return false;
 
-	/* Insert disk images from command line */
-	for (const auto &diskPath : lc.diskPaths)
-	{
-		(void)Sony_Insert1(const_cast<char *>(diskPath.c_str()), false);
-	}
-	Sony_RememberStartupDisks();
+	InsertCommandLineDisks(lc);
 
 	if (!ProgramMain()) return false;
 
-	/* Mount shared drive directories — after ProgramMain() so --diag= is active */
-	DIAG(ExtFS, "initMachine: %zu shared dir(s) to mount\n", lc.sharedDirs.size());
-	for (size_t i = 0; i < lc.sharedDirs.size(); ++i)
-		DIAG(ExtFS, "  sharedDirs[%zu] = \"%s\"\n", i, path_str(lc.sharedDirs[i]).c_str());
-	for (const auto &dp : lc.sharedDirs)
-	{
-		int slot = ExtFSMountDrive(dp);
-		if (slot < 0)
-			DIAG(ExtFS, "failed to mount drive: %s\n", path_str(dp).c_str());
-		else
-			DIAG(ExtFS, "mounted drive slot %d: %s\n", slot, path_str(dp).c_str());
-	}
+	/* after ProgramMain(), so that --diag= is active */
+	MountSharedDirs(lc);
 
 	/* Allocate ARGB framebuffer for screen conversion.
 	   Size for the largest resolution (classic + host-derived) at
@@ -299,58 +388,16 @@ bool EmulatorShell::initMachine()
 
 	machineInited_ = true;
 
-	/* Attach serial backends from command-line options. */
-	{
-		const LaunchConfig &slc = GetLaunchConfig();
-		if (auto *scc = g_rig->findDevice<SCCDevice>())
-		{
-			if (auto b = CreateSerialBackend(slc.serialA, 0))
-			{
-				auto *raw = b.get();
-				scc->setBackend(0, std::move(b));
-				ApplyNetRedirs(raw, slc.netRedirs);
-			}
-			if (auto b = CreateSerialBackend(slc.serialB, 1))
-			{
-				auto *raw = b.get();
-				scc->setBackend(1, std::move(b));
-				ApplyNetRedirs(raw, slc.netRedirs);
-			}
-		}
-	}
+	AttachSerialBackends(lc);
+	AttachScsiTargets(lc);
 
-	/* Attach SCSI targets from --scsiN= options (e.g. a DaynaPORT adapter). */
+	/* A script must not start on a machine other than the one asked for. */
+	if (g_startupFailed && (lc.unattended() || lc.deviceOnCommandLine))
 	{
-		const LaunchConfig &slc = GetLaunchConfig();
-		if (auto *scsi = g_rig->findDevice<SCSIDevice>())
-		{
-			ScsiTargetOptions opt;
-			opt.eth = slc.eth;
-			opt.redirs = slc.netRedirs;
-			opt.ethMac = slc.ethMac;
-			opt.ethLatency = slc.ethLatency;
-			opt.clock = []() { return static_cast<uint64_t>(g_ict.getCurrent()); };
-			opt.clockUnitsPerSecond = ScriptUnitsPerSecond();
-			opt.unattended = slc.headless || !slc.dbgScripts.empty();
-			for (int id = 0; id < 7; ++id)
-			{
-				if (slc.scsiTargets[id].empty() || slc.scsiTargets[id] == "none") continue;
-				if (g_rig->config().isIIFamily())
-				{
-					/* The II family's pseudo-DMA uses separate handshake regions and
-					   /DACK (A9) is not decoded there, so a driver could not transfer
-					   data.  Say so instead of attaching a target that cannot work. */
-					fprintf(stderr,
-							"[SCSI] ID %d: --scsi%d=%s is not supported on the Mac II family "
-							"(no pseudo-DMA /DACK decode); not attached\n",
-							id, id, slc.scsiTargets[id].c_str());
-					continue;
-				}
-				if (auto t = CreateScsiTarget(slc.scsiTargets[id], id, opt))
-					scsi->attachTarget(id, std::move(t));
-			}
-		}
+		fprintf(stderr, "Error: start-up failed\n");
+		return false;
 	}
+	RunStartupScripts();
 
 	return true;
 }
@@ -372,6 +419,7 @@ void EmulatorShell::shutdown()
 	backend_->audioStop();
 	backend_->audioShutdown();
 	UnInitPbufs();
+	FlushDiskImages();
 	UnInitDrives();
 
 	forceShowCursor();
@@ -1075,6 +1123,33 @@ void EmulatorShell::uninitWhereAmI()
 {
 	backend_->freePath(pref_dir_);
 	pref_dir_ = nullptr;
+}
+
+/* --- ROM --- */
+
+bool EmulatorShell::loadRom()
+{
+	const LaunchConfig &lc = GetLaunchConfig();
+
+	/* A ROM that was named is that file or nothing: the usual search would
+	   quietly boot another one. */
+	if (!lc.romPath.empty())
+	{
+		if (tMacErr::noErr == LoadMacRomFrom(romPath_)) return true;
+		fprintf(stderr, "Error: cannot load ROM '%s'\n", romPath_);
+		if (lc.romOnCommandLine || lc.unattended()) return false;
+	}
+	if (!LoadMacRom(romPath_, d_arg_, appParent_, pref_dir_)) return false;
+	if (!romLoaded_ && lc.unattended())
+	{
+		fprintf(stderr,
+				"Error: no ROM found: looked for %s in the current directory, --romdir, data/roms/ "
+				"(under the current directory, MAXIVMAC_ROOT or beside the program) and roms/; "
+				"give --rom=PATH\n",
+				g_rig->config().romFileName);
+		return false;
+	}
+	return true;
 }
 
 /* --- Load initial images --- */

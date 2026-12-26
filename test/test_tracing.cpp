@@ -338,17 +338,56 @@ TEST_CASE("TrapDefs load actual traps.def")
 
 	/* Spot-check a few entries */
 	const TrapDef *nh = defs.find(0xA122);
-	if (nh)
-	{
-		CHECK(nh->name == "NewHandle");
-		CHECK(nh->convention == TrapConvention::OS);
-	}
+	REQUIRE(nh != nullptr);
+	CHECK(nh->name == "NewHandle");
+	CHECK(nh->convention == TrapConvention::OS);
 	const TrapDef *gr = defs.find(0xA9A0);
-	if (gr)
+	REQUIRE(gr != nullptr);
+	CHECK(gr->name == "GetResource");
+	CHECK(gr->convention == TrapConvention::Toolbox);
+}
+
+TEST_CASE("traps.def says what the package traps and InitZone take")
+{
+	ensureTypeRegistryInit();
+	TrapDefs defs;
+	REQUIRE(defs.load("data/debug/traps.def") > 0);
+	/* each takes a selector or opword, whatever else the routine wants */
+	for (const uint16_t word : {0xA82E, 0xA8FD, 0xA9E7, 0xA9E9, 0xA9EA, 0xA9EB, 0xA9EC, 0xA9ED, 0xA9EE})
 	{
-		CHECK(gr->name == "GetResource");
-		CHECK(gr->convention == TrapConvention::Toolbox);
+		const TrapDef *d = defs.find(word);
+		REQUIRE(d != nullptr);
+		CAPTURE(d->name);
+		CHECK(d->paramsIn.size() == 1);
 	}
+	for (const uint16_t word : {0xA019, 0xA03F, 0xA995})
+	{
+		const TrapDef *d = defs.find(word);
+		REQUIRE(d != nullptr);
+		CAPTURE(d->name);
+		CHECK(!d->paramsOut.empty());
+	}
+}
+
+TEST_CASE("Tracer reads a stack selector from the stack, not from low memory")
+{
+	ensureTypeRegistryInit();
+	TrapDefs defs;
+	REQUIRE(defs.load("data/debug/traps.def") > 0);
+	memset(g_ram, 0, sizeof(g_ram[0]) * 512);
+	put_be16(0x100, 0x0002); /* SCSISelect; low memory says SCSIReset (0) */
+	uint32_t dregs[8] = {};
+	uint32_t aregs[8] = {};
+	aregs[7] = 0x100;
+	test_set_regs(dregs, aregs);
+	test_set_pc(0x1000);
+	TrapTracer tracer(defs);
+	CaptureIO io;
+	tracer.setIO(&io);
+	tracer.enable(true);
+	tracer.addAllTraps();
+	tracer.enter(0xA815);
+	CHECK(io.captured.find("SCSISelect") != std::string::npos);
 }
 
 TEST_CASE("TrapDefs load actual errors.def")
@@ -1283,6 +1322,44 @@ TEST_CASE("text capture: MacRoman is converted to UTF-8, empty strings are skipp
 	put_be32(sp, 0); /* nil pointer */
 	tracer.captureTextParams(0xA884);
 	CHECK(g_capturedText.empty());
+}
+
+TEST_CASE("text capture: TextBox takes a long length and its Rect by address")
+{
+	TrapTracer tracer(textTrapDefs());
+	const uint32_t sp = 0x100;
+	setupTextTrapStack(sp);
+	/* TETextBox(const void *text, long length, const Rect *box, short just) */
+	put_be16(sp + 0, 1);	 /* just */
+	put_be32(sp + 2, 0x200); /* box */
+	put_be32(sp + 6, 5);	 /* length */
+	put_be32(sp + 10, 0x300);
+	memcpy(&g_ram[0x300], "Hello", 5);
+
+	tracer.captureTextParams(0xA9CE);
+	REQUIRE(g_capturedText.size() == 1);
+	CHECK(g_capturedText[0].first == "Hello");
+
+	g_capturedText.clear();
+	put_be32(sp + 10, 0x00E2B900); /* not memory: nothing is read */
+	tracer.captureTextParams(0xA9CE);
+	CHECK(g_capturedText.empty());
+}
+
+TEST_CASE("TrapDefs: VAR parameters and long lengths are on the stack as declared")
+{
+	TrapDefs &defs = textTrapDefs();
+	auto sizes = [&](uint16_t trap) {
+		std::vector<int> s;
+		for (const auto &pd : defs.find(trap)->paramsIn)
+			s.push_back(pd.isStructPtr ? 4 : g_typeRegistry().stackSize(pd.typeName));
+		return s;
+	};
+	CHECK(sizes(0xA9CE) == std::vector<int>{4, 4, 4, 2});	 /* TextBox */
+	CHECK(sizes(0xA970) == std::vector<int>{2, 4});			 /* GetNextEvent */
+	CHECK(sizes(0xA98D) == std::vector<int>{4, 2, 4, 4, 4}); /* GetDItem */
+	CHECK(sizes(0xA9D1) == std::vector<int>{4, 4, 4});		 /* TESetSelect */
+	CHECK(sizes(0xA8A1) == std::vector<int>{4});			 /* FrameRect */
 }
 
 TEST_CASE("text capture: DrawText reads start/count out of the buffer")

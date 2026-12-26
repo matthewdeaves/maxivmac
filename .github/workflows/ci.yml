@@ -19,6 +19,11 @@ jobs:
   build-linux:
     if: ${{ vars.CI_ENABLED != 'false' && vars.CI_LINUX_ENABLED != 'false' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false # one job's fault must not hide the other's
+      matrix:
+        sanitize: ['OFF', 'ON'] # ON: AddressSanitizer and UBSan, with GCC
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -35,7 +40,24 @@ jobs:
           libgl-dev libgles-dev libegl-dev \
           libwayland-dev libxkbcommon-dev wayland-protocols \
           libasound2-dev libpulse-dev libpipewire-0.3-dev \
-          libdbus-1-dev libdecor-0-dev
+          libdbus-1-dev libdecor-0-dev \
+          meson libglib2.0-dev ccache
+
+    # the sanitizer build is slow to compile: keep the objects between runs
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-linux-${{ matrix.sanitize }}-${{ github.sha }}
+        restore-keys: ccache-linux-${{ matrix.sanitize }}-
+
+    # ubuntu-24.04 ships libslirp 4.7; networking and its tests need 4.9.
+    - name: Build libslirp from source
+      run: |
+        git clone --depth 1 --branch v4.9.1 https://gitlab.freedesktop.org/slirp/libslirp.git /tmp/libslirp
+        meson setup /tmp/libslirp/build /tmp/libslirp --prefix=/usr/local --libdir=lib
+        meson compile -C /tmp/libslirp/build
+        sudo meson install -C /tmp/libslirp/build
+        sudo ldconfig
 
     - name: Build SDL3 from source
       run: |
@@ -47,20 +69,54 @@ jobs:
         sudo cmake --install /tmp/SDL3/build
 
     - name: Configure
-      run: cmake --preset linux
+      run: cmake --preset linux -DMAXIVMAC_SANITIZE=${{ matrix.sanitize }} -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build
       run: cmake --build --preset linux -- -k 0
 
-    - name: Unit tests
+    - name: Unit and script tests
+      if: matrix.sanitize == 'OFF'
       run: ctest --test-dir bld/linux --output-on-failure
 
+    # all of the script tests take a quarter of an hour under the sanitizer
+    - name: Unit tests, and each debugger command once
+      if: matrix.sanitize == 'ON'
+      run: |
+        ctest --test-dir bld/linux --output-on-failure -E script_tests
+        MAXIVMAC_SCRIPT_PART=commands test/run_script_tests.sh bld/linux/maxivmac
+
     - name: Golden tests
+      if: matrix.sanitize == 'OFF' # the same instructions, only many times slower
       run: EMU=./bld/linux/maxivmac ./test/verify.sh
+
+  health:
+    if: ${{ vars.CI_ENABLED != 'false' && vars.CI_LINUX_ENABLED != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: debian:trixie  # the tools of tools/static-analysis.baseline.debian13
+    steps:
+    - name: Install dependencies
+      run: |
+        apt-get update
+        apt-get install -y git g++ cmake ninja-build pkg-config libsdl3-dev libslirp-dev \
+          cppcheck clang-tidy shellcheck python3-venv nodejs npm
+        python3 -m venv /opt/venv
+        /opt/venv/bin/pip install lizard==1.24.3
+        npm install -g jscpd@5.4.4
+
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Code health
+      run: |
+        export PATH=/opt/venv/bin:$PATH
+        cmake -S . -B bld/health -G Ninja
+        cmake --build bld/health --target health
 
   build-macos:
     if: ${{ vars.CI_ENABLED != 'false' && vars.CI_MACOS_ENABLED != 'false' }}
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -68,7 +124,7 @@ jobs:
         fetch-depth: 0
 
     - name: Install dependencies
-      run: brew install ninja sdl3
+      run: brew install ninja sdl3 pkgconf libslirp
 
     - name: Configure
       run: cmake --preset macos
@@ -85,6 +141,7 @@ jobs:
   build-windows:
     if: ${{ vars.CI_ENABLED != 'false' && vars.CI_WINDOWS_ENABLED != 'false' }}
     strategy:
+      fail-fast: false # one job's fault must not hide the other's
       matrix:
         include:
           - runner: windows-latest
@@ -96,6 +153,7 @@ jobs:
             pkg-prefix: mingw-w64-clang-aarch64
             preset: windows
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     defaults:
       run:
         shell: msys2 {0}

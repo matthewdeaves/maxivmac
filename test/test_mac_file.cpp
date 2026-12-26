@@ -455,3 +455,15 @@ TEST_CASE("ParseMacFile: scsiN, eth, eth-mac and net-redir keys")
 	CHECK(lc.ethLatency == "3ms");
 	CHECK(lc.netRedirs == e.netRedirs);
 }
+
+TEST_CASE("ParseMacFile: an entry without a screen depth means 1 bpp")
+{
+	for (const char *screen : {"", "screen = 640x480\n"})
+	{
+		CAPTURE(screen);
+		MacFileEntry e;
+		std::string err;
+		REQUIRE(parse((std::string("name = T\nmodel = II\n") + screen).c_str(), e, err));
+		CHECK(e.screenDepth == 0); // log2(1): never the launcher's "not given"
+	}
+}

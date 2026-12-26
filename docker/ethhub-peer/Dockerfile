@@ -18,12 +18,13 @@
 # address (the one thing that needs NET_ADMIN), then runs ethhub and the peer
 # command as the unprivileged user "ethhub" (no capabilities).
 
-FROM alpine:3.20 AS build
+# alpine 3.20, pinned by digest so that the same image is built every time
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS build
 RUN apk add --no-cache build-base linux-headers
-COPY tools/ethhub/ethhub.c /src/ethhub.c
+COPY tools/ethhub/ethhub.c tools/ethhub/hmac_sha256.h /src/
 RUN cc -std=c11 -O2 -Wall -Wextra -Werror -o /ethhub /src/ethhub.c && strip /ethhub
 
-FROM alpine:3.20
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 # iproute2 for `ip`, python3 only for the bundled test peer (netecho.py).
 RUN apk add --no-cache iproute2 python3 su-exec \
     && adduser -D -H -u 10001 ethhub

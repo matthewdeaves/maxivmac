@@ -27,14 +27,3 @@ std::vector<Token> SliceTokens(const std::vector<Token> &toks, size_t from, size
 	out.push_back(std::move(end));
 	return out;
 }
-
-bool ReactiveCommandAllowed(std::string_view n)
-{
-	static constexpr std::string_view kAllowed[] = {
-		"key",	 "type",	  "click",	"drag",		   "move",	  "mousedown", "mouseup",
-		"clearkeys", "launch", "exittoshell", "shutdown", "screenshot", "log",	"fail",
-		"exit",	 "clear",	  "showtext"};
-	for (auto a : kAllowed)
-		if (a == n) return true;
-	return false;
-}

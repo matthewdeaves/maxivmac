@@ -26,11 +26,18 @@ def encode(path, name=None, ftype=None, creator=None):
         rsrc = open(path + '/..namedfork/rsrc', 'rb').read()
     except OSError:
         rsrc = b''
-    fi = finderinfo(path)
+    try:
+        fi = finderinfo(path)
+    except (OSError, subprocess.CalledProcessError):
+        if not (ftype and creator):
+            raise
+        fi = bytes(32)  # no FinderInfo to read, and none is needed
     t, c = fi[0:4], fi[4:8]
     flags = struct.unpack('>H', fi[8:10])[0] & ~0x0100
     if ftype: t = ftype.encode('mac_roman')
     if creator: c = creator.encode('mac_roman')
+    if len(t) != 4 or len(c) != 4:
+        raise ValueError('type and creator are four characters each')
     name = name or os.path.basename(path)
     nb = name.encode('mac_roman')[:63]
     h = bytearray(128)

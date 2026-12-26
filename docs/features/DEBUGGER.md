@@ -33,8 +33,10 @@ Without `--debugger`, the emulator runs normally — zero overhead.
 
 ```
 maxivmac --debugger --dbg-script=shared.dbg disk.hfs
-maxivmac --debugserver --dbg-script=debug_create.dbg disk.hfs
+maxivmac --debugserver --dbg-script=setup.dbg disk.hfs
 ```
+
+`shared.dbg` and `setup.dbg` are files of your own.
 
 `--dbg-script=FILE` loads FILE and executes every line as a debugger
 command before the first interactive prompt.  The flag is repeatable;
@@ -43,7 +45,9 @@ multiple scripts are processed in order.
 Script parsing rules:
 - Lines starting with `#` are comments.
 - Empty / whitespace-only lines are skipped.
-- `commands … end` blocks work normally.
+- `commands <id> … end` reads its list from the console, not from the script
+  file: an unattended script that has one is rejected (exit status 2); use
+  `on` and `if` there ([SCRIPTING.md](SCRIPTING.md#on)).
 
 ---
 
@@ -101,7 +105,7 @@ the entire trap handler and stop when it returns to the caller.
 
 A `<location>` is one of:
 
-- **Hex address**: `$4000`, `0x4000`, `4000` — break when PC == addr
+- **Address**: `$4000`, `0x4000` (a bare number is decimal) — break when PC == addr
 - **Trap name**: `GetResource`, `_GetResource`, `$A9A0` — break when
   the trap is dispatched (A-line handler, before the ROM code runs)
 - **Low-memory global**: `CurApName`, `ApplZone` — shorthand for the
@@ -171,7 +175,7 @@ Watchpoint 4 hit: CurApRefNum ($0900)
 |---------|-------------|
 | `info reg` | Print all registers (D0–D7, A0–A7, PC, SR, USP, ISP) |
 | `print <expr>` | Print expression value |
-| `set <reg> = <val>` | Modify a register |
+| `set *<addr>[.b/.w/.l] = <val>` | Write memory (registers cannot be written yet) |
 
 `<expr>` can reference registers by name (`d0`–`d7`, `a0`–`a7`, `pc`,
 `sr`, `sp`) and low-memory globals by name.  Basic arithmetic is
@@ -196,7 +200,7 @@ $4E750000
 |---------|-------------|
 | `x[/FMT] <addr>` | Examine memory at address |
 
-Format: `x/[count][size][format] <addr>`
+Format: `x/[count][size][format] <addr>` (size and format in either order)
 
 - **count**: number of units (default 1)
 - **size**: `b` byte, `w` word (2), `l` long (4) — default `w`
@@ -217,10 +221,15 @@ $000910: "Finder"
 $000000: 00 04 00 00 00 00 04 00 00 00 28 00 00 00 04 1A
 ```
 
+What only looks (`x`, `find`, `disas`, `print`, traces, and the text recorded
+for `wait text`) reads RAM and ROM only.  A read of a device changes it (a read
+of the serial chip resets it), so for any other address these say `not memory`
+and give no value.
+
 #### Structured memory display (`x/t`)
 
 `x/t <addr> <TypeName> [variant]` formats guest memory as a named
-Mac OS structure, using definitions from `assets/types.def`.  The
+Mac OS structure, using definitions from `data/debug/types.def`.  The
 count and size fields are ignored for `t` format.  For unions, pass
 the variant tag to select the arm.
 
@@ -242,7 +251,7 @@ the variant tag to select the arm.
 
 Available types include `Point`, `Rect`, `FInfo`, `GrafPort`,
 `WindowRecord`, `HFileInfo`, `DirInfo`, `CInfoPBRec` (union:
-file/dir), and others — see `assets/types.def` for the full list.
+file/dir), and others — see `data/debug/types.def` for the full list.
 New types can be added to the `.def` file without recompiling.
 
 ### Memory Modification
@@ -270,9 +279,9 @@ means "write to memory at this address" rather than to a register.
 |---------|-------------|
 | `find <start> <end> <pattern>` | Search memory for a byte pattern |
 
-`<pattern>` is a sequence of hex bytes, optionally interspersed with
-`??` wildcards that match any byte.  A quoted string searches for the
-ASCII (Mac Roman) byte sequence.
+`<pattern>` is a sequence of hex bytes (`4E56` or `4E 56`, also
+`$4E56`), optionally interspersed with `??` wildcards that match any
+byte.  A quoted string searches for the ASCII (Mac Roman) byte sequence.
 
 ```
 (dbg) find $0 $80000 4E56 0000
@@ -291,7 +300,7 @@ $408C00: 48 E7 FF CE 2F 00
 ```
 
 The search examines every byte offset in `[start, end)`.  It stops
-after 64 matches by default; `find/N` limits to N matches.
+after 64 matches.
 
 ### Disassembly
 
@@ -362,6 +371,11 @@ When breakpoint 1 fires, the debugger:
 3. Disables instruction logging
 4. Resumes execution
 
+What follows a `step`, `next`, `finish` or `until` among the commands runs
+when that is done; if another breakpoint comes first, the rest is dropped
+with a message.  `continue` and `run` have no end to wait for, so nothing
+may follow them: the debugger says which command it does not run.
+
 This lets Beatrix capture exactly the instructions inside a trap call
 without drowning in output.
 
@@ -393,7 +407,7 @@ Two built-in symbol tables are always available:
    (`GLOBAL_VARS.md` data compiled into the debugger).
    Each entry has name, address, and size.
 3. **Types** — struct and union definitions loaded from
-   `assets/types.def` (see `x/t` in Memory Examination).
+   `data/debug/types.def` (see `x/t` in Memory Examination).
 
 ```
 (dbg) info traps Get
@@ -440,16 +454,16 @@ Settings are managed with `set <name> <value>` and `show [<name>]`:
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `default-timeout` | duration | 60s | Default timeout for `wait` (0/`off` = infinite) |
+| `default-timeout` | duration | 60s of guest time (whatever `--speed`) | Default timeout for `wait` (0/`off` = infinite) |
 | `confirm` | bool | off | Require y/n for destructive commands (e.g. `delete` all) |
 
 ```
 (dbg) set default-timeout 10s
-default-timeout = 5013504000
+default-timeout = 5013504000 (10.000 s)
 (dbg) set confirm on
 confirm = on
 (dbg) show
-default-timeout      = 5013504000  Default timeout for 'wait' commands: 5s, 500ms, raw scheduler units, or off (= infinite)
+default-timeout      = 5013504000 (10.000 s)  Default timeout for 'wait' commands: 5s, 500ms, 2t (guest ticks), raw units, or off (= infinite)
 confirm              = on          Require y/n confirmation for destructive commands
 ```
 
@@ -460,7 +474,9 @@ with code 0 when all lines are consumed and the CPU is stopped.  This
 means test scripts no longer need a trailing `quit` command.
 
 The `debugger` command in a script overrides auto-exit and drops to
-the interactive prompt.  Using `--debugger --dbg-script=FILE` also
+the interactive prompt, where `continue` takes the script up again.  If the
+input ends there (or the guest shuts down) with script lines still to run,
+the run ends with status 1.  Using `--debugger --dbg-script=FILE` also
 keeps the interactive prompt after the script completes.
 
 #### help
@@ -593,12 +609,13 @@ instead of an emulator.  No emulator initialization occurs — the
 
 ```
 # One-shot: send command, print response, exit
+# (single quotes keep the shell from expanding $...)
 maxivmac debug "info reg"
-maxivmac debug "break $00400000"
+maxivmac debug 'break $00400000'
 maxivmac debug "step 5"
 
 # Multi-command: semicolons separate commands in one-shot mode
-maxivmac debug "break $4000; run"
+maxivmac debug 'break $4000; run'
 maxivmac debug "info reg; info insn"
 
 # Script file: read commands from file
@@ -608,7 +625,7 @@ maxivmac debug --script=session.dbg
 maxivmac debug
 
 # Explicit socket path (when multiple servers are running)
-maxivmac debug --socket=/tmp/maxivmac-dbg-42.sock "print $d0"
+maxivmac debug --socket=/tmp/maxivmac-dbg-42.sock "print d0"
 ```
 
 **Socket auto-discovery:** when `--socket` is not provided, the client
@@ -657,7 +674,7 @@ enable fully automated test scenarios.
 | Command | Description |
 |---------|-------------|
 | `type "text"` | Type a string as keyboard input (MacRoman) |
-| `key <name>` | Press a named key (Return, Escape, Tab, F1–F15, arrows, etc.) |
+| `key <name>` | Press a named key (Return, Escape, Tab, F1–F12, arrows, etc.) |
 | `key cmd-<k>` | Key with modifiers (cmd, shift, option, ctrl) |
 | `clearkeys` | Flush all pending key events from the queue |
 
@@ -668,8 +685,7 @@ type "Hello, world!"
 (dbg) key cmd-s
 ```
 
-Keys are injected as timed events into the event queue with realistic
-inter-key delays (~20ms at 8 MHz emulated speed).
+Keys are injected as timed events into the event queue, one after the other.
 
 ### Wait Commands
 
@@ -689,6 +705,8 @@ Timeout and duration values accept human-readable formats:
 - `5M` — 5 million raw scheduler units
 - `100k` — 100 thousand raw scheduler units
 - `40000000` — raw scheduler units
+- `2t` — 2 guest ticks (see
+  [script time and guest time](SCRIPTING.md#script-time-and-guest-time))
 - `off` / `none` — no timeout (infinite)
 
 A scheduler unit is 1/64 of a 68000 clock cycle; a Mac Plus runs
@@ -710,14 +728,14 @@ to UTF-8 before matching.  See [SCRIPTING.md](SCRIPTING.md#break-text).
 `wait screen` compares the frame buffer with a reference PNG pixel by
 pixel (default threshold 99.85%); it does no text recognition.
 
-`wait for` simply pauses script execution for the given number of
-cycles, allowing the guest to run freely.
+`wait for` simply pauses script execution for the given amount of
+emulated time, allowing the guest to run freely.
 
 ### Guest OS Control
 
 | Command | Description |
 |---------|-------------|
-| `launch "path"` | Launch application via SharedDrive INIT |
+| `launch "path" [timeout]` | Launch an application and wait until it runs (needs maxivmac INIT) |
 | `exittoshell` | Quit current app (ExitToShell via INIT) |
 | `shutdown` | Shut down the guest (via INIT) |
 
@@ -727,8 +745,9 @@ cycles, allowing the guest to run freely.
 (dbg) shutdown
 ```
 
-`launch` queues a command for the SharedDrive INIT which sets the
-working directory and calls `_Launch`.  The path uses Mac `:` separators.
+`launch` queues a command for the maxivmac INIT, which sets the working
+directory and calls `_Launch`, and waits until the program is running
+([SCRIPTING.md](SCRIPTING.md#launch)).  The path uses Mac `:` separators.
 
 ### Dialog Introspection & Clicking
 
@@ -760,8 +779,7 @@ to have `windowKind == 2` (dialog).
 
 `click button` performs a case-insensitive substring match on button
 titles, computes the button's center in global coordinates, and
-injects mouse-move + mouse-down + mouse-up events with appropriate
-timing (~15ms between events).
+injects mouse-move, mouse-down and mouse-up events in that order.
 
 ### Text Display
 
@@ -786,26 +804,32 @@ text the guest is rendering.
 
 ### Example: Automated Build Script
 
+A script runs the Mac itself, with `wait` and `launch`: it has no `run`
+line (which would run on until a breakpoint that is never set).
+
 ```bash
-# build.dbg — compile a THINK C project automatically
-run
-wait text "Shared Drive"
-set default-timeout 20s
-launch "Shared:Apps:THINK C 5:THINK Project Manager"
-wait text "THINK Project"
+# build.dbg: compile a THINK C project kept in ./shared, run with
+#   maxivmac --headless --model=MacPlus --shared=shared --dbg-script=build.dbg disk.hfs
+# disk.hfs needs the maxivmac INIT and THINK C (see SHAREDRIVE.md); the
+# volume takes the folder's name, "shared".
+set default-timeout 60s
+wait text "shared"
+launch "shared:Apps:THINK C 5:THINK Project Manager"
+wait text "THINK Project" recent 20s
 key cmd-o
 wait text "Open"
-type "MyProject.π"
+type "MyProject."
+key opt-p                   # the pi of .π, which `type` cannot
 key Return
-wait for 1M
+wait for 2s
 key cmd-k
 wait text "Done"
 # handle "Save?" dialog
 wait text "Save"
 dialog
 click button "Yes"
-wait for 5M
-shutdown
+wait for 5s
+exit 0
 ```
 
 ---
@@ -817,15 +841,13 @@ shutdown
   text protocol suited to the single-threaded emulator.
 - **GUI** — command-line only; a future ImGui panel may wrap this.
 - **Multi-threading** — the 68K is single-core; no thread awareness.
-- **Script files** — supported via `--dbg-script=FILE`,
-  the interactive `source` command, and `maxivmac debug --script=FILE`.
 
 ---
 
 ## Example Session
 
 ```
-$ maxivmac --debugger --rom MacPlus.ROM --disk system6.hfs
+$ maxivmac --debugger --model=MacPlus --rom=MacPlus.ROM system6.hfs
 
 maxivmac debugger — type 'help' for commands
 Loaded 681 trap symbols, 160 low-memory globals

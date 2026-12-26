@@ -84,6 +84,29 @@ void guestConsoleAppend(const std::string &line)
 	}
 }
 
+static std::vector<uint8_t> ReadGuestBytes(uint32_t addr, uint32_t count)
+{
+	std::vector<uint8_t> buf(count);
+	for (uint32_t i = 0; i < count; i++) buf[i] = get_vm_byte(addr + i);
+	return buf;
+}
+
+/*
+	Update cache to match what was just exported.
+	This prevents ClipSeqNo from seeing the export
+	as a "new" host change (feedback loop).
+	The cache is Mac Roman with CRs — same encoding
+	as the buffer just read from guest RAM.
+*/
+static void CacheExportedText(const std::vector<uint8_t> &buf)
+{
+	s_lastClipText.assign(reinterpret_cast<const char *>(buf.data()), buf.size());
+	s_clipCache = s_lastClipText;
+	s_lastHasImage = false;
+	s_lastImageW = 0;
+	s_lastImageH = 0;
+}
+
 /* Read a C string from guest RAM (max 256 bytes, MacRoman). */
 static std::string readGuestString(uint32_t addr, size_t maxLen = 256)
 {
@@ -191,25 +214,15 @@ void ExtnClipDispatch(uint16_t cmd, uint32_t regParam[], uint16_t &regResult)
 			uint32_t guestAddr = regParam[0];
 			uint32_t count = regParam[1];
 			DIAG(CLIP, "ClipExport: %u bytes from guest $%08X\n", count, guestAddr);
-			std::vector<uint8_t> buf(count);
-			for (uint32_t i = 0; i < count; i++)
+			if (count > kClipMaxBytes)
 			{
-				buf[i] = get_vm_byte(guestAddr + i);
+				regResult = 1;
+				break;
 			}
+			const std::vector<uint8_t> buf = ReadGuestBytes(guestAddr, count);
 			GetHostPasteboard().setText(buf.data(), count);
 
-			/*
-				Update cache to match what we just exported.
-				This prevents ClipSeqNo from seeing the export
-				as a "new" host change (feedback loop).
-				The cache is Mac Roman with CRs — same encoding
-				as the buffer we just read from guest RAM.
-			*/
-			s_lastClipText.assign(reinterpret_cast<char *>(buf.data()), count);
-			s_clipCache = s_lastClipText;
-			s_lastHasImage = false;
-			s_lastImageW = 0;
-			s_lastImageH = 0;
+			CacheExportedText(buf);
 
 			regResult = 0;
 		}

@@ -19,6 +19,9 @@ int ExtFSMountDrive(const std::filesystem::path &hostDir);
 // Returns false if the slot was already empty.
 bool ExtFSUnmountDrive(int slot);
 
+// Closes what the guest had open, when it restarts.
+void ExtFSReset();
+
 // Print all mounted shared drives to a callback.
 // Callback: void(const char *line)
 void ExtFSDriveList(void (*printFn)(void *ctx, const char *line), void *ctx);
@@ -30,4 +33,7 @@ void ExtFS_RefreshCatalogs();
 
 // Queue a guest command for pickup by the SharedDrive INIT.
 // cmd: 1=launch, 2=exittoshell, 3=shutdown
-void ExtFS_QueueGuestCmd(uint16_t cmd, std::string_view path = {});
+// Returns false if the guest had not taken the previous command, which the
+// new one replaces.
+bool ExtFS_QueueGuestCmd(uint16_t cmd, std::string_view path = {});
+bool ExtFS_GuestCmdPending();

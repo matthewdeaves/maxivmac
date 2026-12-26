@@ -3,6 +3,7 @@
 */
 
 #include "devices/serial_factory.h"
+#include "core/option_parse.h"
 #include "devices/serial_loopback.h"
 #include "devices/serial_file.h"
 #ifndef _WIN32
@@ -14,67 +15,44 @@
 #include <cstdio>
 #include <cstring>
 
-/* Parse "key=value" pairs from a comma-separated string after the prefix.
-   E.g. "tx=/tmp/out.bin,rx=/tmp/in.bin" → tx="/tmp/out.bin", rx="/tmp/in.bin" */
-static void parseKV(const std::string &s, std::string &tx, std::string &rx)
-{
-	size_t pos = 0;
-	while (pos < s.size())
-	{
-		size_t eq = s.find('=', pos);
-		if (eq == std::string::npos) break;
-		size_t comma = s.find(',', eq);
-		std::string key = s.substr(pos, eq - pos);
-		std::string val =
-			s.substr(eq + 1, (comma == std::string::npos) ? std::string::npos : comma - eq - 1);
-		if (key == "tx")
-			tx = val;
-		else if (key == "rx")
-			rx = val;
-		pos = (comma == std::string::npos) ? s.size() : comma + 1;
-	}
-}
-
 std::unique_ptr<SerialBackend> CreateSerialBackend(const std::string &mode, int chan)
 {
 	if (mode.empty()) return nullptr;
 
-	if (mode == "loopback")
-	{
-		fprintf(stderr, "[SER] ch%d: loopback backend attached\n", chan);
-		return std::make_unique<LoopbackBackend>();
-	}
-
-	if (mode.compare(0, 5, "file:") == 0)
-	{
-		std::string tx, rx;
-		parseKV(mode.substr(5), tx, rx);
-		if (tx.empty() && rx.empty())
+	const SerialMode *def = FindSerialMode(mode);
+	if (def && !*SerialModeMissing(def->kind)) switch (def->kind)
 		{
-			fprintf(stderr, "[SER] ch%d: file backend needs tx= and/or rx= paths\n", chan);
-			return nullptr;
+		case SerialKind::Loopback:
+			fprintf(stderr, "[SER] ch%d: loopback backend attached\n", chan);
+			return std::make_unique<LoopbackBackend>();
+		case SerialKind::File:
+		{
+			std::string tx, rx, err;
+			if (!ParseSerialFileSpec(std::string_view(mode).substr(def->name.size()), tx, rx, err))
+			{
+				fprintf(stderr, "[SER] ch%d: %s\n", chan, err.c_str());
+				return nullptr;
+			}
+			fprintf(stderr, "[SER] ch%d: file backend", chan);
+			if (!tx.empty()) fprintf(stderr, " tx=%s", tx.c_str());
+			if (!rx.empty()) fprintf(stderr, " rx=%s", rx.c_str());
+			fprintf(stderr, "\n");
+			return std::make_unique<FileBackend>(tx, rx);
 		}
-		fprintf(stderr, "[SER] ch%d: file backend", chan);
-		if (!tx.empty()) fprintf(stderr, " tx=%s", tx.c_str());
-		if (!rx.empty()) fprintf(stderr, " rx=%s", rx.c_str());
-		fprintf(stderr, "\n");
-		return std::make_unique<FileBackend>(tx, rx);
-	}
-
+		case SerialKind::Pty:
 #ifndef _WIN32
-	if (mode == "pty")
-	{
-		return std::make_unique<PtyBackend>(chan);
-	}
+			return std::make_unique<PtyBackend>(chan);
+#else
+			break;
 #endif
-
+		case SerialKind::Slip:
 #if HAVE_SLIRP
-	if (mode == "slip")
-	{
-		fprintf(stderr, "[SER] ch%d: SLIP/libslirp backend\n", chan);
-		return std::make_unique<SlirpBackend>();
-	}
+			fprintf(stderr, "[SER] ch%d: SLIP/libslirp backend\n", chan);
+			return std::make_unique<SlirpBackend>();
+#else
+			break;
 #endif
+		}
 
 	fprintf(stderr, "[SER] ch%d: unknown serial mode '%s'\n", chan, mode.c_str());
 	return nullptr;

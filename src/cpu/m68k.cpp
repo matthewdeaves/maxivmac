@@ -18,7 +18,9 @@
 #include "core/machine_config.h"
 #include "core/state_recorder.hpp"
 #include "core/abnormal_ids.h"
+#include "core/exit_status.h"
 
+#include <utility>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +33,9 @@
 #include "cpu/m68k.h"
 #include "cpu/trap_counter.h"
 #include "cpu/trap_tracer.h"
+#include "core/rig.h"
+#include "guest/guest_where.h"
+#include "cpu/debug_read.h"
 #include "debugger/debugger.h"
 
 /*
@@ -754,7 +759,7 @@ static void m68k_go_MaxCycles()
 				}
 				if (g_instructionCount == g_logEnd)
 				{
-					std::exit(0);
+					EndRun(kExitOk, "--log-count");
 				}
 			}
 
@@ -848,13 +853,18 @@ static void ReportOddAccess(uint32_t addr, const char *what)
 	uint32_t pc = m68k_getpc();
 
 	if (s_cpuConfig->use68020 || seen.size() >= kMaxReports || !seen.insert(pc).second) return;
+	/* Not the guest's reads: peek_vm_byte reaches no device and no watchpoint. */
+	const std::string where = guest::DescribeCodeAddress(pc, peek_vm_byte);
 	fprintf(stderr,
-			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, instruction %llu\n",
+			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, "
+			"instruction %llu%s\n",
 			what, addr, pc, m68k_areg(0), m68k_areg(1), m68k_areg(5), m68k_areg(6), m68k_areg(7),
-			static_cast<unsigned long long>(g_instructionCount));
+			static_cast<unsigned long long>(g_instructionCount), where.c_str());
 	fflush(stderr);
 }
 
+/* Only the slow paths call this: an odd address always misses the MATC, whose
+   compare mask has bit 0 set, so the fast path pays nothing for it. */
 static inline void CheckOddAccess(uint32_t addr, const char *what)
 {
 	if ((addr & 1) && g_reportOddAccess) ReportOddAccess(addr, what);
@@ -864,7 +874,6 @@ static uint32_t get_word_ext(uint32_t addr);
 
 static uint32_t get_word(uint32_t addr)
 {
-	CheckOddAccess(addr, "word read");
 	uint8_t *m = (addr & V_regs.MATCrdW.usemask) + V_regs.MATCrdW.usebase;
 	if ((addr & V_regs.MATCrdW.cmpmask) == V_regs.MATCrdW.cmpvalu)
 	{
@@ -880,7 +889,6 @@ static void put_word_ext(uint32_t addr, uint32_t w);
 
 static void put_word(uint32_t addr, uint32_t w)
 {
-	CheckOddAccess(addr, "word write");
 	uint8_t *m = (addr & V_regs.MATCwrW.usemask) + V_regs.MATCwrW.usebase;
 	if ((addr & V_regs.MATCwrW.cmpmask) == V_regs.MATCwrW.cmpvalu)
 	{
@@ -896,7 +904,6 @@ static uint32_t get_long_misaligned_ext(uint32_t addr);
 
 static uint32_t get_long_misaligned(uint32_t addr)
 {
-	CheckOddAccess(addr, "long read");
 	uint32_t addr2 = addr + 2;
 	uint8_t *m = (addr & V_regs.MATCrdW.usemask) + V_regs.MATCrdW.usebase;
 	uint8_t *m2 = (addr2 & V_regs.MATCrdW.usemask) + V_regs.MATCrdW.usebase;
@@ -921,7 +928,6 @@ static void put_long_misaligned_ext(uint32_t addr, uint32_t l);
 
 static void put_long_misaligned(uint32_t addr, uint32_t l)
 {
-	CheckOddAccess(addr, "long write");
 	uint32_t addr2 = addr + 2;
 	uint8_t *m = (addr & V_regs.MATCwrW.usemask) + V_regs.MATCwrW.usebase;
 	uint8_t *m2 = (addr2 & V_regs.MATCwrW.usemask) + V_regs.MATCwrW.usebase;
@@ -8432,6 +8438,7 @@ static uint32_t get_word_ext(uint32_t addr)
 {
 	uint32_t Data;
 
+	CheckOddAccess(addr, "word read");
 	if (0 != (addr & 0x01))
 	{
 		uint32_t hi = get_byte(addr);
@@ -8489,6 +8496,7 @@ static uint32_t get_word_ext(uint32_t addr)
 
 static void put_word_ext(uint32_t addr, uint32_t w)
 {
+	CheckOddAccess(addr, "word write");
 	if (0 != (addr & 0x01))
 	{
 		put_byte(addr, w >> 8);
@@ -8543,6 +8551,7 @@ static void put_word_ext(uint32_t addr, uint32_t w)
 
 static uint32_t get_long_misaligned_ext(uint32_t addr)
 {
+	CheckOddAccess(addr, "long read");
 	uint32_t hi = get_word(addr);
 	uint32_t lo = get_word(addr + 2);
 	uint32_t Data = ((hi << 16) & 0xFFFF0000) | (lo & 0x0000FFFF);
@@ -8552,6 +8561,7 @@ static uint32_t get_long_misaligned_ext(uint32_t addr)
 
 static void put_long_misaligned_ext(uint32_t addr, uint32_t l)
 {
+	CheckOddAccess(addr, "long write");
 	put_word(addr, l >> 16);
 	put_word(addr + 2, l);
 }
@@ -8716,10 +8726,25 @@ uint8_t get_vm_byte(uint32_t addr)
 	return v;
 }
 
+bool peek_vm_byte(uint32_t addr, uint8_t &value)
+{
+	const uint8_t *m = AttReadable(V_regs.HeadATTel, addr);
+	if (m != nullptr) value = *m;
+	return m != nullptr;
+}
+
+/* While one lives, an odd address is the host's doing and is not reported. */
+struct HostAccess
+{
+	const bool report = std::exchange(g_reportOddAccess, false);
+	~HostAccess() { g_reportOddAccess = report; }
+};
+
 uint16_t get_vm_word(uint32_t addr)
 {
 	uint16_t v;
 
+	const HostAccess host;
 	Em_Enter();
 	v = (uint16_t)get_word(addr);
 	Em_Exit();
@@ -8731,6 +8756,7 @@ uint32_t get_vm_long(uint32_t addr)
 {
 	uint32_t v;
 
+	const HostAccess host;
 	Em_Enter();
 	v = (uint32_t)get_long(addr);
 	Em_Exit();
@@ -8747,6 +8773,7 @@ void put_vm_byte(uint32_t addr, uint8_t b)
 
 void put_vm_word(uint32_t addr, uint16_t w)
 {
+	const HostAccess host;
 	Em_Enter();
 	put_word(addr, static_cast<uint32_t>(static_cast<int16_t>(w)));
 	Em_Exit();
@@ -8754,6 +8781,7 @@ void put_vm_word(uint32_t addr, uint16_t w)
 
 void put_vm_long(uint32_t addr, uint32_t l)
 {
+	const HostAccess host;
 	Em_Enter();
 	put_long(addr, static_cast<uint32_t>(l));
 	Em_Exit();

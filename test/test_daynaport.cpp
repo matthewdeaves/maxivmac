@@ -19,13 +19,14 @@ using Bytes = std::vector<uint8_t>;
 
 struct DnRig
 {
-	FakeEthernet *eth;
+	FakeEthernet *eth = nullptr;
 	DaynaPortTarget t;
 	Ncr5380 c;
 	Host h{c};
 	int id;
 
-	static DaynaPortTarget make(FakeEthernet *&out, DaynaPortTarget::Mac mac, DaynaPortTarget::Options opt)
+	static DaynaPortTarget make(FakeEthernet *&out, DaynaPortTarget::Mac mac,
+								DaynaPortTarget::Options opt)
 	{
 		auto e = std::make_unique<FakeEthernet>();
 		out = e.get();
@@ -398,7 +399,8 @@ TEST_CASE("daynaport multiframe: READ packs several frames and flags 'more' whil
 	CHECK(r.eth->queued() == 0);
 }
 
-TEST_CASE("daynaport multiframe: frames that do not fit stay queued and the last record says 'more'")
+TEST_CASE(
+	"daynaport multiframe: frames that do not fit stay queued and the last record says 'more'")
 {
 	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
 	r.enable();
@@ -422,7 +424,8 @@ TEST_CASE("daynaport: a single queued frame keeps the donor layout (flags zero)"
 	CHECK(Bytes(b.begin() + 2, b.begin() + 6) == Bytes(4, 0));
 }
 
-TEST_CASE("daynaport: link down: TEST UNIT READY succeeds, READ returns no frames, WRITE is dropped")
+TEST_CASE(
+	"daynaport: link down: TEST UNIT READY succeeds, READ returns no frames, WRITE is dropped")
 {
 	DnRig r;
 	r.enable();
@@ -483,7 +486,8 @@ TEST_CASE("daynaport: statistics are real and GET MAC reports frames lost")
 {
 	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
 	r.enable();
-	for (int i = 0; i < 70; i++) r.eth->inject(makeFrame(60, uint8_t(i))); // 6 overflow the 64-frame queue
+	for (int i = 0; i < 70; i++)
+		r.eth->inject(makeFrame(60, uint8_t(i)));				// 6 overflow the 64-frame queue
 	CHECK(r.read(0x08, 1524, 0xC0, 21 * 70).size() == 21 * 70); // 1524 holds 21 records
 	CHECK(r.t.stats().rxFrames == 21);
 	CHECK(r.t.rxDropped() == 6);
@@ -520,7 +524,8 @@ TEST_CASE("daynaport: a frame dropped for not fitting the READ is counted in rxO
 	CHECK(r.t.stats().rxFrames == 0);
 }
 
-TEST_CASE("daynaport: the adapter's own MAC, broadcast and listed multicast pass; the rest is filtered")
+TEST_CASE(
+	"daynaport: the adapter's own MAC, broadcast and listed multicast pass; the rest is filtered")
 {
 	const DaynaPortTarget::Mac mine = DaynaPortTarget::kDefaultMac;
 	const DaynaPortTarget::Mac atalk = {0x09, 0x00, 0x07, 0xFF, 0xFF, 0xFF};
@@ -703,4 +708,152 @@ TEST_CASE("daynaport: sense data is cleared by the next command but not by INQUI
 	r.command(0x00, 0, 0); // TEST UNIT READY clears it
 	r.finish(0);
 	CHECK(r.read(0x03, 9, 0, 9)[2] == 0);
+}
+
+TEST_CASE("daynaport: the CDB is copied only as long as it is")
+{
+	DnRig r;
+	std::array<uint8_t, 64> bus;
+	bus.fill(0xFF);
+	std::fill_n(bus.begin(), 6, 0); // TEST UNIT READY
+	CHECK(r.t.command(0, std::span<const uint8_t>(bus.data(), 6)).status == scsi::Status::Good);
+}
+
+TEST_CASE("daynaport: only INQUIRY answers another LUN")
+{
+	DnRig r;
+	const std::array<uint8_t, 6> tur{};
+	const std::array<uint8_t, 6> inquiry{0x12, 0, 0, 0, 37, 0};
+	CHECK(r.t.command(1, tur).status == scsi::Status::CheckCondition);
+	const scsi::Step s = r.t.command(1, inquiry);
+	REQUIRE(s.kind == scsi::Step::DataIn);
+	CHECK(s.in[0] == 0x7F);
+}
+
+TEST_CASE("daynaport: REQUEST SENSE says what was wrong, until a bus reset")
+{
+	DnRig r;
+	r.command(0x08, 1, 0);
+	r.finish(2);
+	const Bytes sense = r.read(0x03, 0, 0, 9);
+	CHECK(sense == Bytes{0x70, 0, 5, 0, 0, 0, 0, 1, 0});
+	r.command(0x08, 1, 0);
+	r.finish(2);
+	r.t.busReset();
+	CHECK(r.read(0x03, 0, 0, 9)[2] == 0);
+}
+
+TEST_CASE("daynaport: a second ENABLE can turn the interface off again")
+{
+	DnRig r;
+	r.enable();
+	r.enable(false);
+	r.command(0x0A, 60, 0);
+	r.finish(2);
+}
+
+TEST_CASE("daynaport: a new command during a READ counts its frames as lost")
+{
+	DnRig r;
+	r.enable();
+	r.eth->inject(makeFrame(60, 1));
+	const std::array<uint8_t, 6> read{0x08, 0, 0, 6, 0, 0xC0};
+	CHECK(r.t.command(0, read).kind == scsi::Step::DataIn); // never finished
+	r.t.command(0, std::array<uint8_t, 6>{});
+	CHECK(r.t.stats().rxLost == 1);
+}
+
+TEST_CASE("daynaport: the smallest READ and the length bytes of a longer frame")
+{
+	DnRig r;
+	r.enable();
+	CHECK(r.read(0x08, 6, 0xC0, 6) == Bytes(6, 0));
+	r.eth->inject(makeFrame(252, 1));
+	const Bytes b = r.read(0x08, 1524, 0xC0, 262);
+	CHECK(b[0] == 1);
+	CHECK(b[1] == 0);
+}
+
+TEST_CASE("daynaport: the padding of a short frame holds nothing from the frame before")
+{
+	DnRig r;
+	r.enable();
+	r.eth->inject(makeFrame(60, 0xEE, {2, 0, 0, 0, 0, 0x77})); // someone else's: filtered
+	r.eth->inject(makeFrame(20, 1));
+	const Bytes b = r.read(0x08, 1524, 0xC0, 70);
+	CHECK(Bytes(b.begin() + 6 + 20, b.begin() + 6 + 60) == Bytes(40, 0));
+}
+
+TEST_CASE("daynaport: raw WRITE accepts the shortest and the longest frame")
+{
+	DnRig r;
+	r.enable();
+	for (size_t len : {size_t(14), size_t(1514)})
+	{
+		r.command(0x0A, static_cast<unsigned>(len), 0);
+		r.output(makeFrame(len, 1), false);
+		r.finish(0);
+		CHECK(r.eth->sent.back().size() == len);
+	}
+	r.command(0x0A, 60, 0x80); // and as records
+	for (size_t len : {size_t(14), size_t(1514)})
+	{
+		r.output(Bytes{uint8_t(len >> 8), uint8_t(len), 0, 0}, false);
+		r.output(makeFrame(len, 2), false);
+		CHECK(r.eth->sent.back().size() == len);
+	}
+	r.output(Bytes(4, 0), false);
+	r.finish(0);
+}
+
+TEST_CASE("daynaport: GET MAC counts more than 255 frames lost")
+{
+	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
+	r.enable();
+	for (int i = 0; i < 364; i++)
+		r.eth->inject(makeFrame(60, 1)); // 300 overflow the 64-frame queue
+	r.read(0x08, 1524, 0xC0, 21 * 70);
+	Bytes m = r.read(0x09, 6, 0, 18);
+	CHECK(Bytes(m.begin() + 14, m.end()) == Bytes({0, 0, 1, 44})); // big-endian 300
+}
+
+TEST_CASE("daynaport: the multicast list is what was sent, 64 addresses at most")
+{
+	const DaynaPortTarget::Mac first = {0x09, 0, 0, 0, 0, 1};
+	const DaynaPortTarget::Mac second = {0x09, 0, 0, 0, 0, 2};
+	const DaynaPortTarget::Mac other = {0x09, 0, 0, 0, 0, 3};
+	DnRig r(4, DaynaPortTarget::kDefaultMac, {true});
+	r.enable();
+	Bytes list(first.begin(), first.end());
+	list.insert(list.end(), second.begin(), second.end());
+	auto subscribe = [&](const Bytes &l) {
+		r.command(0x0D, static_cast<unsigned>(l.size()), 0);
+		if (!l.empty()) r.output(l, false);
+		r.finish(0);
+	};
+	auto passes = [&](const DaynaPortTarget::Mac &dst) {
+		const uint32_t before = r.t.stats().rxFiltered;
+		r.eth->inject(makeFrame(60, 1, dst));
+		const std::array<uint8_t, 6> read{0x08, 0, 0, 0x05, 0xF4, 0xC0};
+		r.t.command(0, read);
+		r.t.dataInDone();
+		return r.t.stats().rxFiltered == before;
+	};
+	subscribe(list);
+	CHECK(r.t.multicast() == std::vector<DaynaPortTarget::Mac>{first, second});
+	CHECK(passes(second));
+	CHECK_FALSE(passes(other));
+	subscribe({});
+	CHECK(r.t.multicast().empty());
+
+	Bytes many;
+	for (int i = 0; i < 64; i++) many.insert(many.end(), first.begin(), first.end());
+	subscribe(many);
+	CHECK(r.t.multicast().size() == 64);
+	CHECK_FALSE(passes(other));
+	many.insert(many.end(), second.begin(), second.end());
+	subscribe(many);
+	CHECK(r.t.multicast().size() == 64);
+	CHECK(passes(other));						  // too many to hold: every group passes
+	CHECK_FALSE(passes({2, 0, 0, 0, 0, 0x77})); // but not someone else's unicast
 }

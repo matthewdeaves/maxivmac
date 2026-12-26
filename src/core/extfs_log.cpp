@@ -7,6 +7,7 @@
 */
 
 #include "core/extfs_log.h"
+#include "cpu/debug_read.h"
 #include "core/extn_clip.h" /* guestConsoleAppend */
 #include "core/diag.h"
 #include "debugger/debugger.h"
@@ -21,7 +22,6 @@
 /* ioFlAttrib offset used to pick CInfoPBRec variant */
 static constexpr uint32_t kPB_ioFlAttrib = 30;
 
-extern uint8_t get_vm_byte(uint32_t addr);
 
 /* ------------------------------------------------------------------ */
 /*  Trap name tables                                                  */
@@ -218,7 +218,7 @@ void extfsLogTrap(uint16_t trapWord, uint32_t pbAddr, uint16_t action, int16_t e
 		std::string_view variant;
 		if (std::strcmp(pbt.typeName, "CInfoPBRec") == 0)
 		{
-			uint8_t attrib = get_vm_byte(pbAddr + kPB_ioFlAttrib);
+			uint8_t attrib = DbgByte(pbAddr + kPB_ioFlAttrib);
 			variant = (attrib & 0x10) ? "dir" : "file";
 		}
 		else if (pbt.variant)

@@ -40,6 +40,10 @@ enum class TextLog
 
 // ── The class ──────────────────────────────────────────
 
+// --snapshot-interval and --max-instructions when not given.
+inline constexpr uint32_t kDefaultSnapshotInterval = 10'000;
+inline constexpr uint64_t kDefaultMaxInstructions = 30'000'000;
+
 class StateRecorder
 {
 public:
@@ -56,8 +60,8 @@ public:
 		std::string textPath; // "" → stderr when textLog != None
 		TextLog textLog = TextLog::None;
 		OnMismatch onMismatch = OnMismatch::ExitNonZero;
-		uint32_t snapshotInterval = 10'000;
-		uint64_t maxInstructions = 30'000'000;
+		uint32_t snapshotInterval = kDefaultSnapshotInterval;
+		uint64_t maxInstructions = kDefaultMaxInstructions;
 
 		uint32_t modelId = 0;
 		uint8_t speedValue = 0;
@@ -106,6 +110,8 @@ private:
 	void textIo(uint32_t icount, uint32_t addr, uint32_t data, bool write, bool byteSize,
 				const char *device);
 	void finish();
+	// finish(), then ends the run, naming the option that asked for the recorder
+	[[noreturn]] void endRecording();
 
 	RecorderMode mode_ = RecorderMode::Off;
 	OnMismatch onMismatch_ = OnMismatch::ExitNonZero;

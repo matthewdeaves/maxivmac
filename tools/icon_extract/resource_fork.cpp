@@ -34,9 +34,15 @@ std::vector<Resource> ParseResourceFork(std::span<const uint8_t> fork)
     // Number of resource types (stored as count-1)
     uint16_t numTypes = ReadBE16(typeList) + 1;
 
+    // Each resource's reference, length and bytes are its own in a well made
+    // fork, so together they are no more than the fork.  Entries may name the
+    // same ones again and again, and empty ones cost memory too.
+    // Offsets are summed in 64 bits: size_t is 32 on some hosts.
+    uint64_t left = fork.size();
+
     // Iterate through each resource type
     for (uint16_t i = 0; i < numTypes; ++i) {
-        const size_t entryOff = size_t(mapOff) + typeListOff + 2 + size_t(i) * 8;
+        const uint64_t entryOff = uint64_t(mapOff) + typeListOff + 2 + uint64_t(i) * 8;
         if (entryOff + 8 > fork.size()) break;
         const uint8_t *entry = fork.data() + entryOff;
 
@@ -45,11 +51,11 @@ std::vector<Resource> ParseResourceFork(std::span<const uint8_t> fork)
         uint16_t numRes = ReadBE16(entry + 4) + 1;
         uint16_t refOff = ReadBE16(entry + 6);
 
-        const size_t refListOff = size_t(mapOff) + typeListOff + refOff;
+        const uint64_t refListOff = uint64_t(mapOff) + typeListOff + refOff;
 
         // Iterate through each resource of this type
         for (uint16_t j = 0; j < numRes; ++j) {
-            const size_t refAbs = refListOff + size_t(j) * 12;
+            const uint64_t refAbs = refListOff + uint64_t(j) * 12;
             if (refAbs + 12 > fork.size()) break;
             const uint8_t *ref = fork.data() + refAbs;
 
@@ -62,12 +68,15 @@ std::vector<Resource> ParseResourceFork(std::span<const uint8_t> fork)
                                 static_cast<uint32_t>(ref[7]);
 
             // Calculate absolute data offset within data section
-            size_t absDataOff = size_t(dataOff) + dataOff3;
+            uint64_t absDataOff = uint64_t(dataOff) + dataOff3;
             if (absDataOff + 4 > fork.size()) continue;
 
             // Resource data header: 4-byte length
             uint32_t len = ReadBE32(fork.data() + absDataOff);
             if (absDataOff + 4 + len > fork.size()) continue;
+            const uint64_t cost = uint64_t(len) + 12 + 4;
+            if (cost > left) return result;
+            left -= cost;
 
             // Extract resource data (skip the 4-byte length header)
             Resource r;
