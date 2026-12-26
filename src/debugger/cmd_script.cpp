@@ -28,6 +28,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cinttypes>
+#ifdef _WIN32
+#include <io.h> /* _isatty */
+#else
+#include <unistd.h>
+#endif
 #include <cstdarg>
 #include <cstdlib>
 
@@ -630,6 +635,18 @@ static void ReportTimeout(Debugger &dbg, const Debugger::Breakpoint &bp)
 		dbg.io().write("  waiting for: %s\n", bp.what.c_str());
 }
 
+/* A person at a terminal or a connected client, to whom the prompt can go
+   back.  A script, or lines piped in, has only the exit status. */
+static bool SomeoneAtThePrompt(Debugger &dbg)
+{
+	if (dbg.scriptMode()) return false;
+#ifdef _WIN32
+	return dbg.io().isSocket() || _isatty(_fileno(stdin)) != 0;
+#else
+	return dbg.io().isSocket() || isatty(STDIN_FILENO) != 0;
+#endif
+}
+
 void CheckScriptTimeouts()
 {
 	auto *dbg = Debugger::instance();
@@ -660,13 +677,13 @@ void CheckScriptTimeouts()
 		uint32_t bpId = bp.id;
 		dbg->deleteById(bpId);
 
-		if (launch && !dbg->scriptMode())
+		/* A launch that fails at the prompt has always given it back, piped or not */
+		if (SomeoneAtThePrompt(*dbg) || (launch && !dbg->scriptMode()))
 		{
-			// Someone is at the prompt: give it back
 			if (!background) dbg->stop("");
 			return;
 		}
-		// In headless/scripting mode, exit with error (the status says which)
+		// With no one there, exit with error (the status says which)
 		std::exit(status);
 	}
 }

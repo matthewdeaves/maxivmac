@@ -569,6 +569,38 @@ else
     fail "a script's error under --debugserver is printed" "exit $RC"
 fi
 
+printf 'disas $FFFFFFF0 $FFFFFFFF\n' > "$WORK/top.dbg"
+OUT="$(cd "$WORK" && ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --model=MacPlus --rom="$ROM" \
+    --dbg-script="$WORK/top.dbg" 2>&1 | head -200)"
+if echo "$OUT" | grep -q "script completed"; then
+    pass "disas ends at the top of the address space"
+else
+    fail "disas ends at the top of the address space" "it did not stop"
+fi
+
+# A wait that runs out: lines piped to the prompt have only the exit status to
+# tell them; a person at a terminal gets the prompt back.
+printf 'wait text "never" 1s\nexit 7\n' > "$WORK/late.in"
+(cd "$WORK" && ${LIMIT_RUN:+timeout 60} "$EMU" --headless --silent --debugger --model=MacPlus \
+    --rom="$ROM" < "$WORK/late.in" > /dev/null 2>&1); RC=$?
+if [ "$RC" -eq 4 ]; then pass "a piped wait that runs out exits 4"; else fail "a piped wait that runs out exits 4" "exit $RC"; fi
+if command -v python3 > /dev/null; then
+    (cd "$WORK" && ${LIMIT_RUN:+timeout 60} python3 -I -c '
+import os, subprocess, sys
+top, bottom = os.openpty()
+p = subprocess.Popen(sys.argv[1:], stdin=bottom, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+os.write(top, open("late.in", "rb").read())
+sys.exit(p.wait())
+' "$EMU" --headless --silent --debugger --model=MacPlus --rom="$ROM"); RC=$?
+    if [ "$RC" -eq 7 ]; then
+        pass "at a terminal the prompt comes back after a wait that runs out"
+    else
+        fail "at a terminal the prompt comes back after a wait that runs out" "exit $RC"
+    fi
+else
+    skip "at a terminal the prompt comes back after a wait that runs out" "no python3"
+fi
+
 # ── Needs a bootable disk ──────────────────────────────
 expect "boot to Finder"                    boot_wait.dbg         0 "text match" disk
 expect "a timed out wait exits 4"          must_timeout.dbg      4 "TIMEOUT" disk
