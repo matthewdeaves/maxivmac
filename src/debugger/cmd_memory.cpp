@@ -58,60 +58,45 @@ static bool ParseAddr(const Token &tok, uint32_t &addr)
 
 /* ParseFmtSpec lives in cmd_parser.cpp (declared in cmd_parser.h) */
 
+/* The /FMT of x, when there is one: fills `fmt` and moves `argIdx` past it.
+   False after saying what is wrong with it. */
+static bool ReadExamineFormat(Debugger &dbg, const std::vector<Token> &args, int &argIdx,
+							  FmtSpec &fmt)
+{
+	/* may be split across multiple tokens (e.g. / 4 b) */
+	if (args.empty() || !args[0].isOperator("/")) return true;
+	++argIdx;
+	/* Reassemble format spec from tokens until we hit something that looks like
+	   an address: a leading count, then words of format letters only (e.g.
+	   "wx", "b", "ld"). */
+	std::string fmtStr;
+	for (; argIdx < static_cast<int>(args.size()); ++argIdx)
+	{
+		const auto &tok = args[argIdx];
+		const bool count = tok.isNumber() && fmtStr.empty();
+		const bool letters = tok.isWord() && !tok.text.empty() &&
+							 tok.text.find_first_not_of("bwlxdsit") == std::string::npos;
+		if (!count && !letters) break;
+		fmtStr += tok.text;
+	}
+	if (!fmtStr.empty()) fmt = ParseFmtSpec(fmtStr);
+	if (fmt.rest)
+	{
+		ScriptError(dbg,
+					"Error: x/%s: the format is [count][b|w|l][x|d|s|i|t], as in x/8bx",
+					fmtStr.c_str());
+		return false;
+	}
+	return true;
+}
+
 void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 {
 
 	FmtSpec fmt;
 	int argIdx = 0;
 
-	/* Check for /FMT — may be split across multiple tokens (e.g. / 4 b) */
-	if (!args.empty() && args[0].isOperator("/"))
-	{
-		++argIdx;
-		/* Reassemble format spec from tokens until we hit something
-		   that looks like an address */
-		auto isFmtChar = [](char c)
-		{
-			return c == 'b' || c == 'w' || c == 'l' || c == 'x' || c == 'd' || c == 's' ||
-				   c == 'i' || c == 't';
-		};
-		auto allFmtChars = [&](const std::string &s)
-		{
-			for (char c : s)
-				if (!isFmtChar(c)) return false;
-			return !s.empty();
-		};
-		std::string fmtStr;
-		while (argIdx < static_cast<int>(args.size()))
-		{
-			auto &tok = args[argIdx];
-			if (tok.isEnd()) break;
-			/* Leading count (digits) — only valid at the start */
-			if (tok.isNumber() && fmtStr.empty())
-			{
-				fmtStr += tok.text;
-				++argIdx;
-				continue;
-			}
-			/* Word token whose characters are all valid format letters
-			   (e.g. "wx", "b", "ld") — accept whether count preceded or not */
-			if (tok.isWord() && allFmtChars(tok.text))
-			{
-				fmtStr += tok.text;
-				++argIdx;
-				continue;
-			}
-			break;
-		}
-		if (!fmtStr.empty()) fmt = ParseFmtSpec(fmtStr);
-		if (fmt.rest)
-		{
-			ScriptError(dbg,
-						"Error: x/%s: the format is [count][b|w|l][x|d|s|i|t], as in x/8bx",
-						fmtStr.c_str());
-			return;
-		}
-	}
+	if (!ReadExamineFormat(dbg, args, argIdx, fmt)) return;
 
 	if (argIdx >= static_cast<int>(args.size()) || args[argIdx].isEnd())
 	{
@@ -491,6 +476,14 @@ static bool MatchesAt(uint32_t addr, const std::vector<int> &pattern)
 	return true;
 }
 
+/* One end of the range that find searches. */
+static bool FindBound(Debugger &dbg, const Token &t, const char *which, uint32_t &out)
+{
+	if (t.isNumber()) return NumberArg(dbg, t, out);
+	ScriptError(dbg, "Expected %s address", which);
+	return false;
+}
+
 void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 {
 
@@ -501,24 +494,7 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 	}
 
 	uint32_t start = 0, end = 0;
-	if (args[0].isNumber())
-	{
-		if (!NumberArg(dbg, args[0], start)) return;
-	}
-	else
-	{
-		ScriptError(dbg, "Expected start address");
-		return;
-	}
-	if (args[1].isNumber())
-	{
-		if (!NumberArg(dbg, args[1], end)) return;
-	}
-	else
-	{
-		ScriptError(dbg, "Expected end address");
-		return;
-	}
+	if (!FindBound(dbg, args[0], "start", start) || !FindBound(dbg, args[1], "end", end)) return;
 
 	/* Build pattern from remaining tokens */
 	std::vector<int> pattern; /* -1 = wildcard, 0-255 = byte */

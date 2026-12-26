@@ -206,6 +206,7 @@ private:
 	// set going again.
 	bool runBreakpointCommands(std::vector<ScriptLine> lines);
 	[[noreturn]] void completeScript();
+	void interrupted();
 	Debugger();
 	void commandLoop();
 	struct Impl;

@@ -260,6 +260,30 @@ const CmdEntry *DispatchCommand(std::string_view input, const CmdEntry *table, i
 
 /* ── Format spec parser for x command ──────────────── */
 
+/* From `pos`, a size letter and a format letter, each at most once, in either
+   order as in gdb: x/4xw is x/4wx.  Anything left over is noted in f.rest. */
+static void ReadSizeAndFormat(const std::string &spec, size_t pos, FmtSpec &f)
+{
+	bool sized = false, formatted = false;
+	for (; pos < spec.size(); ++pos)
+	{
+		const char c = spec[pos];
+		if (!sized && std::string_view("bwl").find(c) != std::string_view::npos)
+		{
+			f.size = c;
+			sized = true;
+		}
+		else if (!formatted && std::string_view("xdsit").find(c) != std::string_view::npos)
+		{
+			f.format = c;
+			formatted = true;
+		}
+		else
+			break;
+	}
+	f.rest = pos < spec.size();
+}
+
 FmtSpec ParseFmtSpec(const std::string &spec)
 {
 	FmtSpec f;
@@ -277,27 +301,7 @@ FmtSpec ParseFmtSpec(const std::string &spec)
 		}
 	}
 
-	/* A size letter and a format letter, each at most once, in either order
-	   as in gdb: x/4xw is x/4wx. */
-	bool sized = false, formatted = false;
-	for (; pos < len; ++pos)
-	{
-		const char c = spec[pos];
-		if (!sized && (c == 'b' || c == 'w' || c == 'l'))
-		{
-			f.size = c;
-			sized = true;
-		}
-		else if (!formatted && (c == 'x' || c == 'd' || c == 's' || c == 'i' || c == 't'))
-		{
-			f.format = c;
-			formatted = true;
-		}
-		else
-			break;
-	}
-
-	f.rest = pos < len;
+	ReadSizeAndFormat(spec, pos, f);
 	return f;
 }
 

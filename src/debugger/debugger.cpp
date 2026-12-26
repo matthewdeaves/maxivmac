@@ -1288,15 +1288,21 @@ bool Debugger::afterExecution()
 	return true;
 }
 
+/* ^C: whatever was still to run is dropped and the prompt comes up. */
+void Debugger::interrupted()
+{
+	impl_->heldCommands.clear();
+	stop("interrupted");
+	commandLoop();
+}
+
 bool Debugger::instructionHook(uint32_t pc)
 {
 	/* SIGINT check */
 	if (s_interrupted)
 	{
 		s_interrupted = 0;
-		impl_->heldCommands.clear();
-		stop("interrupted");
-		commandLoop();
+		interrupted();
 		return true;
 	}
 

@@ -22,6 +22,15 @@
 #include <cstdlib>
 #include <cstring>
 
+/* The watchpoint operator written as `op`, or -1 when there is none such. */
+static int ValCondOp(const std::string &op)
+{
+	static const char *const kOps[] = {"==", "!=", "<", ">", "<=", ">=", "&"};
+	for (int i = 0; i < 7; ++i)
+		if (op == kOps[i]) return i;
+	return -1;
+}
+
 /* Parse a watchpoint value condition: "if val <op> <value>" */
 static bool ParseValCond(Debugger &dbg, const std::vector<Token> &args, int startIdx,
 						 bool &hasValCond, uint8_t &valCondOp, uint32_t &valCondValue)
@@ -43,26 +52,13 @@ static bool ParseValCond(Debugger &dbg, const std::vector<Token> &args, int star
 				++i;
 				if (i < end && args[i].isOperator())
 				{
-					auto &op = args[i].text;
-					if (op == "==")
-						valCondOp = 0;
-					else if (op == "!=")
-						valCondOp = 1;
-					else if (op == "<")
-						valCondOp = 2;
-					else if (op == ">")
-						valCondOp = 3;
-					else if (op == "<=")
-						valCondOp = 4;
-					else if (op == ">=")
-						valCondOp = 5;
-					else if (op == "&")
-						valCondOp = 6;
-					else
+					const int code = ValCondOp(args[i].text);
+					if (code < 0)
 					{
-						ScriptError(dbg, "Unknown watchpoint operator '%s'", op.c_str());
+						ScriptError(dbg, "Unknown watchpoint operator '%s'", args[i].text.c_str());
 						return false;
 					}
+					valCondOp = static_cast<uint8_t>(code);
 					++i;
 					if (i < end && args[i].isNumber())
 					{
@@ -291,6 +287,28 @@ void CmdBreak(Debugger &dbg, const std::vector<Token> &args)
 	AddBreak(dbg, args);
 }
 
+/* What a watchpoint is set on: an address, or a global, whose size becomes
+   the length.  False after saying what is wrong with it. */
+static bool WatchTarget(Debugger &dbg, const Token &t, uint32_t &addr, uint32_t &len)
+{
+	if (t.isNumber()) return NumberArg(dbg, t, addr);
+	if (!t.isWord())
+	{
+		ScriptError(dbg, "Expected address or symbol name");
+		return false;
+	}
+	uint16_t tw;
+	if (!SymbolsResolve(t.text, addr, tw))
+	{
+		ScriptError(dbg, "Cannot resolve '%s'", t.text.c_str());
+		return false;
+	}
+	/* Auto-detect size from global */
+	const uint16_t sz = SymbolsSizeAt(addr);
+	if (sz > 0) len = sz;
+	return true;
+}
+
 static void DoWatch(Debugger &dbg, const std::vector<Token> &args, char mode)
 {
 	if (args.empty() || args[0].isEnd())
@@ -304,27 +322,7 @@ static void DoWatch(Debugger &dbg, const std::vector<Token> &args, char mode)
 	uint32_t len = 1;
 	int nextArg = 1;
 
-	if (args[0].isNumber())
-	{
-		if (!NumberArg(dbg, args[0], addr)) return;
-	}
-	else if (args[0].isWord())
-	{
-		uint16_t tw;
-		if (!SymbolsResolve(args[0].text, addr, tw))
-		{
-			ScriptError(dbg, "Cannot resolve '%s'", args[0].text.c_str());
-			return;
-		}
-		/* Auto-detect size from global */
-		uint16_t sz = SymbolsSizeAt(addr);
-		if (sz > 0) len = sz;
-	}
-	else
-	{
-		ScriptError(dbg, "Expected address or symbol name");
-		return;
-	}
+	if (!WatchTarget(dbg, args[0], addr, len)) return;
 
 	/* Optional explicit length */
 	if (nextArg < static_cast<int>(args.size()) && args[nextArg].isNumber())
