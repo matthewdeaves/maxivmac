@@ -130,3 +130,18 @@ TEST_CASE("extfs: the guest's write call moves at most 64 MiB of a 4 GiB request
 	CHECK(f.transfer(kWrite, 0xFFFFFFFFu) == kMaxForkTransfer);
 	CHECK(std::filesystem::file_size(f.dir / "f") == kMaxForkTransfer);
 }
+
+TEST_CASE("extfs: after a restart a file the guest held for writing opens for writing")
+{
+	OpenedFile f(16);
+	constexpr uint32_t pb = 64;
+	const auto again = [&] {
+		uint32_t reg[12] = {pb, 0};
+		uint16_t result = 1;
+		ExtnExtFSDispatch(kOpen, reg, result);
+		return result;
+	};
+	CHECK(again() != 0); /* one writer at a time */
+	ExtFSReset();
+	CHECK(again() == 0);
+}

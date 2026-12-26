@@ -75,6 +75,13 @@ bool ExtFS_GuestCmdPending()
 
 static storage::DriveManager s_drives;
 
+/* The guest restarted: it has a fresh table of open files and will never
+   close the ones it held */
+void ExtFSReset()
+{
+	s_drives.forEach([](int, storage::HostVolume &vol) { vol.closeAllForks(); });
+}
+
 static constexpr uint32_t kRootParentID = storage::HostVolume::kRootParentID;
 static constexpr uint32_t kRootDirID = storage::HostVolume::kRootDirID;
 static constexpr int16_t kGuestDriveNum = storage::kBaseDriveNum;

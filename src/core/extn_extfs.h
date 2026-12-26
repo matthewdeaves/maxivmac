@@ -19,6 +19,9 @@ int ExtFSMountDrive(const std::filesystem::path &hostDir);
 // Returns false if the slot was already empty.
 bool ExtFSUnmountDrive(int slot);
 
+// Closes what the guest had open, when it restarts.
+void ExtFSReset();
+
 // Print all mounted shared drives to a callback.
 // Callback: void(const char *line)
 void ExtFSDriveList(void (*printFn)(void *ctx, const char *line), void *ctx);

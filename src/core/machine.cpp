@@ -722,6 +722,7 @@ static ExtnDevice g_extnDevice;
 void ExtnReset()
 {
 	s_paramAddrHi = (uint16_t)-1;
+	ExtFSReset();
 }
 
 /* implementation of read/write for everything but RAM and ROM */
