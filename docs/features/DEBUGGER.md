@@ -463,7 +463,7 @@ default-timeout = 5013504000
 (dbg) set confirm on
 confirm = on
 (dbg) show
-default-timeout      = 5013504000  Default timeout for 'wait' commands: 5s, 500ms, raw scheduler units, or off (= infinite)
+default-timeout      = 5013504000  Default timeout for 'wait' commands: 5s, 500ms, 2t (guest ticks), raw units, or off (= infinite)
 confirm              = on          Require y/n confirmation for destructive commands
 ```
 
@@ -674,7 +674,7 @@ enable fully automated test scenarios.
 | Command | Description |
 |---------|-------------|
 | `type "text"` | Type a string as keyboard input (MacRoman) |
-| `key <name>` | Press a named key (Return, Escape, Tab, F1–F15, arrows, etc.) |
+| `key <name>` | Press a named key (Return, Escape, Tab, F1–F12, arrows, etc.) |
 | `key cmd-<k>` | Key with modifiers (cmd, shift, option, ctrl) |
 | `clearkeys` | Flush all pending key events from the queue |
 

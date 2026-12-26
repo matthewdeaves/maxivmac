@@ -153,7 +153,7 @@ is out of scope for now.
 
 ### DeviceBackend
 
-Opens a real host serial device (e.g., `/dev/tty.usbserial-1420`) and
+Not built: the program refuses this option.  The design: opens a real host serial device (e.g., `/dev/tty.usbserial-1420`) and
 passes bytes bidirectionally between the Mac serial port and physical
 hardware.
 
@@ -199,7 +199,7 @@ serial implementation but the architecture supports it naturally.
 | `loopback` | Echo TX → RX |
 | `file:tx=PATH[,rx=PATH]` | Log TX to file, optionally read RX from file |
 | `pty` | Host pseudo-terminal |
-| `device:PATH` | Real serial device passthrough |
+| `device:PATH` | Real serial device passthrough (not built: the option is refused) |
 | `slip` | SLIP + libslirp networking (requires `HAVE_SLIRP` build) |
 
 ---

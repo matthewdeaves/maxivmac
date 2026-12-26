@@ -47,8 +47,8 @@ To add a new model:
 |------|---------|---------|
 | `--record=PATH` | — | Record golden file |
 | `--verify=PATH` | — | Verify against golden file (exit 0=pass) |
-| `--snapshot-interval=N` | 100000 | Instructions between snapshots |
-| `--max-instructions=N` | 20000000 | Total instruction budget |
+| `--snapshot-interval=N` | 10000 | Instructions between snapshots |
+| `--max-instructions=N` | 30000000 | Total instruction budget |
 
 ## How It Works
 

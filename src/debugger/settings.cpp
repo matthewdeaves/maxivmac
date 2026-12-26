@@ -13,7 +13,7 @@
 
 static const std::vector<SettingDef> s_defs = {
 	{"default-timeout", SettingType::UInt64,
-	 "Default timeout for 'wait' commands: 5s, 500ms, raw scheduler units, or off (= infinite)"},
+	 "Default timeout for 'wait' commands: 5s, 500ms, 2t (guest ticks), raw units, or off (= infinite)"},
 	{"confirm", SettingType::Bool, "Require y/n confirmation for destructive commands"},
 };
 
