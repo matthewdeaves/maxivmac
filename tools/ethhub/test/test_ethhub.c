@@ -897,7 +897,8 @@ static size_t fuzz_frame(uint8_t *d)
 
 static void fuzz_does_not_crash(void)
 {
-    THREE("--max-clients", "8", "--max-macs", "16", "--max-macs-per-client", "2", "--verbose");
+    THREE_CLOCKED("--max-clients", "8", "--max-macs", "16", "--max-macs-per-client", "2",
+                  "--verbose");
     int socks[6], sent = 0;
     static uint8_t d[9000];
     for (int i = 0; i < 6; i++)
@@ -917,6 +918,7 @@ static void fuzz_does_not_crash(void)
     CHECK(sent > 5000);
     t_settle(); /* still alive and sane */
     t_drain3(a, b, c);
+    t_advance(h, 5); /* the storm spent the hub's flood budget */
     TFrame f = t_frame(BC, 100); /* a MAC the storm never used */
     t_put(h, a, f);
     bool got = false;
@@ -1164,7 +1166,7 @@ static void t_repeat(const THub *h, int s, TFrame f, int times)
 
 static void frame_rate_limit(void)
 {
-    THREE("--rate", "20");
+    THREE_CLOCKED("--rate", "20");
     t_repeat(h, a, t_frame(7, 1), 300);
     t_settle();
     CHECK(t_stat(h, "dropped_rate") > 250);
@@ -1177,7 +1179,7 @@ static void frame_rate_limit(void)
 
 static void byte_rate_limit(void)
 {
-    THREE("--rate", "100000,2000");
+    THREE_CLOCKED("--rate", "100000,2000");
     t_repeat(h, a, t_sized(7, 1, 986, 'p'), 10); /* 1000 bytes each */
     t_settle();
     CHECK(t_stat(h, "rx_frames") <= 3);
@@ -1205,7 +1207,8 @@ static void default_rate_is_generous(void)
 /* Ten clients flood at once, each inside its own budget; the hub after it */
 static THub *t_ten_flooders(void)
 {
-    THub *h = START("--flood-rate", "100000"); /* 50 KB a client, 200 KB the hub */
+    /* clocked: nothing refills however long the sending takes */
+    THub *h = START_CLOCKED("--flood-rate", "100000"); /* 50 KB a client, 200 KB the hub */
     int s[10];
     t_join_n(h, s, 10);
     for (int k = 0; k < 10; k++)
@@ -1216,7 +1219,7 @@ static THub *t_ten_flooders(void)
 
 static void flood_cap_per_client(void)
 {
-    THub *h = START("--flood-rate", "100000"); /* 50 KB deep */
+    THub *h = START_CLOCKED("--flood-rate", "100000"); /* 50 KB deep */
     int s[10];
     t_join_n(h, s, 10);
     t_repeat(h, s[0], t_sized(BC, 1, 1500, 'b'), 20); /* 9 copies are 13.6 KB a flood */
@@ -1544,7 +1547,7 @@ static void trunk_can_take_mac_back_and_owns_while_quiet(void)
 
 static void flood_budget_heavy_senders_cannot_starve_light_ones(void)
 {
-    THub *h = START("--flood-rate", "100000"); /* 50 KB a client, 200 KB the hub */
+    THub *h = START_CLOCKED("--flood-rate", "100000"); /* 50 KB a client, 200 KB the hub */
     int s[12];
     t_join_n(h, s, 12);
     for (int k = 0; k < 10; k++) /* ten clients flood hard */
@@ -1577,7 +1580,7 @@ static void trunk_is_not_rate_limited(void)
 
 static void untrusted_child_hub_is_limited_like_a_client(void)
 {
-    THub *h1 = START("--rate", "20"); /* no --trunk: the child hub is one client */
+    THub *h1 = START_CLOCKED("--rate", "20"); /* no --trunk: the child hub is one client */
     int a = t_client();
     t_hello(h1, a);
     THub *h2 = START("--connect", t_connect_arg(h1));

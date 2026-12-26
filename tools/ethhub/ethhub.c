@@ -207,9 +207,10 @@ static FILE *g_pcap;
 static Stats g_st;
 static volatile sig_atomic_t g_quit, g_dump;
 
-/* For the tests of ageing, which would otherwise sleep against the limits they
-   test and fail on a busy host: with ETHHUB_TEST_CLOCK=FILE the time in whole
-   seconds is whatever number the file holds. */
+/* For the tests of ageing and of the rate limits, which would otherwise run
+   against the wall clock and fail on a busy host: with ETHHUB_TEST_CLOCK=FILE the
+   time in whole seconds is whatever number the file holds, and the token
+   buckets refill only as it moves. */
 static const char *g_test_clock;
 
 static time_t now_s(void)
@@ -235,6 +236,8 @@ static time_t now_s(void)
 
 static int64_t now_ns(void)
 {
+    if (g_test_clock)
+        return (int64_t)now_s() * 1000000000LL;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
