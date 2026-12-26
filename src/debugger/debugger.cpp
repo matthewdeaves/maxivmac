@@ -1197,7 +1197,7 @@ bool SourceFiles(Debugger &dbg, const std::vector<std::string> &paths, std::stri
 
 /* ── Build ExprContext from live CPU state ───────────── */
 
-static ExprContext BuildExprContext()
+ExprContext BuildExprContext()
 {
 	ExprContext ctx{};
 	m68k_getRegs(ctx.dregs, ctx.aregs);

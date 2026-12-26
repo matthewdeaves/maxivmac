@@ -24,6 +24,10 @@ struct ExprContext
 	bool (*readable)(uint32_t addr, uint32_t len);
 };
 
+// The context of the running machine (debugger.cpp): registers, and reads that
+// reach memory only.
+ExprContext BuildExprContext();
+
 // Evaluate a value expression (for `print`).
 // Returns true on success, sets outVal.  On error, sets outErr.
 // Supports: registers (d0-d7, a0-a7, sp, pc, sr), hex (0x/$), decimals, symbols, dereference.

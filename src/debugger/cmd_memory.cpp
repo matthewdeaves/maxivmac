@@ -21,21 +21,6 @@
 #include <cstdio>
 #include <cstring>
 
-/* ── Build ExprContext from live CPU ────────────────── */
-
-static ExprContext MakeLiveContext()
-{
-	ExprContext ctx{};
-	m68k_getRegs(ctx.dregs, ctx.aregs);
-	ctx.pc = m68k_getPC_public();
-	ctx.sr = m68k_getSR_public();
-	ctx.readLong = [](uint32_t addr) -> uint32_t { return DbgLong(addr); };
-	ctx.readWord = [](uint32_t addr) -> uint16_t { return DbgWord(addr); };
-	ctx.readByte = [](uint32_t addr) -> uint8_t { return DbgByte(addr); };
-	ctx.readable = DbgReadable;
-	return ctx;
-}
-
 /* ── Parse address from token ──────────────────────── */
 [[maybe_unused]]
 static bool ParseAddr(const Token &tok, uint32_t &addr)
@@ -51,7 +36,7 @@ static bool ParseAddr(const Token &tok, uint32_t &addr)
 		if (SymbolsResolve(tok.text, addr, tw)) return true;
 
 		/* Try as expression (register name) */
-		auto ctx = MakeLiveContext();
+		auto ctx = BuildExprContext();
 		std::string err;
 		if (ExprEval(tok.text, ctx, addr, err)) return true;
 	}
@@ -149,7 +134,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 	if (fmt.format == 't')
 	{
 		/* Single token address for /t */
-		auto ctx = MakeLiveContext();
+		auto ctx = BuildExprContext();
 		std::string err;
 		if (!ExprEval(args[argIdx].text, ctx, addr, err))
 		{
@@ -162,7 +147,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 	{
 		/* Build expression string from remaining tokens */
 		const std::string exprStr = JoinTokens(args, argIdx);
-		auto ctx = MakeLiveContext();
+		auto ctx = BuildExprContext();
 		std::string err;
 		if (!ExprEval(exprStr, ctx, addr, err))
 		{
@@ -266,7 +251,7 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 		exprStr += tok.text;
 	}
 
-	auto ctx = MakeLiveContext();
+	auto ctx = BuildExprContext();
 	uint32_t val;
 	std::string err;
 	if (ExprEval(exprStr, ctx, val, err))
@@ -398,7 +383,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 
 	/* Parse value expression */
 	const std::string valStr = JoinTokens(args, eqIdx + 1);
-	auto ctx = MakeLiveContext();
+	auto ctx = BuildExprContext();
 	uint32_t val;
 	std::string err;
 	if (!ExprEval(valStr, ctx, val, err))
@@ -618,7 +603,7 @@ void CmdDisas(Debugger &dbg, const std::vector<Token> &args)
 	const bool plusLen = args.size() > 2 && args[1].isOperator("+") && args[2].isNumber();
 	if (!NoMoreArgs(dbg, args, plusLen ? 3 : 2)) return;
 
-	auto ctx = MakeLiveContext();
+	auto ctx = BuildExprContext();
 	std::string err;
 
 	uint32_t start;
