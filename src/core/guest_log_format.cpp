@@ -35,17 +35,22 @@ int CopySpec(const std::string &fmt, size_t &i, char (&fmtspec)[16])
 	return fpos;
 }
 
-/* '#' is for x and X only */
-void DropAlternateForm(char (&fmtspec)[16], int &fpos)
+/* C defines '#' for x and X only, and '+' and ' ' for d only */
+void DropFlag(char (&fmtspec)[16], int &fpos, char flag)
 {
-	fpos = static_cast<int>(std::remove(fmtspec, fmtspec + fpos, '#') - fmtspec);
+	fpos = static_cast<int>(std::remove(fmtspec, fmtspec + fpos, flag) - fmtspec);
 }
 
 /* One of x, X, u and d */
 std::string FormatNumber(char conv, uint32_t val, char (&fmtspec)[16], int fpos)
 {
 	char numbuf[20];
-	if (conv == 'u' || conv == 'd') DropAlternateForm(fmtspec, fpos);
+	if (conv == 'u' || conv == 'd') DropFlag(fmtspec, fpos, '#');
+	if (conv != 'd')
+	{
+		DropFlag(fmtspec, fpos, '+');
+		DropFlag(fmtspec, fpos, ' ');
+	}
 	numbuf[0] = '\0';
 	fmtspec[fpos++] = conv;
 	fmtspec[fpos] = '\0';

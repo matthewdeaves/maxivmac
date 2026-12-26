@@ -78,6 +78,7 @@ TEST_CASE("guest log: only a well formed specification reaches the number")
 {
 	CHECK(fmt("%#d", 5) == "5"); // '#' with d or u is undefined in C
 	CHECK(fmt("%#u", 5) == "5");
+	CHECK(fmt("%+u % x %+X", 5) == "5 0 0"); // as is '+' or ' ' with u, x or X
 	CHECK(fmt("%1.2.3x", 5) == "%.3x");
 	CHECK(fmt("%5-x", 5) == "%-x");
 	CHECK(fmt("%..x", 5) == "%.x");
