@@ -1561,3 +1561,23 @@ TEST_CASE("HostVolume: open forks are closed when the volume goes or is mounted 
 	CHECK(openFiles() == before);
 }
 #endif
+
+TEST_CASE("HostVolume: setEOF does not grow a resource fork past what is built in memory")
+{
+	TempDir td;
+	writeFile(td.path / "a.bin", "abcd");
+	storage::HostVolume vol;
+	vol.mount(td.path);
+	const auto *file = vol.findByName(storage::HostVolume::kRootDirID, "a.bin");
+	REQUIRE(file != nullptr);
+	const auto cap = static_cast<uint32_t>(appledouble::kMaxForkBytes);
+	uint32_t size = 0;
+	storage::OSErr err;
+	const uint32_t handle = vol.openFork(file->cnid, storage::ForkType::Resource, size, err, 1);
+	REQUIRE(err == storage::kNoErr);
+	CHECK(vol.setEOF(handle, cap + 1) == storage::kDskFulErr);
+	CHECK(vol.setEOF(handle, UINT32_MAX) == storage::kDskFulErr);
+	CHECK(vol.setEOF(handle, 8) == storage::kNoErr);
+	vol.closeFork(handle);
+	CHECK(appledouble::ResourceForkSize(td.path / "a.bin") == 8);
+}

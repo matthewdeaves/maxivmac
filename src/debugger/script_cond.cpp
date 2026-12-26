@@ -3,6 +3,7 @@
 */
 #include "debugger/script_error.h"
 #include "debugger/script_cond.h"
+#include "debugger/settings.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_script.h"
@@ -73,7 +74,7 @@ bool ParseIf(Debugger &dbg, const std::vector<Token> &args, IfParts &parts)
 	}
 	parts.pattern = args[1].text;
 	size_t idx = 2;
-	parts.window = 5 * ScriptUnitsPerSecond();
+	parts.window = kDefaultRecentSeconds * ScriptUnitsPerSecond();
 	if (!ParseRecentWindow(dbg, args, idx, parts.window)) return false;
 	if (idx >= args.size() || !args[idx].isWord("then") || args[idx].quoted)
 	{
@@ -187,8 +188,6 @@ static std::string LineOrigin(Debugger &dbg)
 	return l->file + ":" + std::to_string(l->line);
 }
 
-// Over STYLE.md's function length limit: parsing of one command's syntax, in
-// the order its words are written.
 void CmdOn(Debugger &dbg, const std::vector<Token> &args)
 {
 	if (!args.empty() && args[0].isWord("list")) return ListHandlers(dbg, args);

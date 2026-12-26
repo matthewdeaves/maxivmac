@@ -20,3 +20,4 @@ includePaths:
   - src/storage/disk_snapshot\.cpp
   - src/debugger/duration\.cpp
   - src/debugger/settings\.cpp
+  - src/guest/guest_where\.cpp

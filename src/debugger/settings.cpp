@@ -25,8 +25,7 @@ static std::unordered_map<std::string, SettingValue> s_values;
 
 void SettingsInit()
 {
-	/* 60 s of emulated time on a 1x-clock machine (Plus/SE/Classic):
-	   7,833,600 Hz * 64 units per cycle * 60. */
+	/* Unset means 60 s of guest time, counted in ticks (ScriptDefaultTimeout). */
 	s_values["default-timeout"] = uint64_t{kDefaultScriptTimeoutUnset};
 	s_values["confirm"] = false;
 }

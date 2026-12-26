@@ -547,8 +547,8 @@ commit on `fix/static-findings`.
 
 ### F40. Static analysis tooling and what is left
 
-- **Status:** `tools/static-analysis.sh` runs clang-tidy, cppcheck, shellcheck,
-  ruff and lizard against a ratcheted baseline; configs are the root, `src/`,
+- **Status:** `tools/static-analysis.sh` runs clang-tidy, cppcheck, and
+  shellcheck against a ratcheted baseline; configs are the root, `src/`,
   `src/cpu/` and `test/` `.clang-tidy` files and `tools/cppcheck.suppressions`.
   See `docs/STATIC_ANALYSIS.md`.
 - **Left open** (counts are in the baseline): the clang-tidy and cppcheck

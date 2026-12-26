@@ -274,7 +274,8 @@ The 50-byte frames are AppleTalk AARP probes (802.3/SNAP, `AA AA 03 00 00 00 80 
 to `09:00:07:FF:FF:FF`, followed by 42- and 69-byte frames (NBP). The switch to
 EtherTalk completes without error, with `--eth=slirp` and with `--eth=none`.
 The driver never issued REQUEST SENSE, MODE SENSE or the vendor 0x80 command in
-this session. Not exercised: receiving a real frame, multi-frame READ and MacTCP.
+this session, which did not exercise receiving a real frame, multi-frame READ or
+MacTCP (for MacTCP see [NETWORKING_TESTING.md](NETWORKING_TESTING.md)).
 
 ### Timing and the wall clock
 
@@ -285,6 +286,8 @@ tick. At high `--speed` the guest runs many times faster than real time, so
 network round trips look very slow to it, MacTCP may time out and
 retransmit in bursts ("retransmit storms"), and a stalled host leaves the guest
 believing the network is gone. On the Mac SE, AppleTalk start-up needs `--speed=0` (real-time) or it bombs with
-"divide by zero" (FINDINGS F41). Keep the speed at 1x for networking until this
-is measured with MacTCP. libslirp's timers are fired from `poll()` (their
+"divide by zero" (FINDINGS F41). The MacTCP ping of
+[NETWORKING_TESTING.md](NETWORKING_TESTING.md) passes on the Plus at maximum
+speed; a TCP connection at high speed has not been measured, so use 1x if one
+stalls or repeats itself. libslirp's timers are fired from `poll()` (their
 expiry is in milliseconds on the clock `clock_get_ns()` reports in nanoseconds).

@@ -14,7 +14,9 @@
 #
 # Gating is a RATCHET: tools/static-analysis.baseline holds one "key value" line
 # per metric (finding counts per tool).  A run fails (exit 1) when a count
-# goes UP; --update-baseline rewrites the file after a deliberate change.
+# goes UP, and a shellcheck one also when it is BELOW its baseline, which would
+# leave room for new findings; --update-baseline rewrites the file after a
+# deliberate change.
 # Function length and complexity are tools/health.sh's (tools/health.limits).
 # Exit: 0 ok, 1 ratchet violated / hard findings, 2 tool missing, failed or of the
 # wrong version, or no baseline: a tool that did not run has found nothing.
@@ -224,6 +226,7 @@ if [ -f "$BASELINE" ]; then
             echo "  WORSE $key: $base -> $val"; FAILED=1
         elif [ "$val" -lt "$base" ]; then
             echo "  better $key: $base -> $val (run --update-baseline to lock it in)"
+            case "$key" in shellcheck_*) FAILED=1 ;; esac
         fi
     done <"$CURRENT"
 else

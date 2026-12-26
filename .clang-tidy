@@ -30,8 +30,8 @@ Checks: >
   -portability-avoid-pragma-once,
   -clang-analyzer-optin.performance.Padding,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
-# cert-err33-c is off globally; src/ and tools/ re-enable it with an explicit function list
-# (see src/.clang-tidy below) so that unchecked fwrite/fclose/sendto/recv still show up.
+# cert-err33-c is off globally; src/.clang-tidy re-enables it with an explicit function list
+# so that unchecked fwrite/fclose/sendto/recv still show up there (not in tools/).
 WarningsAsErrors: ''
 HeaderFilterRegex: '.*/(src|tools|test)/.*'
 FormatStyle: none
