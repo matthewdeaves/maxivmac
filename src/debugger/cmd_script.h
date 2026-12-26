@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using ScaledCycleCount = uint64_t;
@@ -17,6 +18,9 @@ void CheckScriptTimeouts();
 // numbers in script commands (wait budgets, `set default-timeout`) are in
 // these units; "5s" / "500ms" suffixes are converted with this rate.
 uint64_t ScriptUnitsPerSecond();
+
+// SettingFormat() as `show` and `set` print it: a time also in seconds.
+bool ShownSetting(std::string_view name, std::string &out);
 
 // `log "message"`: print the message with the emulated time.
 struct Token;

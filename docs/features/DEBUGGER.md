@@ -459,11 +459,11 @@ Settings are managed with `set <name> <value>` and `show [<name>]`:
 
 ```
 (dbg) set default-timeout 10s
-default-timeout = 5013504000
+default-timeout = 5013504000 (10.000 s)
 (dbg) set confirm on
 confirm = on
 (dbg) show
-default-timeout      = 5013504000  Default timeout for 'wait' commands: 5s, 500ms, 2t (guest ticks), raw units, or off (= infinite)
+default-timeout      = 5013504000 (10.000 s)  Default timeout for 'wait' commands: 5s, 500ms, 2t (guest ticks), raw units, or off (= infinite)
 confirm              = on          Require y/n confirmation for destructive commands
 ```
 

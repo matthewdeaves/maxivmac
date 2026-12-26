@@ -84,7 +84,7 @@ src/debugger/cmd_info.cpp InfoGlobals 18 58 # upstream's listing; the fork added
 src/debugger/cmd_info.cpp InfoScrap 22 73 # upstream's code
 src/debugger/cmd_memory.cpp CmdExamine 27 119 # upstream's code
 src/debugger/cmd_memory.cpp CmdFind 22 76 # upstream's code
-src/debugger/cmd_memory.cpp CmdSet 47 178 # upstream's code
+src/debugger/cmd_memory.cpp CmdSet 47 170 # upstream's code
 src/debugger/cmd_trace.cpp CmdTrace 32 112 # upstream's code
 src/debugger/dbg_client.cpp DebugClientMain 29 121 # upstream's code
 src/debugger/debugger.cpp Debugger::instructionHook 33 174 # upstream's code

@@ -264,6 +264,13 @@ void CmdPrint(Debugger &dbg, const std::vector<Token> &args)
 	}
 }
 
+static void PrintSetting(Debugger &dbg, std::string_view name)
+{
+	std::string val;
+	ShownSetting(name, val);
+	dbg.io().write("%.*s = %s\n", static_cast<int>(name.size()), name.data(), val.c_str());
+}
+
 void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 {
 
@@ -295,11 +302,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 			/* Found a matching setting */
 			if (args.size() <= nameToks || args[nameToks].isEnd())
 			{
-				std::string val;
-				SettingFormat(name, val);
-				dbg.io().write("%.*s = %s\n",
-							   static_cast<int>(d.name.size()), d.name.data(),
-							   val.c_str());
+				PrintSetting(dbg, d.name);
 				return;
 			}
 			switch (d.type)
@@ -341,11 +344,7 @@ void CmdSet(Debugger &dbg, const std::vector<Token> &args)
 				}
 				if (!NoMoreArgs(dbg, args, nameToks + used)) return;
 				SettingSetUInt64(name, units);
-				std::string val;
-				SettingFormat(name, val);
-				dbg.io().write("%.*s = %s\n",
-							   static_cast<int>(d.name.size()), d.name.data(),
-							   val.c_str());
+				PrintSetting(dbg, d.name);
 				return;
 			}
 			case SettingType::String:
@@ -637,7 +636,7 @@ void CmdShow(Debugger &dbg, const std::vector<Token> &args)
 		const std::string name = JoinHyphenatedName(args, nameToks);
 		if (!NoMoreArgs(dbg, args, nameToks)) return;
 		std::string val;
-		if (SettingFormat(name, val))
+		if (ShownSetting(name, val))
 		{
 			dbg.io().write("%s = %s\n", name.c_str(), val.c_str());
 		}
@@ -654,7 +653,7 @@ void CmdShow(Debugger &dbg, const std::vector<Token> &args)
 	for (auto &d : defs)
 	{
 		std::string val;
-		SettingFormat(d.name, val);
+		ShownSetting(d.name, val);
 		dbg.io().write("%-20.*s = %-10s  %.*s\n",
 					   static_cast<int>(d.name.size()), d.name.data(),
 					   val.c_str(),

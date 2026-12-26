@@ -61,6 +61,22 @@ static double EmuSeconds(uint64_t units)
 	return static_cast<double>(units) / static_cast<double>(ScriptUnitsPerSecond());
 }
 
+bool ShownSetting(std::string_view name, std::string &out)
+{
+	if (!SettingFormat(name, out)) return false;
+	uint64_t v = 0;
+	if (!SettingGetUInt64(name, v) || v == kDefaultScriptTimeoutUnset) return true;
+	if (v == 0)
+	{
+		out = "off";
+		return true;
+	}
+	char seconds[48];
+	std::snprintf(seconds, sizeof(seconds), " (%.3f s)", EmuSeconds(v));
+	out += seconds;
+	return true;
+}
+
 /* "file:line: command" of the script line being executed, for failure messages. */
 static std::string s_originOverride;
 
@@ -583,8 +599,8 @@ void CmdTimeout(Debugger &dbg, const std::vector<Token> &args)
 	if (!NoMoreArgs(dbg, args, used)) return;
 	SettingSetUInt64("default-timeout", units);
 	std::string val;
-	SettingFormat("default-timeout", val);
-	dbg.io().write("default-timeout = %s units\n", val.c_str());
+	ShownSetting("default-timeout", val);
+	dbg.io().write("default-timeout = %s\n", val.c_str());
 }
 
 void CmdFail(Debugger &dbg, const std::vector<Token> &args)

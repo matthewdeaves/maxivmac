@@ -420,6 +420,8 @@ if [ "${MAXIVMAC_SCRIPT_PART:-}" = commands ]; then
 fi
 
 expect "default-timeout 100ms is 0.100 s"  units_timeout.dbg     4 "expired after 0.100 s emulated"
+printf 'set default-timeout 10s\nshow default-timeout\nexit 4\n' > "$WORK/show_time.dbg"
+expect "show gives the default timeout as a time" "$WORK/show_time.dbg" 4 "(10.000 s)"
 expect "wait ... 50ms is 0.050 s"          explicit_timeout.dbg  4 "expired after 0.050 s emulated"
 expect "unknown command exits 2"           bad_command.dbg       2 "FAIL"
 expect "bad timeout exits 2"               bad_wait_arg.dbg      2 "cannot parse timeout"
