@@ -567,7 +567,8 @@ A04B SetGrowZone os
   in  proc:ProcPtr.A0
 
 A019 InitZone os
-  void
+  in  pb:Ptr.A0
+  out err:OSErr.D0
 
 # File Manager
 
@@ -723,7 +724,7 @@ A050 RelString os
   out result:sword.D0
 
 A03F InitUtil os
-  void
+  out err:OSErr.D0
 
 A032 FlushEvents os
   in  mask:word.D0
@@ -910,9 +911,9 @@ A813 TEAutoView toolbox
 A815 SCSIDispatch toolbox dispatch=sword
   in  selector:sword
   subtrap 0x00 SCSIReset
-    void
+    out err:OSErr
   subtrap 0x01 SCSIGet
-    void
+    out err:OSErr
   subtrap 0x02 SCSISelect
     in  targetID:sword
     out err:OSErr
@@ -975,7 +976,7 @@ A828 ShowDItem toolbox
   in  dialog:Ptr  item:sword
 
 A82E Pack12 toolbox
-  void
+  in  selector:sword
 
 A834 SetFScaleDisable toolbox
   in  disable:Boolean
@@ -1647,7 +1648,7 @@ A8FC MapPoly toolbox
   in  poly:Handle  src:Rect  dst:Rect
 
 A8FD PrGlue toolbox
-  void
+  in  selector:long
 
 A8FE InitFonts toolbox
   void
@@ -2127,7 +2128,7 @@ A993 SetResPurge toolbox
   in  install:Boolean
 
 A995 InitResources toolbox
-  void
+  out refNum:sword
 
 A996 RsrcZoneInit toolbox
   void
@@ -2330,25 +2331,25 @@ A9E6 InitAllPacks toolbox
   void
 
 A9E7 Pack0 toolbox
-  void
+  in  selector:sword
 
 A9E9 Pack2 toolbox
-  void
+  in  selector:sword
 
 A9EA Pack3 toolbox
-  void
+  in  selector:sword
 
 A9EB FP68K toolbox
-  void
+  in  opword:word
 
 A9EC Elems68K toolbox
-  void
+  in  opword:word
 
 A9ED Pack6 toolbox
-  void
+  in  selector:sword
 
 A9EE Pack7 toolbox
-  void
+  in  selector:sword
 
 A9EF PtrAndHand toolbox
   in  src:Ptr  dst:Handle  size:long

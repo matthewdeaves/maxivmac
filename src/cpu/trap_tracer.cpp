@@ -126,10 +126,10 @@ bool TrapTracer::hasSubtrapFilter() const
 	return !subtrapAllowed_.empty();
 }
 
-uint16_t TrapTracer::readSelector(const DispatchInfo &info)
+uint16_t TrapTracer::readSelector(const DispatchInfo &info, uint32_t sp)
 {
 	int stackOff = 0;
-	uint32_t raw = readParamRaw(info.selectorParam, 0, stackOff);
+	uint32_t raw = readParamRaw(info.selectorParam, sp, stackOff);
 	return static_cast<uint16_t>(raw);
 }
 
@@ -271,7 +271,7 @@ void TrapTracer::enter(uint16_t trapWord)
 	uint16_t subtrapSel = 0;
 	if (def && def->dispatch)
 	{
-		subtrapSel = readSelector(*def->dispatch);
+		subtrapSel = readSelector(*def->dispatch, sp);
 		auto *sub = defs_.findSubtrap(trapWord, subtrapSel);
 		if (sub) effectiveDef = &sub->def;
 

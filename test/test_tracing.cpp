@@ -338,17 +338,56 @@ TEST_CASE("TrapDefs load actual traps.def")
 
 	/* Spot-check a few entries */
 	const TrapDef *nh = defs.find(0xA122);
-	if (nh)
-	{
-		CHECK(nh->name == "NewHandle");
-		CHECK(nh->convention == TrapConvention::OS);
-	}
+	REQUIRE(nh != nullptr);
+	CHECK(nh->name == "NewHandle");
+	CHECK(nh->convention == TrapConvention::OS);
 	const TrapDef *gr = defs.find(0xA9A0);
-	if (gr)
+	REQUIRE(gr != nullptr);
+	CHECK(gr->name == "GetResource");
+	CHECK(gr->convention == TrapConvention::Toolbox);
+}
+
+TEST_CASE("traps.def says what the package traps and InitZone take")
+{
+	ensureTypeRegistryInit();
+	TrapDefs defs;
+	REQUIRE(defs.load("data/debug/traps.def") > 0);
+	/* each takes a selector or opword, whatever else the routine wants */
+	for (const uint16_t word : {0xA82E, 0xA8FD, 0xA9E7, 0xA9E9, 0xA9EA, 0xA9EB, 0xA9EC, 0xA9ED, 0xA9EE})
 	{
-		CHECK(gr->name == "GetResource");
-		CHECK(gr->convention == TrapConvention::Toolbox);
+		const TrapDef *d = defs.find(word);
+		REQUIRE(d != nullptr);
+		CAPTURE(d->name);
+		CHECK(d->paramsIn.size() == 1);
 	}
+	for (const uint16_t word : {0xA019, 0xA03F, 0xA995})
+	{
+		const TrapDef *d = defs.find(word);
+		REQUIRE(d != nullptr);
+		CAPTURE(d->name);
+		CHECK(!d->paramsOut.empty());
+	}
+}
+
+TEST_CASE("Tracer reads a stack selector from the stack, not from low memory")
+{
+	ensureTypeRegistryInit();
+	TrapDefs defs;
+	REQUIRE(defs.load("data/debug/traps.def") > 0);
+	memset(g_ram, 0, sizeof(g_ram[0]) * 512);
+	put_be16(0x100, 0x0002); /* SCSISelect; low memory says SCSIReset (0) */
+	uint32_t dregs[8] = {};
+	uint32_t aregs[8] = {};
+	aregs[7] = 0x100;
+	test_set_regs(dregs, aregs);
+	test_set_pc(0x1000);
+	TrapTracer tracer(defs);
+	CaptureIO io;
+	tracer.setIO(&io);
+	tracer.enable(true);
+	tracer.addAllTraps();
+	tracer.enter(0xA815);
+	CHECK(io.captured.find("SCSISelect") != std::string::npos);
 }
 
 TEST_CASE("TrapDefs load actual errors.def")
