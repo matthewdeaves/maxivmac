@@ -5,13 +5,11 @@
 	using the standard DialogRecord / DITL layout (IM I-400..I-421).
 */
 #include "guest/guest_dialog.h"
+#include "cpu/debug_read.h"
 #include "util/macroman.h"
 #include <algorithm>
 #include <cctype>
 
-extern uint8_t get_vm_byte(uint32_t addr);
-extern uint16_t get_vm_word(uint32_t addr);
-extern uint32_t get_vm_long(uint32_t addr);
 
 namespace guest
 {
@@ -41,10 +39,10 @@ static constexpr int16_t kDialogKind = 2;
 static Rect readRect(GuestAddr addr)
 {
 	Rect r;
-	r.top = static_cast<int16_t>(get_vm_word(addr));
-	r.left = static_cast<int16_t>(get_vm_word(addr + 2));
-	r.bottom = static_cast<int16_t>(get_vm_word(addr + 4));
-	r.right = static_cast<int16_t>(get_vm_word(addr + 6));
+	r.top = static_cast<int16_t>(DbgWord(addr));
+	r.left = static_cast<int16_t>(DbgWord(addr + 2));
+	r.bottom = static_cast<int16_t>(DbgWord(addr + 4));
+	r.right = static_cast<int16_t>(DbgWord(addr + 6));
 	return r;
 }
 
@@ -52,7 +50,7 @@ static std::string readBytes(GuestAddr addr, int len)
 {
 	std::string s(len, '\0');
 	for (int i = 0; i < len; i++)
-		s[i] = static_cast<char>(get_vm_byte(addr + i));
+		s[i] = static_cast<char>(DbgByte(addr + i));
 	return s;
 }
 
@@ -74,7 +72,7 @@ static std::vector<DialogItem> walkDITL(GuestAddr itemsPtr)
 {
 	std::vector<DialogItem> items;
 
-	int16_t count = static_cast<int16_t>(get_vm_word(itemsPtr)) + 1;
+	int16_t count = static_cast<int16_t>(DbgWord(itemsPtr)) + 1;
 	GuestAddr p = itemsPtr + 2;
 
 	for (int i = 0; i < count; i++)
@@ -86,7 +84,7 @@ static std::vector<DialogItem> walkDITL(GuestAddr itemsPtr)
 		item.bounds = readRect(p);
 		p += 8;
 
-		uint8_t typeByte = get_vm_byte(p);
+		uint8_t typeByte = DbgByte(p);
 		p += 1;
 
 		item.enabled = (typeByte & 0x80) == 0;
@@ -124,7 +122,7 @@ static std::vector<DialogItem> walkDITL(GuestAddr itemsPtr)
 				break;
 		}
 
-		uint8_t dataLen = get_vm_byte(p);
+		uint8_t dataLen = DbgByte(p);
 		p += 1;
 
 		// For buttons, static text, and edit text: data is text content
@@ -149,10 +147,10 @@ static std::vector<DialogItem> walkDITL(GuestAddr itemsPtr)
 
 std::optional<DialogInfo> readFrontDialog()
 {
-	GuestAddr frontWin = get_vm_long(kWindowList);
+	GuestAddr frontWin = DbgLong(kWindowList);
 	if (frontWin == 0) return std::nullopt;
 
-	int16_t kind = static_cast<int16_t>(get_vm_word(frontWin + kWindowKind));
+	int16_t kind = static_cast<int16_t>(DbgWord(frontWin + kWindowKind));
 	if (kind != kDialogKind) return std::nullopt;
 
 	DialogInfo info;
@@ -160,15 +158,15 @@ std::optional<DialogInfo> readFrontDialog()
 	info.portRect = readRect(frontWin + kPortRect);
 
 	// Global origin = -portBounds.topLeft (the window's global position)
-	info.origin.h = -static_cast<int16_t>(get_vm_word(frontWin + kPortBoundsLeft));
-	info.origin.v = -static_cast<int16_t>(get_vm_word(frontWin + kPortBoundsTop));
+	info.origin.h = -static_cast<int16_t>(DbgWord(frontWin + kPortBoundsLeft));
+	info.origin.v = -static_cast<int16_t>(DbgWord(frontWin + kPortBoundsTop));
 
-	info.defaultItem = static_cast<int16_t>(get_vm_word(frontWin + kDlgADefItem));
+	info.defaultItem = static_cast<int16_t>(DbgWord(frontWin + kDlgADefItem));
 
 	// Dereference items handle
-	GuestAddr itemsHandle = get_vm_long(frontWin + kDlgItems);
+	GuestAddr itemsHandle = DbgLong(frontWin + kDlgItems);
 	if (itemsHandle == 0) return std::nullopt;
-	GuestAddr itemsPtr = get_vm_long(itemsHandle);
+	GuestAddr itemsPtr = DbgLong(itemsHandle);
 	if (itemsPtr == 0) return std::nullopt;
 
 	info.items = walkDITL(itemsPtr);

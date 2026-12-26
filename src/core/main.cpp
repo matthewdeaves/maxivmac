@@ -3,6 +3,7 @@
 */
 
 #include "core/common.h"
+#include "cpu/debug_read.h"
 
 #include "devices/via.h"
 #include "devices/via2.h"
@@ -251,7 +252,7 @@ bool InitEmulation()
 	/* Load type definitions for structured memory display (must precede trap defs) */
 	{
 		auto &tr = g_typeRegistry();
-		tr.init({get_vm_byte, get_vm_word, get_vm_long});
+		tr.init({DbgByte, DbgWord, DbgLong, DbgReadable});
 		int n = tr.load(ResolveDataPath("data/debug/types.def"));
 		int e = tr.loadErrors(ResolveDataPath("data/debug/errors.def"));
 		if (n > 0) std::fprintf(stderr, "type_registry: loaded %d types, %d error codes\n", n, e);

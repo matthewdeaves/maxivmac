@@ -3,6 +3,7 @@
 */
 
 #include "cpu/trap_tracer.h"
+#include "cpu/debug_read.h"
 #include "cpu/trap_counter.h"
 #include "core/machine.h"
 #include "cpu/m68k.h"
@@ -134,6 +135,16 @@ uint16_t TrapTracer::readSelector(const DispatchInfo &info)
 
 /* -- captureTextParams --------------------------------- */
 
+/* The text a call draws, if it is short and all of it is memory. */
+static void CaptureBytes(uint32_t addr, int32_t count, const std::string &trapName)
+{
+	if (count <= 0 || count > 255 || !DbgReadable(addr, count)) return;
+	std::vector<uint8_t> buf(count);
+	for (int i = 0; i < count; i++)
+		buf[i] = DbgByte(addr + i);
+	ScriptCaptureText(UTF8FromMacRoman(buf), trapName);
+}
+
 /*
 	Lightweight text capture for scripting — reads only text-typed params
 	from the trap's stack frame and calls ScriptCaptureText.  Called from
@@ -177,8 +188,7 @@ void TrapTracer::captureTextParams(uint16_t trapWord)
 		if (pd.typeName == "Ptr")
 		{
 			int16_t start = 0;
-			int16_t count = 0;
-			bool foundCount = false;
+			int32_t count = 0;
 			int sibOff = totalStack;
 			for (const auto &sib : def->paramsIn)
 			{
@@ -187,16 +197,11 @@ void TrapTracer::captureTextParams(uint16_t trapWord)
 					start = static_cast<int16_t>(readParamRaw(sib, sp, sibOff));
 				else if (sib.isTextCount)
 				{
-					count = static_cast<int16_t>(readParamRaw(sib, sp, sibOff));
-					foundCount = true;
+					const uint32_t v = readParamRaw(sib, sp, sibOff);
+					count = paramSize(sib) == 4 ? static_cast<int32_t>(v) : static_cast<int16_t>(v);
 				}
 			}
-			if (!foundCount || count <= 0 || count > 255) continue;
-			std::vector<uint8_t> buf(count);
-			for (int i = 0; i < count; i++)
-				buf[i] = get_vm_byte(raw + start + i);
-			std::string utf8 = UTF8FromMacRoman(buf);
-			ScriptCaptureText(utf8, def->name);
+			CaptureBytes(raw + start, count, def->name);
 		}
 		else
 		{
@@ -204,12 +209,7 @@ void TrapTracer::captureTextParams(uint16_t trapWord)
 			// Read it directly rather than via formatParam, whose "$addr \"text\""
 			// rendering would put the address into the matched text.
 			if (raw == 0) continue;
-			uint8_t len = get_vm_byte(raw);
-			if (len == 0) continue;
-			std::vector<uint8_t> buf(len);
-			for (int i = 0; i < len; i++)
-				buf[i] = get_vm_byte(raw + 1 + i);
-			ScriptCaptureText(UTF8FromMacRoman(buf), def->name);
+			CaptureBytes(raw + 1, DbgByte(raw), def->name);
 		}
 	}
 }
@@ -440,6 +440,16 @@ std::string TrapTracer::formatStructDump(const ParamDef &p, uint32_t rawValue,
 	return formatStructDumpFor(p.typeName, p.name, rawValue, filter, pad);
 }
 
+/* The bytes of a buffer in hex, ending the line. */
+static std::string HexBytes(uint32_t addr, uint32_t count)
+{
+	std::string s;
+	for (uint32_t i = 0; i < count; ++i)
+		s += DbgReadable(addr + i, 1) ? std::format("{:02X} ", DbgByte(addr + i))
+									  : std::string("(not memory) ");
+	return s + '\n';
+}
+
 std::string TrapTracer::formatStructDumpFor(std::string_view structName, std::string_view paramName,
 											uint32_t addr, const StructFieldFilter *filter,
 											std::string_view pad)
@@ -543,11 +553,11 @@ std::string TrapTracer::formatStructDumpFor(std::string_view structName, std::st
 				auto dot = leaf.rfind('.');
 				if (dot != std::string_view::npos) leaf = leaf.substr(dot + 1);
 				if (leaf == hd.ptrField && f.size == 4)
-					bufAddr = get_vm_long(addr + f.offset);
+					bufAddr = DbgLong(addr + f.offset);
 				else if (leaf == hd.sizeField && f.size == 4)
-					byteCount = get_vm_long(addr + f.offset);
+					byteCount = DbgLong(addr + f.offset);
 				else if (leaf == hd.sizeField && f.size == 2)
-					byteCount = get_vm_word(addr + f.offset);
+					byteCount = DbgWord(addr + f.offset);
 			}
 			if (bufAddr == 0 || byteCount == 0) continue;
 			if (byteCount > hd.maxBytes) byteCount = hd.maxBytes;
@@ -556,9 +566,7 @@ std::string TrapTracer::formatStructDumpFor(std::string_view structName, std::st
 			result += prefix;
 			result += hd.ptrField;
 			result += std::format("[0..{}]:  ", byteCount - 1);
-			for (uint32_t i = 0; i < byteCount; ++i)
-				result += std::format("{:02X} ", get_vm_byte(bufAddr + i));
-			result += '\n';
+			result += HexBytes(bufAddr, byteCount);
 		}
 	}
 
@@ -786,13 +794,11 @@ uint32_t TrapTracer::readParamRaw(const ParamDef &p, uint32_t sp, int &stackOffs
 	switch (sz)
 	{
 		case 2:
-			return get_vm_word(addr);
+			return DbgWord(addr);
 		case 4:
-			return get_vm_long(addr);
-		case 8:
-			return get_vm_long(addr); /* Rect: return address of first word */
+			return DbgLong(addr);
 		default:
-			return get_vm_word(addr);
+			return DbgWord(addr);
 	}
 }
 
@@ -818,15 +824,15 @@ std::string TrapTracer::formatParam(const ParamDef &p, uint32_t rawValue)
 
 uint16_t TrapTracer::readAppId() const
 {
-	return get_vm_word(0x0900); /* CurApRefNum */
+	return DbgWord(0x0900); /* CurApRefNum */
 }
 
 std::string TrapTracer::readAppName() const
 {
-	uint8_t len = static_cast<uint8_t>(get_vm_byte(0x0910)); /* CurApName */
+	uint8_t len = static_cast<uint8_t>(DbgByte(0x0910)); /* CurApName */
 	if (len > 31) len = 31;
 	std::string s(len, '\0');
 	for (int i = 0; i < len; ++i)
-		s[i] = static_cast<char>(get_vm_byte(0x0911 + i));
+		s[i] = static_cast<char>(DbgByte(0x0911 + i));
 	return s;
 }

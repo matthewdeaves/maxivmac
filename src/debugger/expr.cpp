@@ -12,6 +12,8 @@
 */
 
 #include "debugger/expr.h"
+
+#include <cstdio>
 #include "debugger/symbols.h"
 
 #include <cctype>
@@ -92,6 +94,36 @@ static bool CIEqual(std::string_view a, std::string_view b)
 	return true;
 }
 
+/* The size a ".b", ".w" or ".l" after a dereference asks for, stepping over it; else 4. */
+static uint32_t SizeSuffix(std::string_view text, int &pos)
+{
+	if (pos + 1 >= static_cast<int>(text.size()) || text[pos] != '.') return 4;
+	const int sz = std::tolower(static_cast<unsigned char>(text[pos + 1]));
+	if (sz != 'b' && sz != 'w' && sz != 'l') return 4;
+	pos += 2;
+	return sz == 'b' ? 1 : sz == 'w' ? 2 : 4;
+}
+
+/* What `size` bytes at addr hold; 0 without a reader, an error where they are not memory. */
+static bool Deref(const ExprContext &ctx, uint32_t addr, uint32_t size, uint32_t &outVal,
+				  std::string &outErr)
+{
+	if (ctx.readable && !ctx.readable(addr, size))
+	{
+		char where[16];
+		std::snprintf(where, sizeof(where), "$%08X", addr);
+		outErr = std::string("not memory: ") + where;
+		return false;
+	}
+	if (size == 1)
+		outVal = ctx.readByte ? ctx.readByte(addr) : 0;
+	else if (size == 2)
+		outVal = ctx.readWord ? ctx.readWord(addr) : 0;
+	else
+		outVal = ctx.readLong ? ctx.readLong(addr) : 0;
+	return true;
+}
+
 bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uint32_t &outVal,
 					std::string &outErr)
 {
@@ -132,33 +164,7 @@ bool ExprParseValue(std::string_view text, int &pos, const ExprContext &ctx, uin
 		}
 		++pos;
 
-		/* Check for size suffix: .b, .w, .l */
-		if (pos + 1 < static_cast<int>(text.size()) && text[pos] == '.')
-		{
-			char sz = std::tolower(static_cast<unsigned char>(text[pos + 1]));
-			if (sz == 'b')
-			{
-				pos += 2;
-				outVal = ctx.readByte ? ctx.readByte(addr) : 0;
-				return true;
-			}
-			else if (sz == 'w')
-			{
-				pos += 2;
-				outVal = ctx.readWord ? ctx.readWord(addr) : 0;
-				return true;
-			}
-			else if (sz == 'l')
-			{
-				pos += 2;
-				/* fall through to readLong below */
-			}
-		}
-		if (ctx.readLong)
-			outVal = ctx.readLong(addr);
-		else
-			outVal = 0;
-		return true;
+		return Deref(ctx, addr, SizeSuffix(text, pos), outVal, outErr);
 	}
 
 	/* $ hex literal */

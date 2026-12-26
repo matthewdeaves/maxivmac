@@ -3,6 +3,7 @@
 */
 
 #include "core/exit_status.h"
+#include "cpu/debug_read.h"
 #include "core/extn_extfs.h"
 #include "debugger/script_error.h"
 #include "debugger/debugger.h"
@@ -1202,9 +1203,10 @@ static ExprContext BuildExprContext()
 	m68k_getRegs(ctx.dregs, ctx.aregs);
 	ctx.pc = m68k_getPC_public();
 	ctx.sr = m68k_getSR_public();
-	ctx.readLong = [](uint32_t addr) -> uint32_t { return get_vm_long(addr); };
-	ctx.readWord = [](uint32_t addr) -> uint16_t { return get_vm_word(addr); };
-	ctx.readByte = [](uint32_t addr) -> uint8_t { return get_vm_byte(addr); };
+	ctx.readLong = [](uint32_t addr) -> uint32_t { return DbgLong(addr); };
+	ctx.readWord = [](uint32_t addr) -> uint16_t { return DbgWord(addr); };
+	ctx.readByte = [](uint32_t addr) -> uint8_t { return DbgByte(addr); };
+	ctx.readable = DbgReadable;
 	return ctx;
 }
 
@@ -1231,7 +1233,7 @@ void Debugger::commandLoop()
 		/* Show PC and current instruction */
 		{
 			uint32_t pc = m68k_getPC_public();
-			uint16_t opcode = get_vm_word(pc);
+			uint16_t opcode = DbgWord(pc);
 			uint32_t disasmPC = pc;
 			auto disasm = Disassemble(disasmPC);
 			out.write("$%08X: %04X  %s\n", pc, opcode, disasm.c_str());
@@ -1323,7 +1325,7 @@ bool Debugger::instructionHook(uint32_t pc)
 		}
 		/* Show each intermediate instruction */
 		{
-			uint16_t opcode = get_vm_word(pc);
+			uint16_t opcode = DbgWord(pc);
 			uint32_t disasmPC = pc;
 			auto disasm = Disassemble(disasmPC);
 			impl_->io->write("$%08X: %04X  %s\n", pc, opcode, disasm.c_str());
@@ -1345,7 +1347,7 @@ bool Debugger::instructionHook(uint32_t pc)
 		uint32_t sp = a[7];
 		if (sp >= impl_->finishSP)
 		{
-			uint16_t opcode = get_vm_word(pc);
+			uint16_t opcode = DbgWord(pc);
 			if (opcode == 0x4E75 || opcode == 0x4E74 || opcode == 0x4E73)
 			{
 				stop("finish completed");
@@ -1366,7 +1368,7 @@ bool Debugger::instructionHook(uint32_t pc)
 			/* If there are remaining steps from a 'next N', keep stepping */
 			if (impl_->nextRemaining > 1)
 			{
-				uint16_t opcode = get_vm_word(pc);
+				uint16_t opcode = DbgWord(pc);
 				uint32_t disasmPC = pc;
 				auto disasm = Disassemble(disasmPC);
 				impl_->io->write("$%08X: %04X  %s\n", pc, opcode, disasm.c_str());
@@ -1457,7 +1459,7 @@ bool Debugger::instructionHook(uint32_t pc)
 	/* Instruction tracing */
 	if (impl_->trInsn)
 	{
-		uint16_t opcode = get_vm_word(pc);
+		uint16_t opcode = DbgWord(pc);
 		uint32_t disasmPC = pc;
 		auto disasm = Disassemble(disasmPC);
 		uint32_t d[8], a[8];

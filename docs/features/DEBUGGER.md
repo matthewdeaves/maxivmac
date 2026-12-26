@@ -221,6 +221,11 @@ $000910: "Finder"
 $000000: 00 04 00 00 00 00 04 00 00 00 28 00 00 00 04 1A
 ```
 
+What only looks (`x`, `find`, `disas`, `print`, traces, and the text recorded
+for `wait text`) reads RAM and ROM only.  A read of a device changes it (a read
+of the serial chip resets it), so for any other address these say `not memory`
+and give no value.
+
 #### Structured memory display (`x/t`)
 
 `x/t <addr> <TypeName> [variant]` formats guest memory as a named

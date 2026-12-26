@@ -3,6 +3,7 @@
 */
 
 #include "debugger/script_error.h"
+#include "cpu/debug_read.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -296,10 +297,10 @@ static void InfoVIA(Debugger &dbg)
 
 static void InfoScrap(Debugger &dbg)
 {
-	uint32_t scrapSize = get_vm_long(0x0960);
-	uint32_t scrapHandle = get_vm_long(0x0964);
-	int16_t scrapCount = static_cast<int16_t>(get_vm_word(0x0968));
-	int16_t scrapState = static_cast<int16_t>(get_vm_word(0x096A));
+	uint32_t scrapSize = DbgLong(0x0960);
+	uint32_t scrapHandle = DbgLong(0x0964);
+	int16_t scrapCount = static_cast<int16_t>(DbgWord(0x0968));
+	int16_t scrapState = static_cast<int16_t>(DbgWord(0x096A));
 
 	dbg.io().write("ScrapSize=%u  ScrapHandle=$%08X  ScrapCount=%d  ScrapState=%d", scrapSize,
 				   scrapHandle, scrapCount, scrapState);
@@ -312,7 +313,7 @@ static void InfoScrap(Debugger &dbg)
 
 	if (scrapState <= 0 || scrapHandle == 0) return;
 
-	uint32_t masterPtr = get_vm_long(scrapHandle);
+	uint32_t masterPtr = DbgLong(scrapHandle);
 	if (masterPtr == 0)
 	{
 		dbg.io().write("Master pointer is NULL (purged?)\n");
@@ -330,10 +331,10 @@ static void InfoScrap(Debugger &dbg)
 
 		char type[5];
 		for (int i = 0; i < 4; i++)
-			type[i] = static_cast<char>(get_vm_byte(entryAddr + static_cast<uint32_t>(i)));
+			type[i] = static_cast<char>(DbgByte(entryAddr + static_cast<uint32_t>(i)));
 		type[4] = '\0';
 
-		uint32_t entryLen = get_vm_long(entryAddr + 4);
+		uint32_t entryLen = DbgLong(entryAddr + 4);
 		if (entryLen > scrapSize - offset - 8) break;
 
 		uint32_t dataAddr = entryAddr + 8;
@@ -344,7 +345,7 @@ static void InfoScrap(Debugger &dbg)
 			uint32_t previewLen = (entryLen < 4096) ? entryLen : 4096;
 			std::vector<uint8_t> buf(previewLen);
 			for (uint32_t i = 0; i < previewLen; i++)
-				buf[i] = get_vm_byte(dataAddr + i);
+				buf[i] = DbgByte(dataAddr + i);
 			std::string display = UTF8FromMacRoman({buf.data(), previewLen});
 			if (entryLen > previewLen) display += "...";
 			dbg.io().write("  %s\n", display.c_str());
@@ -357,7 +358,7 @@ static void InfoScrap(Debugger &dbg)
 				dbg.io().write("  %04X  ", row);
 				uint32_t cols = (dumpLen - row < 16) ? dumpLen - row : 16;
 				for (uint32_t c = 0; c < cols; c++)
-					dbg.io().write("%02X ", get_vm_byte(dataAddr + row + c));
+					dbg.io().write("%02X ", DbgByte(dataAddr + row + c));
 				dbg.io().write("\n");
 			}
 		}
@@ -650,7 +651,7 @@ void CmdBacktrace(Debugger &dbg, const std::vector<Token> &args)
 	int frame = 1;
 	for (uint32_t offset = 0; offset < 0x1000 && frame < 20; offset += 2)
 	{
-		uint32_t val = get_vm_long(sp + offset);
+		uint32_t val = DbgLong(sp + offset);
 
 		/* Check if this looks like a plausible address:
 		   - ROM range ($00400000-$004FFFFF) or ($00000000-$00FFFFFF) typical RAM */
@@ -660,9 +661,9 @@ void CmdBacktrace(Debugger &dbg, const std::vector<Token> &args)
 		if (!plausible) continue;
 
 		/* Check if preceding instruction at val-2 or val-4 is JSR/BSR */
-		uint16_t prev2 = get_vm_word(val - 2);
-		uint16_t prev4 = get_vm_word(val - 4);
-		uint16_t prev6 = get_vm_word(val - 6);
+		uint16_t prev2 = DbgWord(val - 2);
+		uint16_t prev4 = DbgWord(val - 4);
+		uint16_t prev6 = DbgWord(val - 6);
 
 		bool isReturn = false;
 		if ((prev6 & 0xFFC0) == 0x4E80) isReturn = true; /* JSR (6-byte) */

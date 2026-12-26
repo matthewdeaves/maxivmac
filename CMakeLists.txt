@@ -83,6 +83,7 @@ set(MINIVMAC_SOURCES
     src/cpu/trap_counter.cpp
     src/cpu/trap_defs.cpp
     src/cpu/trap_tracer.cpp
+    src/cpu/debug_read.cpp
     src/cpu/cpu.cpp
     src/cpu/disasm.cpp
 
@@ -463,11 +464,13 @@ add_executable(tests
     test/test_stubs.cpp
     test/test_resource_fork.cpp
     test/test_guest_where.cpp
+    test/test_debug_read.cpp
     src/guest/guest_where.cpp
     test/test_event_queue.cpp
     src/platform/common/event_queue.cpp
     src/cpu/trap_defs.cpp
     src/cpu/trap_tracer.cpp
+    src/cpu/debug_read.cpp
     src/cpu/trap_counter.cpp
     src/platform/lomem_globals.cpp
     src/debugger/symbols.cpp

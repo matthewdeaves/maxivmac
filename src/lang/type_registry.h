@@ -13,6 +13,8 @@ struct MemReader
 	uint8_t (*readByte)(uint32_t addr) = nullptr;
 	uint16_t (*readWord)(uint32_t addr) = nullptr;
 	uint32_t (*readLong)(uint32_t addr) = nullptr;
+	/* false where [addr, addr + len) is not memory; nullptr: all of it is */
+	bool (*readable)(uint32_t addr, uint32_t len) = nullptr;
 };
 
 struct FieldValue
@@ -81,6 +83,12 @@ private:
 	void collectFieldNames(const StructDef &sd, std::string_view prefix,
 						   std::vector<std::string> &out) const;
 	std::string formatPrimitive(std::string_view typeName, uint32_t addr) const;
+	std::string unreadableString(std::string_view typeName, uint32_t raw) const;
+	std::string formatHandle(uint32_t raw) const;
+	bool readable(uint32_t addr, uint32_t len) const
+	{
+		return !mem_.readable || mem_.readable(addr, len);
+	}
 	uint16_t computeSize(const TypeEntry &te) const;
 
 	MemReader mem_{};

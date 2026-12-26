@@ -1285,6 +1285,44 @@ TEST_CASE("text capture: MacRoman is converted to UTF-8, empty strings are skipp
 	CHECK(g_capturedText.empty());
 }
 
+TEST_CASE("text capture: TextBox takes a long length and its Rect by address")
+{
+	TrapTracer tracer(textTrapDefs());
+	const uint32_t sp = 0x100;
+	setupTextTrapStack(sp);
+	/* TETextBox(const void *text, long length, const Rect *box, short just) */
+	put_be16(sp + 0, 1);	 /* just */
+	put_be32(sp + 2, 0x200); /* box */
+	put_be32(sp + 6, 5);	 /* length */
+	put_be32(sp + 10, 0x300);
+	memcpy(&g_ram[0x300], "Hello", 5);
+
+	tracer.captureTextParams(0xA9CE);
+	REQUIRE(g_capturedText.size() == 1);
+	CHECK(g_capturedText[0].first == "Hello");
+
+	g_capturedText.clear();
+	put_be32(sp + 10, 0x00E2B900); /* not memory: nothing is read */
+	tracer.captureTextParams(0xA9CE);
+	CHECK(g_capturedText.empty());
+}
+
+TEST_CASE("TrapDefs: VAR parameters and long lengths are on the stack as declared")
+{
+	TrapDefs &defs = textTrapDefs();
+	auto sizes = [&](uint16_t trap) {
+		std::vector<int> s;
+		for (const auto &pd : defs.find(trap)->paramsIn)
+			s.push_back(pd.isStructPtr ? 4 : g_typeRegistry().stackSize(pd.typeName));
+		return s;
+	};
+	CHECK(sizes(0xA9CE) == std::vector<int>{4, 4, 4, 2});	 /* TextBox */
+	CHECK(sizes(0xA970) == std::vector<int>{2, 4});			 /* GetNextEvent */
+	CHECK(sizes(0xA98D) == std::vector<int>{4, 2, 4, 4, 4}); /* GetDItem */
+	CHECK(sizes(0xA9D1) == std::vector<int>{4, 4, 4});		 /* TESetSelect */
+	CHECK(sizes(0xA8A1) == std::vector<int>{4});			 /* FrameRect */
+}
+
 TEST_CASE("text capture: DrawText reads start/count out of the buffer")
 {
 	TrapTracer tracer(textTrapDefs());

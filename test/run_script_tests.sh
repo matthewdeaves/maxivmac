@@ -487,6 +487,16 @@ for LINE in 'ignore 4294967297 2' 'ignore 1 5000000000' 'commands 4294967297' 'b
     refused 2 "$LINE" 'is not a number from 0 to 4294967295'
 done
 refused 2 'print $100000000' 'does not fit 32 bits'
+# A device is not memory: a read of the serial chip or the VIA would change it.
+refused 2 'print ($EFE1FE).b' 'not memory: $00EFE1FE'
+refused 2 'print ($9FFFF8).b' 'not memory: $009FFFF8'
+printf 'x/2xb $EFE1FE\nx/1xw $9FFFF8\nx/s $EFE1FE\nx/1i $EFE1FE\nx/t $EFE1FE Rect\nexit 0\n' >"$WORK/device.dbg"
+run "$WORK/device.dbg"
+if [ "$RC" -eq 0 ] && [ "$(echo "$OUT" | grep -c 'not memory')" -ge 5 ]; then
+    pass "examine reads no device"
+else
+    fail "examine reads no device" "exit $RC: $(echo "$OUT" | tail -12 | tr '\n' ' ')"
+fi
 refused 2 'x/8bb 0x174' 'as in x/8bx'
 refused 2 'drive mount /no/such/directory' "unexpected 'no/such/directory'"
 refused 1 'drive mount "/no/such/directory"' 'mount failed'

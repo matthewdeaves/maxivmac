@@ -73,23 +73,23 @@ src/cpu/m68k_tables.cpp is68020OnlyKind 23 31 # upstream's code
 src/cpu/trap_defs.cpp ParseRegLoc 17 85 # upstream's code
 src/cpu/trap_defs.cpp TrapDefs::load 15 113 # upstream's code
 src/cpu/trap_defs.cpp TrapDefs::parseParamLine 27 116 # upstream's code
-src/cpu/trap_tracer.cpp TrapTracer::captureTextParams 22 74 # upstream's decoder; the fork added guest memory bounds
+src/cpu/trap_tracer.cpp TrapTracer::captureTextParams 17 63 # upstream's decoder; the fork added guest memory bounds
 src/cpu/trap_tracer.cpp TrapTracer::emitExit 22 91 # upstream's code
 src/cpu/trap_tracer.cpp TrapTracer::enter 28 128 # upstream's code
-src/cpu/trap_tracer.cpp TrapTracer::formatStructDumpFor 39 124 # upstream's code
+src/cpu/trap_tracer.cpp TrapTracer::formatStructDumpFor 38 122 # upstream's code
 src/debugger/cmd_info.cpp CmdBacktrace 17 52 # upstream's command; the fork added one argument check
 src/debugger/cmd_info.cpp CmdLog 20 37 # upstream's code
 src/debugger/cmd_info.cpp InfoBreak 27 88 # upstream's listing; the fork added a case per new breakpoint kind
 src/debugger/cmd_info.cpp InfoGlobals 18 58 # upstream's listing; the fork added an argument check
 src/debugger/cmd_info.cpp InfoScrap 22 73 # upstream's code
-src/debugger/cmd_memory.cpp CmdExamine 35 147 # upstream's code
+src/debugger/cmd_memory.cpp CmdExamine 27 119 # upstream's code
 src/debugger/cmd_memory.cpp CmdFind 22 76 # upstream's code
 src/debugger/cmd_memory.cpp CmdSet 47 178 # upstream's code
 src/debugger/cmd_trace.cpp CmdTrace 32 112 # upstream's code
 src/debugger/dbg_client.cpp DebugClientMain 29 121 # upstream's code
 src/debugger/debugger.cpp Debugger::instructionHook 33 174 # upstream's code
 src/debugger/debugger.cpp Debugger::memoryHook 20 57 # upstream's code
-src/debugger/expr.cpp ExprParseValue 50 166 # upstream's code
+src/debugger/expr.cpp ExprParseValue 42 140 # upstream's code
 src/debugger/expr.cpp ParseCompOp 16 56 # upstream's code
 src/debugger/script_cond.cpp CmdOn 18 35 # the sub-forms of `on` are told apart here, each with its own usage error
 src/devices/adb.cpp ADBDevice::doNewState 23 120 # upstream's code
@@ -134,7 +134,7 @@ src/devices/video.cpp VideoDevice::init 21 247 # upstream's code
 src/devices/video.cpp buildResolutionTable 16 67 # upstream's code
 src/guest/guest_dialog.cpp guest::walkDITL 16 74 # upstream's code
 src/lang/global_registry.cpp GlobalRegistry::load 39 185 # upstream's code
-src/lang/type_registry.cpp TypeRegistry::formatValue 32 108 # upstream's code
+src/lang/type_registry.cpp TypeRegistry::formatValue 31 105 # upstream's code
 src/lang/type_registry.cpp TypeRegistry::load 29 183 # upstream's code
 src/platform/app_main.cpp main 19 115 # upstream's launch paths; the fork added their exit statuses
 src/platform/common/alt_keys.h KEYBOARD_UPDATE_KEY_MAP_1 38 143 # upstream's code

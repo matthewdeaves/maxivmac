@@ -122,6 +122,30 @@ static bool ParseRegLoc(const std::string &s, ParamLoc &out)
 	return false;
 }
 
+/* The names that mark drawn text, and the type each one is on the stack. */
+static void ResolveTypeName(const std::string &typeStr, ParamDef &out)
+{
+	struct Alias
+	{
+		std::string_view name, type;
+		bool ParamDef::*mark;
+	};
+	static constexpr Alias kAliases[] = {
+		{"Text", "Str255", &ParamDef::isText}, /* displayable text */
+		{"TextBuf", "Ptr", &ParamDef::isText},
+		{"TextStart", "sword", &ParamDef::isTextStart},
+		{"TextCount", "sword", &ParamDef::isTextCount},
+		{"TextLength", "long", &ParamDef::isTextCount}, /* for the calls that take a long */
+	};
+	out.typeName = typeStr;
+	for (const Alias &a : kAliases)
+		if (a.name == typeStr)
+		{
+			out.typeName = a.type;
+			out.*a.mark = true;
+		}
+}
+
 static bool ParseParam(const std::string &token, ParamDef &out)
 {
 	auto colon = token.find(':');
@@ -152,31 +176,7 @@ static bool ParseParam(const std::string &token, ParamDef &out)
 	else
 	{
 		out.isStructPtr = false;
-		/* "Text" is a semantic alias for Str255 — marks displayable text */
-		if (typeStr == "Text")
-		{
-			out.typeName = "Str255";
-			out.isText = true;
-		}
-		else if (typeStr == "TextBuf")
-		{
-			out.typeName = "Ptr";
-			out.isText = true;
-		}
-		else if (typeStr == "TextStart")
-		{
-			out.typeName = "sword";
-			out.isTextStart = true;
-		}
-		else if (typeStr == "TextCount")
-		{
-			out.typeName = "sword";
-			out.isTextCount = true;
-		}
-		else
-		{
-			out.typeName = typeStr;
-		}
+		ResolveTypeName(typeStr, out);
 		if (out.typeName.empty()) return false;
 		if (!g_typeRegistry().has(out.typeName))
 		{

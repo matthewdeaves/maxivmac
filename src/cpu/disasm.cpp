@@ -7,6 +7,7 @@
 */
 
 #include "core/common.h"
+#include "cpu/debug_read.h"
 
 #include "cpu/m68k_tables.h"
 
@@ -35,7 +36,7 @@ static void out_hex(uint32_t x)
 static uint32_t Disasm_pc;
 
 /*
-	don't use get_vm_byte/get_vm_word/get_vm_long
+	don't use the guest's own reads (get_vm_*)
 		so as to be sure of no side effects
 		(if pc points to memory mapped device)
 */
@@ -2765,6 +2766,12 @@ static void m68k_Disasm_one()
 std::string Disassemble(uint32_t &pc)
 {
 	std::string result;
+	/* a device or nothing there: say so, not an instruction made of zeros */
+	if (!DbgReadable(pc, 2))
+	{
+		pc += 2;
+		return "(not memory)";
+	}
 	s_out = &result;
 
 	Disasm_setpc(pc);

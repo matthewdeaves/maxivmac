@@ -3,6 +3,7 @@
 */
 
 #include "debugger/script_error.h"
+#include "cpu/debug_read.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -28,9 +29,10 @@ static ExprContext MakeLiveContext()
 	m68k_getRegs(ctx.dregs, ctx.aregs);
 	ctx.pc = m68k_getPC_public();
 	ctx.sr = m68k_getSR_public();
-	ctx.readLong = [](uint32_t addr) -> uint32_t { return get_vm_long(addr); };
-	ctx.readWord = [](uint32_t addr) -> uint16_t { return get_vm_word(addr); };
-	ctx.readByte = [](uint32_t addr) -> uint8_t { return get_vm_byte(addr); };
+	ctx.readLong = [](uint32_t addr) -> uint32_t { return DbgLong(addr); };
+	ctx.readWord = [](uint32_t addr) -> uint16_t { return DbgWord(addr); };
+	ctx.readByte = [](uint32_t addr) -> uint8_t { return DbgByte(addr); };
+	ctx.readable = DbgReadable;
 	return ctx;
 }
 
@@ -88,6 +90,42 @@ static bool ReadExamineFormat(Debugger &dbg, const std::vector<Token> &args, int
 		return false;
 	}
 	return true;
+}
+
+/* x/s: up to 256 bytes, to the first zero or to where memory ends. */
+static void ExamineString(Debugger &dbg, uint32_t addr)
+{
+	dbg.io().write("$%08X: \"", addr);
+	for (int i = 0; i < 256; ++i)
+	{
+		if (!DbgReadable(addr + i, 1))
+		{
+			dbg.io().write("\" (not memory)\n");
+			return;
+		}
+		uint8_t c = DbgByte(addr + i);
+		if (c == 0) break;
+		if (c >= 0x20 && c < 0x7F)
+			dbg.io().write("%c", c);
+		else
+			dbg.io().write("\\x%02X", c);
+	}
+	dbg.io().write("\"\n");
+}
+
+/* One value of a hex or decimal dump; where it is not memory there is none. */
+static void ExamineUnit(Debugger &dbg, uint32_t addr, int bytes, char format)
+{
+	if (!DbgReadable(addr, bytes))
+	{
+		dbg.io().write(" (not memory)");
+		return;
+	}
+	const uint32_t val = bytes == 1 ? DbgByte(addr) : bytes == 2 ? DbgWord(addr) : DbgLong(addr);
+	if (format == 'd')
+		dbg.io().write(" %u", val);
+	else
+		dbg.io().write(" %0*X", bytes * 2, val);
 }
 
 void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
@@ -149,17 +187,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 	/* String mode */
 	if (fmt.format == 's')
 	{
-		dbg.io().write("$%08X: \"", addr);
-		for (int i = 0; i < 256; ++i)
-		{
-			uint8_t c = get_vm_byte(addr + i);
-			if (c == 0) break;
-			if (c >= 0x20 && c < 0x7F)
-				dbg.io().write("%c", c);
-			else
-				dbg.io().write("\\x%02X", c);
-		}
-		dbg.io().write("\"\n");
+		ExamineString(dbg, addr);
 		return;
 	}
 
@@ -196,7 +224,10 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 			return;
 		}
 
-		dbg.io().write("%s", tr.format(typeName, addr, variant).c_str());
+		if (DbgReadable(addr, 1))
+			dbg.io().write("%s", tr.format(typeName, addr, variant).c_str());
+		else
+			dbg.io().write("$%08X: (not memory)\n", addr);
 		return;
 	}
 
@@ -212,28 +243,7 @@ void CmdExamine(Debugger &dbg, const std::vector<Token> &args)
 			dbg.io().write("$%08X:", addr + i * bytesPerUnit);
 		}
 
-		uint32_t val;
-		uint32_t a = addr + i * bytesPerUnit;
-		if (bytesPerUnit == 1)
-			val = get_vm_byte(a);
-		else if (bytesPerUnit == 2)
-			val = get_vm_word(a);
-		else
-			val = get_vm_long(a);
-
-		if (fmt.format == 'd')
-		{
-			dbg.io().write(" %u", val);
-		}
-		else
-		{
-			if (bytesPerUnit == 1)
-				dbg.io().write(" %02X", val);
-			else if (bytesPerUnit == 2)
-				dbg.io().write(" %04X", val);
-			else
-				dbg.io().write(" %08X", val);
-		}
+		ExamineUnit(dbg, addr + i * bytesPerUnit, bytesPerUnit, fmt.format);
 	}
 	dbg.io().write("\n");
 }
@@ -471,7 +481,8 @@ static bool AppendHexBytes(const std::string &word, std::vector<int> &pattern)
 static bool MatchesAt(uint32_t addr, const std::vector<int> &pattern)
 {
 	for (size_t j = 0; j < pattern.size(); ++j)
-		if (pattern[j] != -1 && get_vm_byte(addr + j) != static_cast<uint8_t>(pattern[j]))
+		if (!DbgReadable(addr + j, 1) ||
+			(pattern[j] != -1 && DbgByte(addr + j) != static_cast<uint8_t>(pattern[j])))
 			return false;
 	return true;
 }
@@ -549,7 +560,7 @@ void CmdFind(Debugger &dbg, const std::vector<Token> &args)
 		{
 			dbg.io().write("$%08X:", addr);
 			for (uint32_t j = 0; j < patLen && j < 16; ++j)
-				dbg.io().write(" %02X", get_vm_byte(addr + j));
+				dbg.io().write(" %02X", DbgByte(addr + j));
 			dbg.io().write("\n");
 			++found;
 		}

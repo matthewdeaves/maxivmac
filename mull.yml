@@ -21,3 +21,4 @@ includePaths:
   - src/debugger/duration\.cpp
   - src/debugger/settings\.cpp
   - src/guest/guest_where\.cpp
+  - src/cpu/debug_read\.cpp

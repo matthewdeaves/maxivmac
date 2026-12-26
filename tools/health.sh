@@ -52,6 +52,13 @@ if grep -rnE 'exit\((0|kExitOk|EXIT_SUCCESS)\)' src --include='*.cpp' --exclude-
     failed=1
 fi
 
+echo "== one road to guest memory for what only looks"
+# get_vm_* reaches devices: a debugger read of the serial chip resets it (cpu/debug_read.h).
+if grep -rnE 'get_vm_(byte|word|long)' src/debugger src/lang src/guest src/cpu/trap_tracer.cpp \
+    src/cpu/disasm.cpp src/core/extfs_log.cpp; then
+    failed=1
+fi
+
 echo "== duplicated code"
 clones() {
     "$JSCPD" --format cpp --formats-exts "cpp:cpp,c,h" --ignore "**/libs/**,**/stb_*" \

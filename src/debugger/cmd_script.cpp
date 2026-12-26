@@ -1,5 +1,6 @@
 // Script commands — wait, fail for automated scripting.
 #include "debugger/cmd_script.h"
+#include "cpu/debug_read.h"
 #include "debugger/script_error.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
@@ -152,7 +153,6 @@ static void TimeError(Debugger &dbg, const std::vector<Token> &args, size_t idx,
 				what, text.c_str());
 }
 
-extern uint8_t get_vm_byte(uint32_t addr); // cpu/m68k.cpp
 
 static constexpr uint32_t kCurApName = 0x0910; // Str31: the running application
 /* The application's resource file.  _Launch writes CurApName before it finds
@@ -166,16 +166,16 @@ static constexpr uint64_t kLaunchSettleTicks = 30;
 static std::string RunningApplication()
 {
 	std::string name;
-	const uint8_t len = std::min<uint8_t>(get_vm_byte(kCurApName), 31);
+	const uint8_t len = std::min<uint8_t>(DbgByte(kCurApName), 31);
 	for (uint8_t i = 1; i <= len; ++i)
-		name += static_cast<char>(get_vm_byte(kCurApName + i));
+		name += static_cast<char>(DbgByte(kCurApName + i));
 	return name;
 }
 
 static bool HasResourceFile()
 {
 	const int16_t refNum =
-		static_cast<int16_t>(get_vm_byte(kCurApRefNum) << 8 | get_vm_byte(kCurApRefNum + 1));
+		static_cast<int16_t>(DbgByte(kCurApRefNum) << 8 | DbgByte(kCurApRefNum + 1));
 	return refNum > 0;
 }
 

@@ -43,6 +43,14 @@ uint32_t get_vm_long(uint32_t addr)
 	return 0;
 }
 
+/* The debugger's reads (cpu/debug_read.h): g_ram is all the memory there is. */
+bool peek_vm_byte(uint32_t addr, uint8_t &value)
+{
+	if (addr >= sizeof(g_ram)) return false;
+	value = g_ram[addr];
+	return true;
+}
+
 /* extn_extfs.cpp writes to guest memory; what lies beyond g_ram is dropped. */
 void put_vm_byte(uint32_t addr, uint8_t v)
 {

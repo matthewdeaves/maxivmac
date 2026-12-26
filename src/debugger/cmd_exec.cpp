@@ -3,6 +3,7 @@
 */
 
 #include "debugger/script_error.h"
+#include "cpu/debug_read.h"
 #include "debugger/debugger.h"
 #include "debugger/dbg_io.h"
 #include "debugger/cmd_parser.h"
@@ -62,7 +63,7 @@ void CmdNext(Debugger &dbg, const std::vector<Token> &args)
 
 	/* Read opcode at current PC */
 	uint32_t pc = m68k_getPC_public();
-	uint16_t opcode = get_vm_word(pc);
+	uint16_t opcode = DbgWord(pc);
 
 	/* BSR: 0110xxx[xx], JSR: 0100111010xxxxxx, A-line trap: 1010xxxxxxxxxxxx */
 	bool isCall = false;

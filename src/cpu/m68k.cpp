@@ -35,6 +35,7 @@
 #include "cpu/trap_tracer.h"
 #include "core/rig.h"
 #include "guest/guest_where.h"
+#include "cpu/debug_read.h"
 #include "debugger/debugger.h"
 
 /*
@@ -852,15 +853,8 @@ static void ReportOddAccess(uint32_t addr, const char *what)
 	uint32_t pc = m68k_getpc();
 
 	if (s_cpuConfig->use68020 || seen.size() >= kMaxReports || !seen.insert(pc).second) return;
-	/* RAM only: reading a device register would disturb the machine.  And these
-	   reads are not the guest's: they must not set off its watchpoints. */
-	const bool hooked = std::exchange(g_debuggerActive, false);
-	const std::string where = guest::DescribeCodeAddress(pc, [](uint32_t a, uint8_t &v) {
-		if (a >= g_rig->config().ramSize()) return false;
-		v = get_vm_byte(a);
-		return true;
-	});
-	g_debuggerActive = hooked;
+	/* Not the guest's reads: peek_vm_byte reaches no device and no watchpoint. */
+	const std::string where = guest::DescribeCodeAddress(pc, peek_vm_byte);
 	fprintf(stderr,
 			"odd access: %s at $%08X, pc near $%08X, a0=$%08X a1=$%08X a5=$%08X a6=$%08X a7=$%08X, "
 			"instruction %llu%s\n",
@@ -8730,6 +8724,13 @@ uint8_t get_vm_byte(uint32_t addr)
 	Em_Exit();
 
 	return v;
+}
+
+bool peek_vm_byte(uint32_t addr, uint8_t &value)
+{
+	const uint8_t *m = AttReadable(V_regs.HeadATTel, addr);
+	if (m != nullptr) value = *m;
+	return m != nullptr;
 }
 
 /* While one lives, an odd address is the host's doing and is not reported. */

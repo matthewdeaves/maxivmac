@@ -115,7 +115,7 @@ A99D GetIndResource toolbox
   out rsrc:Handle
 
 A9A8 GetResInfo toolbox
-  in  rsrc:Handle
+  in  rsrc:Handle  theID:Ptr  theType:Ptr  name:Str255
 
 A9A6 GetResAttrs toolbox
   in  rsrc:Handle
@@ -438,11 +438,11 @@ A260 HFSDispatch os dispatch=word.D0
 # ── Event Manager ─────────────────────────────────────
 
 A970 GetNextEvent toolbox
-  in  eventMask:word
+  in  eventMask:word  theEvent:Ptr
   out gotEvent:Boolean
 
 A971 EventAvail toolbox
-  in  eventMask:word
+  in  eventMask:word  theEvent:Ptr
   out gotEvent:Boolean
 
 # ── Window Manager (see Toolbox section for complete definitions) ────
@@ -892,7 +892,7 @@ A80E Get1IxResource toolbox
     out rsrc:Handle
 
 A80F Get1IxType toolbox
-  in  index:sword  resType:OSType
+  in  theType:Ptr  index:sword
 
 A810 Unique1ID toolbox
   in  resType:OSType
@@ -981,7 +981,7 @@ A834 SetFScaleDisable toolbox
   in  disable:Boolean
 
 A835 FontMetrics toolbox
-  out info:^FontInfo
+  in  info:^FontInfo
 
 A837 MeasureText toolbox
   in  count:sword  text:Ptr  charLocs:Ptr
@@ -1054,12 +1054,14 @@ A843 Fix2X toolbox
   in  x:long
 
 A844 X2Fix toolbox
+  in  x:long
   out result:long
 
 A845 Frac2X toolbox
   in  x:long
 
 A846 X2Frac toolbox
+  in  x:long
   out result:long
 
 A847 FracCos toolbox
@@ -1087,8 +1089,7 @@ A84D FixDiv toolbox
     out result:long
 
 A84E GetItemCmd toolbox
-  in  menu:Handle  item:sword
-    out cmd:sword
+  in  menu:Handle  item:sword  cmd:Ptr
 
 A84F SetItemCmd toolbox
   in  menu:Handle  item:sword  cmd:sword
@@ -1161,7 +1162,7 @@ A866 StuffHex toolbox
   in  dst:Ptr  s:Str255
 
 A867 LongMul toolbox
-  in  a:long  b:long
+  in  a:long  b:long  result:Ptr
 
 A868 FixMul toolbox
   in  a:long  b:long
@@ -1193,10 +1194,10 @@ A86F OpenPort toolbox
   in  port:Ptr
 
 A870 LocalToGlobal toolbox
-  in  pt:Point
+  in  pt:Ptr
 
 A871 GlobalToLocal toolbox
-  in  pt:Point
+  in  pt:Ptr
 
 A872 GrafDevice toolbox
   in  device:sword
@@ -1205,7 +1206,7 @@ A873 SetPort toolbox
   in  port:Ptr
 
 A874 GetPort toolbox
-  out port:Ptr
+  in  port:Ptr
 
 A875 SetPBits toolbox
   in  portBits:Ptr
@@ -1235,13 +1236,13 @@ A87D CloseCPort toolbox
   in  port:Ptr
 
 A87E AddPt toolbox
-  in  src:Point  dst:Point
+  in  src:Point  dst:Ptr
 
 A87F SubPt toolbox
-  in  src:Point  dst:Point
+  in  src:Point  dst:Ptr
 
 A880 SetPt toolbox
-  in  pt:Point  h:sword  v:sword
+  in  pt:Ptr  h:sword  v:sword
 
 A881 EqualPt toolbox
   in  pt1:Point  pt2:Point
@@ -1273,7 +1274,7 @@ A88A TextSize toolbox
   in  size:sword
 
 A88B GetFontInfo toolbox
-  out info:^FontInfo
+  in  info:^FontInfo
 
 A88C StringWidth toolbox
   in  s:Str255
@@ -1319,13 +1320,13 @@ A897 ShowPen toolbox
   void
 
 A898 GetPenState toolbox
-  out penState:^PenState
+  in  penState:^PenState
 
 A899 SetPenState toolbox
   in  penState:^PenState
 
 A89A GetPen toolbox
-  in  pt:Point
+  in  pt:Ptr
 
 A89B PenSize toolbox
   in  width:sword  height:sword
@@ -1471,8 +1472,7 @@ A8C2 FillArc toolbox
   in  r:Rect  startAngle:sword  arcAngle:sword  pat:^Pattern
 
 A8C3 PtToAngle toolbox
-  in  r:Rect  pt:Point
-    out angle:sword
+  in  r:Rect  pt:Point  angle:Ptr
 
 A8C4 AngleFromSlope toolbox
   in  slope:long
@@ -1600,8 +1600,8 @@ A8EC CopyBits toolbox
   in  srcBits:Ptr  dstBits:Ptr  srcRect:Rect  dstRect:Rect  mode:sword  maskRgn:Handle
 
 A8ED StdTxMeas toolbox
-  in  count:sword  text:Ptr  numer:Point  denom:Point
-  out info:^FontInfo
+  in  count:sword  textAddr:Ptr  numer:Ptr  denom:Ptr  info:Ptr
+  out result:sword
 
 A8EE StdGetPic toolbox
   in  data:Ptr  count:sword
@@ -1632,10 +1632,10 @@ A8F6 DrawPicture toolbox
   in  pic:Handle  dst:Rect
 
 A8F8 ScalePt toolbox
-  in  pt:Point  src:Rect  dst:Rect
+  in  pt:Ptr  src:Rect  dst:Rect
 
 A8F9 MapPt toolbox
-  in  pt:Point  src:Rect  dst:Rect
+  in  pt:Ptr  src:Rect  dst:Rect
 
 A8FA MapRect toolbox
   in  r:Rect  src:Rect  dst:Rect
@@ -1656,8 +1656,7 @@ A8FF GetFName toolbox
   in  fontNum:sword  name:Str255
 
 A900 GetFNum toolbox
-  in  name:Str255
-    out fontNum:sword
+  in  name:Str255  fontNum:Ptr
 
 A901 FMSwapFont toolbox
   in  inRec:Ptr
@@ -1709,10 +1708,11 @@ A90F DrawNew toolbox
   in  window:Ptr  update:Boolean
 
 A910 GetWMgrPort toolbox
-  out port:Ptr
+  in  port:Ptr
 
 A911 CheckUpdate toolbox
-  out event:Ptr  result:Boolean
+  in  theEvent:Ptr
+  out result:Boolean
 
 A912 InitWindows toolbox
   void
@@ -1798,8 +1798,8 @@ A92B GrowWindow toolbox
     out newSize:long
 
 A92C FindWindow toolbox
-  in  pt:Point
-    out partCode:sword  window:Ptr
+  in  pt:Point  window:Ptr
+  out partCode:sword
 
 A92D CloseWindow toolbox
   in  window:Ptr
@@ -1860,8 +1860,7 @@ A93E MenuKey toolbox
     out result:long
 
 A93F GetItmIcon toolbox
-  in  menu:Handle  item:sword
-    out icon:byte
+  in  menu:Handle  item:sword  icon:Ptr
 
 A940 SetItmIcon toolbox
   in  menu:Handle  item:sword  icon:byte
@@ -1874,8 +1873,7 @@ A942 SetItmStyle toolbox
   in  menu:Handle  item:sword  style:sword
 
 A943 GetItmMark toolbox
-  in  menu:Handle  item:sword
-    out mark:sword
+  in  menu:Handle  item:sword  mark:Ptr
 
 A944 SetItmMark toolbox
   in  menu:Handle  item:sword  mark:sword
@@ -2007,8 +2005,8 @@ A96B SetCtlAction toolbox
   in  ctrl:Ptr  proc:ProcPtr
 
 A96C FindControl toolbox
-  in  pt:Point  window:Ptr
-    out partCode:sword  ctrl:Ptr
+  in  pt:Point  window:Ptr  theControl:Ptr
+  out partCode:sword
 
 A96D Draw1Control toolbox
   in  ctrl:Ptr
@@ -2021,7 +2019,7 @@ A96F Enqueue toolbox
   in  elem:Ptr  queue:Ptr
 
 A972 GetMouse toolbox
-  in  pt:Point
+  in  pt:Ptr
 
 A973 StillDown toolbox
   out down:Boolean
@@ -2066,8 +2064,8 @@ A97F IsDialogEvent toolbox
     out result:Boolean
 
 A980 DialogSelect toolbox
-  in  event:Ptr
-    out dialog:Ptr  itemHit:sword  result:Boolean
+  in  theEvent:Ptr  theDialog:Ptr  itemHit:Ptr
+  out result:Boolean
 
 A981 DrawDialog toolbox
   in  dialog:Ptr
@@ -2111,8 +2109,7 @@ A98C ErrorSound toolbox
   in  proc:ProcPtr
 
 A98D GetDItem toolbox
-  in  dialog:Ptr  item:sword
-    out itemType:sword  itemHandle:Handle  itemBox:Rect
+  in  dialog:Ptr  item:sword  itemType:Ptr  itemHandle:Ptr  itemBox:Rect
 
 A98E SetDItem toolbox
   in  dialog:Ptr  item:sword  itemType:sword  itemHandle:Handle  itemBox:Rect
@@ -2124,8 +2121,7 @@ A990 GetIText toolbox
   in  item:Handle  text:Str255
 
 A991 ModalDialog toolbox
-  in  filterProc:ProcPtr
-    out itemHit:sword
+  in  filterProc:ProcPtr  itemHit:Ptr
 
 A993 SetResPurge toolbox
   in  install:Boolean
@@ -2140,7 +2136,7 @@ A99E CountTypes toolbox
   out count:sword
 
 A99F GetIndType toolbox
-  in  index:sword  resType:OSType
+  in  theType:Ptr  index:sword
 
 A9A7 SetResAttrs toolbox
   in  rsrc:Handle  attrs:word
@@ -2225,8 +2221,8 @@ A9C2 SysEdit toolbox
     out result:Boolean
 
 A9C3 KeyTrans toolbox
-  in  transData:Ptr  keycode:sword
-    out result:long
+  in  transData:Ptr  keycode:sword  state:Ptr
+  out result:long
 
 A9C5 RsrcMapEntry toolbox
   in  rsrc:Handle
@@ -2253,7 +2249,7 @@ A9CD TEDispose toolbox
   in  te:Handle
 
 A9CE TextBox toolbox
-  in  text:TextBuf  length:TextCount  box:Rect  just:sword
+  in  text:TextBuf  length:TextLength  box:Rect  just:sword
 
 A9CF TESetText toolbox
   in  text:Ptr  length:long  te:Handle
@@ -2262,7 +2258,7 @@ A9D0 TECalText toolbox
   in  te:Handle
 
 A9D1 TESetSelect toolbox
-  in  selStart:sword  selEnd:sword  te:Handle
+  in  selStart:long  selEnd:long  te:Handle
 
 A9D2 TENew toolbox
   in  destRect:Rect  viewRect:Rect
@@ -2365,7 +2361,7 @@ A9F3 Chain toolbox
   in  fileName:Str255
 
 A9F5 GetAppParms toolbox
-  in  name:Str255  refNum:sword  appHandle:Handle
+  in  name:Str255  apRefNum:Ptr  apParam:Ptr
 
 A9F9 InfoScrap toolbox
   out scrap:Ptr
@@ -2380,8 +2376,8 @@ A9FC ZeroScrap toolbox
   out err:long
 
 A9FD GetScrap toolbox
-  in  dst:Handle  type:OSType
-    out length:long
+  in  dst:Handle  type:OSType  offset:Ptr
+  out length:long
 
 A9FE PutScrap toolbox
   in  length:long  type:OSType  src:Ptr
@@ -2587,15 +2583,15 @@ AA41 SetWinColor toolbox
   in  window:Ptr  table:Handle
 
 AA42 GetAuxWin toolbox
-  in  window:Ptr
-    out table:Handle  result:Boolean
+  in  window:Ptr  awHndl:Ptr
+  out result:Boolean
 
 AA43 SetCtlColor toolbox
   in  ctrl:Ptr  table:Handle
 
 AA44 GetAuxCtl toolbox
-  in  ctrl:Ptr
-    out table:Handle  result:Boolean
+  in  ctrl:Ptr  acHndl:Ptr
+  out result:Boolean
 
 AA45 NewCWindow toolbox
   in  storage:Ptr  boundsRect:Rect  title:Str255  visible:Boolean  procID:sword  behind:Ptr  goAway:Boolean  refCon:slong
@@ -2609,11 +2605,10 @@ AA47 SetDeskCPat toolbox
   in  pixPat:Handle
 
 AA48 GetCWMgrPort toolbox
-  out port:Ptr
+  in  port:Ptr
 
 AA49 SaveEntries toolbox
-  in  ctab:Handle  selection:Handle
-    out result:Handle
+  in  ctab:Handle  selection:Handle  result:Ptr
 
 AA4A RestoreEntries toolbox
   in  saved:Handle  ctab:Handle  selection:Handle
@@ -2632,10 +2627,10 @@ AA4E SetStdCProcs toolbox
   in  procs:Ptr
 
 AA4F CalcCMask toolbox
-  in  src:Ptr  dst:Ptr  srcRow:sword  dstRow:sword  height:sword  words:sword  color:Ptr  proc:ProcPtr  flags:long
+  in  srcBits:Ptr  dstBits:Ptr  srcRect:Rect  dstRect:Rect  seedRGB:Ptr  matchProc:ProcPtr  matchData:long
 
 AA50 SeedCFill toolbox
-  in  src:Ptr  dst:Ptr  srcRow:sword  dstRow:sword  height:sword  words:sword  seedH:sword  seedV:sword  proc:ProcPtr  flags:long
+  in  srcBits:Ptr  dstBits:Ptr  srcRect:Rect  dstRect:Rect  seedH:sword  seedV:sword  matchProc:ProcPtr  matchData:long
 
 AA60 DelMCEntries toolbox
   in  menuID:sword  item:sword
@@ -2702,8 +2697,7 @@ AA9C SetEntryColor toolbox
   in  palette:Handle  entry:sword  color:Ptr
 
 AA9D GetEntryUsage toolbox
-  in  palette:Handle  entry:sword
-    out usage:sword
+  in  palette:Handle  entry:sword  dstUsage:Ptr  dstTolerance:Ptr
 
 AA9E SetEntryUsage toolbox
   in  palette:Handle  entry:sword  usage:sword  tolerance:sword
